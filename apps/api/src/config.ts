@@ -64,8 +64,9 @@ const esquema = z
     API_CENTRAL_DB_SENHA: texto(),
     // Client da Central no Keycloak: o "azp" dos tokens aceitos em /central.
     KEYCLOAK_CENTRAL_CLIENT_ID: texto('safetycar-central'),
-    // Valor exato do "acr" do nível 2 (senha + OTP). Confirmado com token real na etapa do realm.
-    KEYCLOAK_CENTRAL_ACR: texto('2'),
+    // Valor exato do "acr" do nível 2 (senha + OTP): o nome "otp" do acr.loa.map do client da
+    // Central. Conferido com token real em 30/11/2026 (acr=otp).
+    KEYCLOAK_CENTRAL_ACR: texto('otp'),
   })
   .superRefine((v, ctx) => {
     if (v.KEYCLOAK_CENTRAL_CLIENT_ID === v.KEYCLOAK_CLIENT_ID) {

@@ -45,7 +45,7 @@ describe('carregarConfig', () => {
           senha: SENHA_CENTRAL,
         },
         azp: 'safetycar-central',
-        acr: '2',
+        acr: 'otp',
         otpRecenteSegundos: 600,
       },
     });
@@ -98,10 +98,10 @@ describe('carregarConfig', () => {
     const config = carregarConfig({
       ...MINIMO,
       KEYCLOAK_CENTRAL_CLIENT_ID: 'central-x',
-      KEYCLOAK_CENTRAL_ACR: 'otp',
+      KEYCLOAK_CENTRAL_ACR: 'nivel-x',
     });
     assert.equal(config.central.azp, 'central-x');
-    assert.equal(config.central.acr, 'otp');
+    assert.equal(config.central.acr, 'nivel-x');
   });
 
   test('lista todos os problemas de uma vez e nunca mostra os valores', () => {

@@ -57,13 +57,13 @@ Módulo próprio em `apps/api/src/central`. Usa o pool do `safetycar_central` e 
 | `API_CENTRAL_DB_USUARIO` | `safetycar_central` | papel do pool da Central; qualquer outro é recusado. O pool do app, por sua vez, recusa o `safetycar_central` |
 | `API_CENTRAL_DB_SENHA` | (obrigatória) | mesmo valor de `SAFETYCAR_CENTRAL_PASSWORD` |
 | `KEYCLOAK_CENTRAL_CLIENT_ID` | `safetycar-central` | `azp` exigido em `/central`; precisa ser diferente de `KEYCLOAK_CLIENT_ID`. O client nasce na etapa do realm |
-| `KEYCLOAK_CENTRAL_ACR` | `2` | valor **exato** do `acr` de nível 2 (senha + OTP). Provisório até a conferência com token real |
+| `KEYCLOAK_CENTRAL_ACR` | `otp` | valor **exato** do `acr` de nível 2 (senha + OTP): o nome do nível no `acr.loa.map` do client da Central. Conferido com token real em 30/11/2026 |
 
 Na subida, a API confere que o pool da Central é o `safetycar_central`, sem superusuário nem DDL e sem SELECT em `usuario`, e que ele executa `ator_central`, isto é, que a migração 0021 foi aplicada.
 
 **Cada requisição** a `/central`:
 1. Token válido do client da Central. Sem token ou com token inválido, inclusive um token do `safetycar-web`: `401`.
-2. `acr` **exatamente igual** a `KEYCLOAK_CENTRAL_ACR`, e `auth_time` presente. Qualquer outro valor, inclusive `"1"` (só senha), `"0"` (SSO) e o número 2, recebe `401 segundo_fator_exigido` com `WWW-Authenticate: Bearer …, error="insufficient_user_authentication", acr_values="2"` (RFC 9470). Nesse caso o banco não é consultado.
+2. `acr` **exatamente igual** a `KEYCLOAK_CENTRAL_ACR`, e `auth_time` presente. Qualquer outro valor, inclusive `"1"` (só senha), `"0"` (SSO) e o número do nível no lugar do nome, recebe `401 segundo_fator_exigido` com `WWW-Authenticate: Bearer …, error="insufficient_user_authentication", acr_values="otp"` (RFC 9470). Nesse caso o banco não é consultado.
 3. O ator vem do `sub` por `ator_central`, **nunca** do corpo nem da URL. Sem ator: `403 acesso_negado`, a mesma resposta para quem não tem registro, não é operador, está inativo, não tem a permissão ou recebeu SC016.
 4. Limite por ator.
 5. Nas ações sensíveis (★, nas próximas etapas): permissão da rota (o mesmo 403) e depois OTP recente, com `auth_time` de até 600 s. Fora disso, `401 otp_recente_exigido` com `max_age=600`.

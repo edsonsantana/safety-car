@@ -19,7 +19,8 @@ export const ISSUER = 'http://localhost:8180/realms/safetycar-dev';
 export const AUDIENCE = 'safetycar-api';
 export const CLIENT_WEB = 'safetycar-web';
 export const CLIENT_CENTRAL = 'safetycar-central';
-export const ACR_NIVEL_2 = '2';
+/** acr do nível 2 (senha + OTP), como vem no token real do client da Central. */
+export const ACR_NIVEL_2 = 'otp';
 export const OTP_RECENTE_S = 600;
 
 export const uuidTeste = (n: number) =>

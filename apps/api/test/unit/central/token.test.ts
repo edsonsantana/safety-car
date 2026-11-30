@@ -21,7 +21,7 @@ test('devolve sub, acr, amr e auth_time do token', async () => {
   const token = await tokenCentral(chaves, SUB, { auth_time: authTime });
   assert.deepEqual(await verificadorCentral(chaves).verificar(token), {
     sub: SUB,
-    acr: '2',
+    acr: 'otp',
     amr: ['pwd', 'otp'],
     authTime,
   });

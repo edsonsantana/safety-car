@@ -112,12 +112,13 @@ describe('sessão da Central: token e segundo fator', () => {
     ['acr "1" (só senha)', '1'],
     ['acr "0" (sessão reaproveitada pelo SSO)', '0'],
     ['acr ausente', undefined],
-    ['acr numérico 2 (não é o texto configurado)', 2],
-    ['acr " 2" (com espaço)', ' 2'],
-    ['acr "2 " (com espaço)', '2 '],
-    ['acr "3" (outro nível)', '3'],
-    ['acr "otp" (nome em vez do valor configurado)', 'otp'],
-    ['acr em lista', ['2']],
+    ['acr "2" (número do nível em vez do nome)', '2'],
+    ['acr numérico 2', 2],
+    ['acr " otp" (com espaço)', ' otp'],
+    ['acr "otp " (com espaço)', 'otp '],
+    ['acr "OTP" (maiúsculas)', 'OTP'],
+    ['acr "senha" (nome do nível 1)', 'senha'],
+    ['acr em lista', ['otp']],
   ];
   for (const [descricao, acr] of acrsRecusados) {
     test(`${descricao}: 401 segundo_fator_exigido, sem consultar o banco`, async () => {
@@ -139,7 +140,7 @@ describe('sessão da Central: token e segundo fator', () => {
       assert.equal(corpoErro(resposta).codigo, 'segundo_fator_exigido');
       assert.equal(
         resposta.headers['www-authenticate'],
-        'Bearer realm="safetycar", error="insufficient_user_authentication", acr_values="2"',
+        'Bearer realm="safetycar", error="insufficient_user_authentication", acr_values="otp"',
       );
       assert.equal(consultas, 0);
     });
@@ -250,7 +251,7 @@ describe('OTP recente (★, 10 minutos)', () => {
       assert.equal(corpoErro(resposta).codigo, 'otp_recente_exigido');
       assert.equal(
         resposta.headers['www-authenticate'],
-        'Bearer realm="safetycar", error="insufficient_user_authentication", acr_values="2", max_age=600',
+        'Bearer realm="safetycar", error="insufficient_user_authentication", acr_values="otp", max_age=600',
       );
     });
   }
