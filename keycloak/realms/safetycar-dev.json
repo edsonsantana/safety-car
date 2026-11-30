@@ -36,6 +36,123 @@
     "totpAppMicrosoftAuthenticatorName",
     "totpAppFreeOTPName"
   ],
+  "authenticatorConfig": [
+    {
+      "alias": "central-nivel-1",
+      "config": { "loa-condition-level": "1", "loa-max-age": "36000" }
+    },
+    {
+      "alias": "central-nivel-2",
+      "config": { "loa-condition-level": "2", "loa-max-age": "36000" }
+    },
+    {
+      "alias": "central-amr-senha",
+      "config": { "default.reference.value": "pwd", "default.reference.maxAge": "36000" }
+    },
+    {
+      "alias": "central-amr-otp",
+      "config": { "default.reference.value": "otp", "default.reference.maxAge": "36000" }
+    }
+  ],
+  "authenticationFlows": [
+    {
+      "id": "5c0e7a1d-2b3f-4e6a-9d8c-7f1a2b3c4d01",
+      "alias": "browser-central",
+      "description": "Login da Central: senha (nível 1) e OTP obrigatório (nível 2). Ligado só ao client safetycar-central.",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-cookie",
+          "authenticatorFlow": false,
+          "requirement": "ALTERNATIVE",
+          "priority": 10,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticatorFlow": true,
+          "flowAlias": "browser-central formularios",
+          "requirement": "ALTERNATIVE",
+          "priority": 20,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "browser-central formularios",
+      "description": "Formulários da Central, por nível de autenticação.",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticatorFlow": true,
+          "flowAlias": "browser-central nivel 1",
+          "requirement": "CONDITIONAL",
+          "priority": 10,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticatorFlow": true,
+          "flowAlias": "browser-central nivel 2",
+          "requirement": "CONDITIONAL",
+          "priority": 20,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "browser-central nivel 1",
+      "description": "Nível 1: e-mail e senha.",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "conditional-level-of-authentication",
+          "authenticatorConfig": "central-nivel-1",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "auth-username-password-form",
+          "authenticatorConfig": "central-amr-senha",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "browser-central nivel 2",
+      "description": "Nível 2: código do aplicativo autenticador (TOTP), obrigatório.",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "conditional-level-of-authentication",
+          "authenticatorConfig": "central-nivel-2",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "auth-otp-form",
+          "authenticatorConfig": "central-amr-otp",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false
+        }
+      ]
+    }
+  ],
   "clients": [
     {
       "clientId": "safetycar-web",
@@ -75,6 +192,68 @@
             "included.custom.audience": "safetycar-api",
             "access.token.claim": "true",
             "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "safetycar-central",
+      "name": "Safety Car (Central)",
+      "description": "Cliente público da Central: Authorization Code + PKCE (S256), sem segredo; login sempre com OTP (acr otp).",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": true,
+      "fullScopeAllowed": false,
+      "rootUrl": "http://localhost:5173",
+      "baseUrl": "http://localhost:5173/central",
+      "redirectUris": [
+        "http://localhost:5173/central/entrando",
+        "http://localhost:5173/renovar-sessao.html"
+      ],
+      "webOrigins": ["http://localhost:5173"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5173/central",
+        "use.refresh.tokens": "true",
+        "client.use.lightweight.access.token.enabled": "false",
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false",
+        "acr.loa.map": "{\"senha\":1,\"otp\":2}",
+        "minimum.acr.value": "otp",
+        "default.acr.values": "otp"
+      },
+      "authenticationFlowBindingOverrides": {
+        "browser": "5c0e7a1d-2b3f-4e6a-9d8c-7f1a2b3c4d01"
+      },
+      "defaultClientScopes": ["basic", "acr", "web-origins"],
+      "optionalClientScopes": [],
+      "protocolMappers": [
+        {
+          "name": "audience-safetycar-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "safetycar-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "amr",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-amr-mapper",
+          "consentRequired": false,
+          "config": {
+            "access.token.claim": "true",
+            "id.token.claim": "true",
             "introspection.token.claim": "true"
           }
         }
