@@ -50,7 +50,7 @@ bash db/scripts/testar_api_central.sh  # (na raiz) integração da Central num b
 
 ### API da Central (`/central`)
 
-Módulo próprio em `apps/api/src/central`. Usa o pool do `safetycar_central` e aceita **só** tokens do client da Central. Hoje tem a base (etapa 2): as leituras e as escritas da Central entram nas etapas seguintes.
+Módulo próprio em `apps/api/src/central`. Usa o pool do `safetycar_central` e aceita **só** tokens do client da Central. Hoje tem a base (etapa 2) e as leituras (etapa 4); as escritas entram nas etapas seguintes.
 
 | Variável | Padrão | Uso |
 |---|---|---|
@@ -66,12 +66,27 @@ Na subida, a API confere que o pool da Central é o `safetycar_central`, sem sup
 2. `acr` **exatamente igual** a `KEYCLOAK_CENTRAL_ACR`, e `auth_time` presente. Qualquer outro valor, inclusive `"1"` (só senha), `"0"` (SSO) e o número do nível no lugar do nome, recebe `401 segundo_fator_exigido` com `WWW-Authenticate: Bearer …, error="insufficient_user_authentication", acr_values="otp"` (RFC 9470). Nesse caso o banco não é consultado.
 3. O ator vem do `sub` por `ator_central`, **nunca** do corpo nem da URL. Sem ator: `403 acesso_negado`, a mesma resposta para quem não tem registro, não é operador, está inativo, não tem a permissão ou recebeu SC016.
 4. Limite por ator.
-5. Nas ações sensíveis (★, nas próximas etapas): permissão da rota (o mesmo 403) e depois OTP recente, com `auth_time` de até 600 s. Fora disso, `401 otp_recente_exigido` com `max_age=600`.
+5. Nas rotas com permissão: a API pergunta ao banco, com `operador_tem_permissao`, se o ator tem a permissão **efetiva agora** (concessão sem revogação, com operador, usuário e permissão ativos). Sem ela: o mesmo `403 acesso_negado`, **antes** de validar a entrada e de consultar qualquer dado. Assim, quem não tem a permissão não descobre se um id existe.
+6. Nas ações sensíveis (★, nas próximas etapas): depois da permissão, OTP recente, com `auth_time` de até 600 s. Fora disso, `401 otp_recente_exigido` com `max_age=600`. **As leituras não exigem OTP recente.**
 
-| Rota | Resposta |
-|---|---|
-| `GET /central/eu` | `200 {"permissoes":[{"codigo","sensivel"}],"otp":{"recente":true,"validoAte":"<ISO>"}}`. Com o OTP vencido, `recente:false` e `validoAte:null`. Sem id, `sub`, e-mail nem nome |
-| `POST /central/sessao` | `204`, sem corpo. Grava o `central_acesso` (último acesso). A repetição do mesmo login (mesmo `sub` e `auth_time`) é ignorada; se a gravação falhar, a próxima chamada grava |
+| Rota | Permissão | Resposta |
+|---|---|---|
+| `GET /central/eu` | só a sessão | `200 {"permissoes":[{"codigo","sensivel"}],"otp":{"recente":true,"validoAte":"<ISO>"}}`. Com o OTP vencido, `recente:false` e `validoAte:null`. Sem id, `sub`, e-mail nem nome |
+| `POST /central/sessao` | só a sessão | `204`, sem corpo. Grava o `central_acesso` (último acesso). A repetição do mesmo login (mesmo `sub` e `auth_time`) é ignorada; se a gravação falhar, a próxima chamada grava |
+| `GET /central/permissoes` | só a sessão | `200 {"itens":[{"codigo","sensivel"}]}`: as permissões efetivas do próprio ator (`vw_operador_permissao`), em ordem de código. O mesmo dado do `/eu` |
+| `GET /central/permissoes/catalogo` | só a sessão | `200 {"itens":[{"codigo","nome","descricao","sensivel","ativo"}]}`: o catálogo `permissao_central`, inclusive as inativas, em ordem de código |
+| `GET /central/usuarios` | `conceder_permissao` | página de operadores (`vw_operador_central`): `{"id","ativo","criadoEm","ultimoAcessoEm"}`, em ordem de `criado_em` e id |
+| `GET /central/usuarios/:id` | `conceder_permissao` | o operador e o histórico de concessões (`vw_operador_permissao`): `permissoes:[{"codigo","sensivel","vigente","efetiva","concedidaEm","concedidaPor","revogadaEm","revogadaPor"}]`, em ordem de concessão. **Sem** os motivos de concessão e revogação. Id que não é operador: `404` |
+| `GET /central/reajustes` | `solicitar_reajuste_taxa` **ou** `aprovar_reajuste_taxa` | página de lotes (`vw_reajuste_taxa`): `{"id","situacao","percentualBp","escopo","solicitadoPor","solicitadoEm","decididoPor","decididoEm","inicioEfetivo","regrasAfetadas"}`, do mais recente para o mais antigo (`solicitado_em` e id). Filtros `?situacao` (`solicitado`, `aprovado`, `rejeitado` ou `cancelado`) e `?de`/`?ate` (ISO 8601 com fuso, período `[de, ate)` sobre `solicitado_em`) |
+| `GET /central/reajustes/:id` | idem | o lote com `motivo`, `motivoExcecao`, `indiceReferencia`, `limiteBpNaCriacao`, `motivoDecisao` e `regras:[{"regraId","regraOrigemId","tipoParceiro","servico","uf","componente","unidade","valorBase","valorNovo","inicioVigencia"}]` (`vw_reajuste_taxa_regra`; valores em centavos, centavos/km ou pontos-base) |
+
+- **Leituras:**
+  - **Paginação:** `?pagina` vai de 1 a 10000 (padrão 1) e `?limite` de 1 a 100 (padrão 20), só com dígitos. A resposta é `{"pagina","limite","total","itens"}`.
+  - **Total:** vem de uma contagem separada, na mesma instrução da página (um só snapshot). Por isso, além do fim, a resposta é `itens: []` com o `total` verdadeiro, e não `0`.
+  - **Entrada:** parâmetro desconhecido, fora da faixa ou do formato, e `:id` que não é UUID recebem `400 requisicao_invalida`, sem dizer qual campo. O id é aceito em maiúsculas e normalizado.
+  - **Dados pessoais:** nenhuma leitura devolve e-mail, nome, senha, hash ou token. O `safetycar_central` não lê `usuario`, por isso um usuário central que ainda não é operador não aparece. Ver as pendências da 0022 em [`docs/BANCO_DE_DADOS.md`](BANCO_DE_DADOS.md#pendências-não-decididas).
+- **Autorização das leituras (opção A):** a permissão é conferida pela API, com `operador_tem_permissao`, antes de ler as visões. O banco não a impõe sozinho, porque o `safetycar_central` tem SELECT direto nas visões. Levar essa conferência para o banco é a pendência 22 do `docs/BANCO_DE_DADOS.md`.
+- **Toda rota nova da Central** precisa de permissão, a não ser que entre na lista `SO_SESSAO` de `test/unit/central/cobertura-rotas.test.ts`. Esse teste lê as rotas do próprio Fastify e falha se alguma responder a um operador sem permissões.
 
 - **Erros do banco:** cada SQLSTATE vira uma resposta fixa, e a mensagem do PostgreSQL, que traz UUIDs e valores, nunca é repassada.
   - `403`: SC016 e SC017.
@@ -86,11 +101,12 @@ Na subida, a API confere que o pool da Central é o `safetycar_central`, sem sup
   - O IP é guardado como pseudônimo (HMAC com chave aleatória do processo) e nunca vai para o log.
   - Com mais de uma instância, ou atrás de proxy (hoje `trustProxy` está desligado, e o IP visto é o do proxy), o limite precisa ir para um armazenamento compartilhado ou para o proxy.
   - O registro de sessões do `POST /central/sessao` também fica em memória.
-- `cache-control: no-store` em toda resposta de `/central`. Sem CORS: em desenvolvimento, o Vite serve tudo na mesma origem.
+- `cache-control: no-store` em toda resposta de `/central`, inclusive nos erros e no `404` de caminho inexistente. Sem CORS: em desenvolvimento, o Vite serve tudo na mesma origem.
 - **Testes de integração:** `bash db/scripts/testar_api_central.sh`.
   - O script recria o banco descartável `safetycar_api_teste`, aplica as migrações, carrega a semente fictícia como migrator, roda `npm run test:integracao:central` e apaga o banco no fim.
   - Ele recusa o `safetycar`, e o teste em Node recusa qualquer `API_DB_NOME` que não seja `safetycar_api_teste`.
   - Precisa de `API_CENTRAL_DB_SENHA` no `.env`. Os tokens são assinados com chaves locais, sem Keycloak.
+  - A semente fictícia (`apps/api/test/integracao/central/semente.sql`) tem os operadores 01 a 07: administrador; sem permissão; suspenso; sem cadastro de operador; só solicitar reajuste; só aprovar; e com as permissões revogadas. Tem também três lotes de reajuste (aprovado, cancelado e em aberto) sobre regras fictícias, criados pelas funções do banco. Os e-mails são `@exemplo.invalid` e os UUIDs, `00000000-…`.
 
 ## Frontend (`apps/web`)
 
