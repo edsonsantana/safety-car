@@ -12,6 +12,14 @@ import {
 import { construirApp } from '../src/app.ts';
 import { criarVerificadorKeycloak, type VerificadorToken } from '../src/autenticacao.ts';
 import type { BancoCentral, PermissaoVigente } from '../src/central/banco.ts';
+import type {
+  FiltroReajustes,
+  OperadorDetalhe,
+  Pagina,
+  Paginacao,
+  PermissaoCatalogo,
+  ReajusteDetalhe,
+} from '../src/central/leituras.ts';
 import type { Limites } from '../src/central/limite.ts';
 import { bancoOk, LogCapturado, verificadorRecusaTudo } from './apoio.ts';
 
@@ -116,12 +124,56 @@ export interface Operador {
   permissoes: PermissaoVigente[];
 }
 
-/** Banco da Central falso: sub → operador; conta as chamadas de registrarAcesso. */
+/** Catálogo fictício no formato de permissao_central. */
+export const CATALOGO_FALSO: PermissaoCatalogo[] = [
+  {
+    codigo: 'aprovar_reajuste_taxa',
+    nome: 'Aprovar tarifa',
+    descricao: null,
+    sensivel: true,
+    ativo: true,
+  },
+  {
+    codigo: 'conceder_permissao',
+    nome: 'Administrar permissões',
+    descricao: null,
+    sensivel: true,
+    ativo: true,
+  },
+  {
+    codigo: 'solicitar_reajuste_taxa',
+    nome: 'Solicitar reajuste',
+    descricao: null,
+    sensivel: false,
+    ativo: true,
+  },
+];
+
+function paginar<T>(todos: T[], { pagina, limite }: Paginacao): Pagina<T> {
+  const inicio = (pagina - 1) * limite;
+  return { pagina, limite, total: todos.length, itens: todos.slice(inicio, inicio + limite) };
+}
+
+const resumo = <T extends object, K extends keyof T>(item: T, fora: K[]): Omit<T, K> =>
+  Object.fromEntries(Object.entries(item).filter(([k]) => !fora.includes(k as K))) as Omit<T, K>;
+
+/**
+ * Banco da Central falso: sub → operador; conta as chamadas de registrarAcesso. As leituras vêm
+ * de listas em memória (operadoresCadastrados, reajustesCadastrados), com a mesma ordem e a
+ * mesma paginação do banco real; `leituras` registra cada leitura feita (para provar que um
+ * 403 não chega a consultar nada).
+ */
 export class BancoCentralFalso implements BancoCentral {
   readonly operadores: Map<string, Operador>;
   readonly acessos: string[] = [];
+  readonly leituras: string[] = [];
+  catalogo: PermissaoCatalogo[] = CATALOGO_FALSO;
+  operadoresCadastrados: OperadorDetalhe[] = [];
+  reajustesCadastrados: ReajusteDetalhe[] = [];
   /** Se definido, registrarAcesso falha com este erro. */
   falhaRegistro: Error | undefined;
+  /** Se definido, toda leitura falha com este erro. */
+  falhaLeitura: Error | undefined;
 
   constructor(operadores = new Map<string, Operador>()) {
     this.operadores = operadores;
@@ -149,6 +201,63 @@ export class BancoCentralFalso implements BancoCentral {
     if (this.falhaRegistro !== undefined) return Promise.reject(this.falhaRegistro);
     this.acessos.push(ator);
     return Promise.resolve();
+  }
+
+  #ler<T>(nome: string, valor: () => T): Promise<T> {
+    this.leituras.push(nome);
+    if (this.falhaLeitura !== undefined) return Promise.reject(this.falhaLeitura);
+    return Promise.resolve(valor());
+  }
+
+  catalogoPermissoes() {
+    return this.#ler('catalogoPermissoes', () => this.catalogo);
+  }
+
+  listarOperadores(paginacao: Paginacao) {
+    return this.#ler('listarOperadores', () => {
+      const ordenados = [...this.operadoresCadastrados].sort(
+        (a, b) => a.criadoEm.localeCompare(b.criadoEm) || a.id.localeCompare(b.id),
+      );
+      return paginar(
+        ordenados.map((o) => resumo(o, ['permissoes'])),
+        paginacao,
+      );
+    });
+  }
+
+  operador(id: string) {
+    return this.#ler('operador', () => this.operadoresCadastrados.find((o) => o.id === id));
+  }
+
+  listarReajustes(filtro: FiltroReajustes) {
+    return this.#ler('listarReajustes', () => {
+      const filtrados = this.reajustesCadastrados
+        .filter((r) => filtro.situacao === undefined || r.situacao === filtro.situacao)
+        .filter(
+          (r) => filtro.de === undefined || Date.parse(r.solicitadoEm) >= Date.parse(filtro.de),
+        )
+        .filter(
+          (r) => filtro.ate === undefined || Date.parse(r.solicitadoEm) < Date.parse(filtro.ate),
+        )
+        .sort((a, b) => b.solicitadoEm.localeCompare(a.solicitadoEm) || b.id.localeCompare(a.id));
+      return paginar(
+        filtrados.map((r) =>
+          resumo(r, [
+            'motivo',
+            'motivoExcecao',
+            'indiceReferencia',
+            'limiteBpNaCriacao',
+            'motivoDecisao',
+            'regras',
+          ]),
+        ),
+        filtro,
+      );
+    });
+  }
+
+  reajuste(id: string) {
+    return this.#ler('reajuste', () => this.reajustesCadastrados.find((r) => r.id === id));
   }
 
   encerrar() {

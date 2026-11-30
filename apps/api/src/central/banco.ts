@@ -4,6 +4,7 @@ import { ErroPapelBanco } from '../banco.ts';
 import type { Config } from '../config.ts';
 import { NOME_SERVICO } from '../identidade.ts';
 import { ErroFuncaoBanco, sqlstateDe } from './erros.ts';
+import { criarLeiturasCentral, type LeiturasCentral } from './leituras.ts';
 
 export interface PermissaoVigente {
   codigo: string;
@@ -15,7 +16,7 @@ export interface PermissaoVigente {
  * Toda falha vira ErroFuncaoBanco (nome da função + SQLSTATE, sem a mensagem do banco).
  * Interface para os testes trocarem por um falso.
  */
-export interface BancoCentral {
+export interface BancoCentral extends LeiturasCentral {
   /** usuario.id do operador ativo com este sub (0021); undefined em qualquer outro caso. */
   atorPorSub(keycloakSub: string): Promise<string | undefined>;
   /** O ator tem a permissão agora? (operador_tem_permissao, 0014). */
@@ -51,6 +52,7 @@ export function criarBancoCentral(
   encerrar: () => Promise<void> = () => Promise.resolve(),
 ): BancoCentral {
   return {
+    ...criarLeiturasCentral(executor),
     async atorPorSub(keycloakSub) {
       const linhas = await executar<{ ator: string | null }>(
         executor,

@@ -106,8 +106,22 @@ export function exigeSessaoCentral(opcoes: OpcoesSessao) {
 
 /** preHandler: o ator tem a permissão agora (operador_tem_permissao); se não, o 403 uniforme. */
 export function exigePermissao(banco: BancoCentral, permissao: string) {
+  return exigeAlgumaPermissao(banco, [permissao]);
+}
+
+/**
+ * preHandler: o ator tem AGORA ao menos uma das permissões. Cada uma é perguntada ao banco
+ * (operador_tem_permissao: concessão sem revogação, com operador, usuário e permissão ativos),
+ * na ordem dada, até a primeira que valer. Nenhuma: o 403 uniforme, sem dizer qual faltou.
+ */
+export function exigeAlgumaPermissao(banco: BancoCentral, permissoes: readonly string[]) {
+  if (permissoes.length === 0) throw new Error('exigeAlgumaPermissao sem permissões');
   return async (req: FastifyRequest): Promise<void> => {
-    if (!(await banco.temPermissao(contexto(req).ator, permissao))) throw acessoNegado();
+    const { ator } = contexto(req);
+    for (const permissao of permissoes) {
+      if (await banco.temPermissao(ator, permissao)) return;
+    }
+    throw acessoNegado();
   };
 }
 

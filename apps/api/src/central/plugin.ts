@@ -1,13 +1,16 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 
 import type { VerificadorToken } from '../autenticacao.ts';
-import { responderErro } from '../erros.ts';
+import { corpoErro, responderErro } from '../erros.ts';
 import { exigeSessaoCentral, limiteExcedido } from './acesso.ts';
 import type { BancoCentral } from './banco.ts';
 import { erroApiDe, ErroFuncaoBanco, traduzir } from './erros.ts';
 import { criarLimites, criarPseudonimo, type Limites } from './limite.ts';
 import { rotaEu } from './rotas/eu.ts';
+import { rotasPermissoes } from './rotas/permissoes.ts';
+import { rotasReajustes } from './rotas/reajustes.ts';
 import { rotaSessao } from './rotas/sessao.ts';
+import { rotasUsuarios } from './rotas/usuarios.ts';
 import { SessoesRegistradas } from './sessoes.ts';
 
 export interface OpcoesCentral {
@@ -67,6 +70,15 @@ export function registrarCentral(app: FastifyInstance, opcoes: OpcoesCentral): v
         if (espera > 0) throw limiteExcedido(espera);
       });
 
+      // Caminho inexistente sob /central: o 404 padrão, também com no-store (o onRequest acima
+      // só vale para as rotas deste escopo).
+      escopo.setNotFoundHandler((_req, reply) =>
+        reply
+          .code(404)
+          .header('cache-control', 'no-store')
+          .send(corpoErro('nao_encontrado', 'Recurso não encontrado.')),
+      );
+
       escopo.addHook('onResponse', async (req, reply) => {
         if (reply.statusCode === 401 || reply.statusCode === 403) {
           limites.falhas.consumir(pseudonimo(req.ip));
@@ -88,6 +100,9 @@ export function registrarCentral(app: FastifyInstance, opcoes: OpcoesCentral): v
       };
       rotaEu(escopo, recursos);
       rotaSessao(escopo, recursos);
+      rotasPermissoes(escopo, recursos);
+      rotasUsuarios(escopo, recursos);
+      rotasReajustes(escopo, recursos);
       pronto();
     },
     { prefix: '/central' },

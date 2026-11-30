@@ -7,6 +7,13 @@
 -- 02                02                 central ativo, operador ativo, sem permissão
 -- 03                03                 central suspenso, operador ativo
 -- 04                04                 central ativo, sem cadastro de operador
+-- 05                05                 operador ativo, só solicitar_reajuste_taxa
+-- 06                06                 operador ativo, só aprovar_reajuste_taxa
+-- 07                07                 operador ativo, conceder_permissao e solicitar_reajuste_taxa REVOGADAS
+--
+-- Reajustes (etapa 4, leituras), sobre duas regras fictícias de chaveiro × pneu (nacional e SP),
+-- fora da carga inicial da 0012, como no teste 18 do banco. Criados pelas funções da Central, na
+-- ordem: 1) +10% aprovado por 06; 2) +5% cancelado por 05; 3) -3% em aberto.
 \set ON_ERROR_STOP on
 
 DO $$
@@ -20,9 +27,47 @@ INSERT INTO usuario (id, keycloak_sub, email, perfil, status) VALUES
   ('00000000-0000-4000-8000-0000000a0a01', '00000000-0000-4000-8000-0000000a0b01', 'api-central-01@exemplo.invalid', 'central', 'ativo'),
   ('00000000-0000-4000-8000-0000000a0a02', '00000000-0000-4000-8000-0000000a0b02', 'api-central-02@exemplo.invalid', 'central', 'ativo'),
   ('00000000-0000-4000-8000-0000000a0a03', '00000000-0000-4000-8000-0000000a0b03', 'api-central-03@exemplo.invalid', 'central', 'suspenso'),
-  ('00000000-0000-4000-8000-0000000a0a04', '00000000-0000-4000-8000-0000000a0b04', 'api-central-04@exemplo.invalid', 'central', 'ativo');
+  ('00000000-0000-4000-8000-0000000a0a04', '00000000-0000-4000-8000-0000000a0b04', 'api-central-04@exemplo.invalid', 'central', 'ativo'),
+  ('00000000-0000-4000-8000-0000000a0a05', '00000000-0000-4000-8000-0000000a0b05', 'api-central-05@exemplo.invalid', 'central', 'ativo'),
+  ('00000000-0000-4000-8000-0000000a0a06', '00000000-0000-4000-8000-0000000a0b06', 'api-central-06@exemplo.invalid', 'central', 'ativo'),
+  ('00000000-0000-4000-8000-0000000a0a07', '00000000-0000-4000-8000-0000000a0b07', 'api-central-07@exemplo.invalid', 'central', 'ativo');
 
 SELECT conceder_permissao_inicial('00000000-0000-4000-8000-0000000a0a01', '[TESTE] administrador da integração');
 INSERT INTO operador_central (usuario_id) VALUES
   ('00000000-0000-4000-8000-0000000a0a02'),
   ('00000000-0000-4000-8000-0000000a0a03');
+
+-- Etapa 4: operadores com permissões de reajuste e um com as permissões revogadas.
+SELECT cadastrar_operador('00000000-0000-4000-8000-0000000a0a01', u::uuid, '[TESTE] equipe da integração')
+  FROM unnest(ARRAY['00000000-0000-4000-8000-0000000a0a05',
+                    '00000000-0000-4000-8000-0000000a0a06',
+                    '00000000-0000-4000-8000-0000000a0a07']) u;
+SELECT conceder_permissao('00000000-0000-4000-8000-0000000a0a01', '00000000-0000-4000-8000-0000000a0a05',
+                          'solicitar_reajuste_taxa', '[TESTE] solicitante');
+SELECT conceder_permissao('00000000-0000-4000-8000-0000000a0a01', '00000000-0000-4000-8000-0000000a0a06',
+                          'aprovar_reajuste_taxa', '[TESTE] aprovador');
+SELECT conceder_permissao('00000000-0000-4000-8000-0000000a0a01', '00000000-0000-4000-8000-0000000a0a07',
+                          p, '[TESTE] concedida para revogar')
+  FROM unnest(ARRAY['conceder_permissao', 'solicitar_reajuste_taxa']) p;
+SELECT revogar_permissao('00000000-0000-4000-8000-0000000a0a01', '00000000-0000-4000-8000-0000000a0a07',
+                         p, '[TESTE] revogada')
+  FROM unnest(ARRAY['conceder_permissao', 'solicitar_reajuste_taxa']) p;
+
+-- Regras fictícias já definidas (como no teste 18 do banco).
+INSERT INTO regra_taxa (tipo_parceiro_codigo, servico_codigo, uf, componente, unidade, valor, situacao) VALUES
+  ('chaveiro', 'pneu', NULL, 'base', 'centavos', 10000, 'definido'),
+  ('chaveiro', 'pneu', 'SP', 'base', 'centavos', 12000, 'definido');
+
+-- 1) +10%, aprovado por 06: 100,00 → 110,00 e 120,00 → 132,00.
+SELECT aprovar_reajuste_taxa('00000000-0000-4000-8000-0000000a0a06',
+         solicitar_reajuste_taxa('00000000-0000-4000-8000-0000000a0a05', 10, '{chaveiro}', '{pneu}', NULL, NULL,
+                                 true, '{base}', false, '[TESTE] lote aprovado', NULL, 'índice fictício'),
+         '[TESTE] aprovado');
+-- 2) +5%, cancelado pelo próprio solicitante.
+SELECT cancelar_reajuste_taxa('00000000-0000-4000-8000-0000000a0a05',
+         solicitar_reajuste_taxa('00000000-0000-4000-8000-0000000a0a05', 5, '{chaveiro}', '{pneu}', NULL, NULL,
+                                 true, '{base}', false, '[TESTE] lote cancelado'),
+         '[TESTE] cancelado');
+-- 3) -3%, em aberto.
+SELECT solicitar_reajuste_taxa('00000000-0000-4000-8000-0000000a0a05', -3, '{chaveiro}', '{pneu}', NULL, NULL,
+                               true, '{base}', false, '[TESTE] lote em aberto');

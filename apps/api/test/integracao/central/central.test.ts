@@ -34,6 +34,9 @@ const ADMIN = 1;
 const SEM_PERMISSAO = 2;
 const SUSPENSO = 3;
 const SEM_OPERADOR = 4;
+const SO_SOLICITA = 5;
+const SO_APROVA = 6;
+const REVOGADO = 7;
 
 let config: Config;
 let poolCentral: pg.Pool | undefined;
@@ -195,5 +198,225 @@ describe('rotas da Central com o banco real', () => {
     } finally {
       await poolMigrator.end();
     }
+  });
+});
+
+describe('leituras da Central (etapa 4) com o banco real', () => {
+  const get = async (url: string, n: number, claims = {}) => {
+    const { app, log } = montar();
+    const token = await tokenCentral(chaves, sub(n), claims);
+    const resposta = await app.inject({
+      method: 'GET',
+      url,
+      headers: { authorization: `Bearer ${token}` },
+    });
+    return { resposta, log };
+  };
+
+  interface PaginaJson<T> {
+    pagina: number;
+    limite: number;
+    total: number;
+    itens: T[];
+  }
+
+  const semVariaveis = (h: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(h).filter(([k]) => k !== 'x-request-id' && k !== 'date'));
+
+  test('catálogo e permissões do próprio ator (só sessão)', async () => {
+    const catalogo = (await get('/central/permissoes/catalogo', SEM_PERMISSAO)).resposta;
+    assert.equal(catalogo.statusCode, 200);
+    const itens = catalogo.json<{ itens: { codigo: string; sensivel: boolean }[] }>().itens;
+    assert.deepEqual(
+      itens.map((p) => p.codigo),
+      [
+        'administrar_parametros',
+        'analisar_cadastros',
+        'aprovar_reajuste_taxa',
+        'conceder_permissao',
+        'solicitar_reajuste_taxa',
+      ],
+    );
+    assert.equal(itens.find((p) => p.codigo === 'conceder_permissao')?.sensivel, true);
+
+    const minhas = (await get('/central/permissoes', SO_SOLICITA)).resposta;
+    assert.deepEqual(minhas.json(), {
+      itens: [{ codigo: 'solicitar_reajuste_taxa', sensivel: false }],
+    });
+    const revogado = (await get('/central/permissoes', REVOGADO)).resposta;
+    assert.deepEqual(revogado.json(), { itens: [] }, 'permissão revogada não é efetiva');
+  });
+
+  test('GET /central/usuarios: ordem estável, total e páginas nos limites', async () => {
+    const { resposta, log } = await get('/central/usuarios?limite=100', ADMIN);
+    assert.equal(resposta.statusCode, 200);
+    assert.equal(resposta.headers['cache-control'], 'no-store');
+    const todos = resposta.json<PaginaJson<{ id: string }>>();
+    assert.equal(todos.total, 6, 'operadores 01, 02, 03, 05, 06 e 07');
+    assert.deepEqual(
+      todos.itens.map((o) => o.id).sort(),
+      [ADMIN, SEM_PERMISSAO, SUSPENSO, SO_SOLICITA, SO_APROVA, REVOGADO].map(id).sort(),
+    );
+    assert.ok(!resposta.body.includes('exemplo.invalid'), 'sem e-mail');
+    assert.ok(!log.texto.includes(sub(ADMIN)) && !log.texto.includes('exemplo.invalid'));
+
+    // Páginas de 2: juntas reproduzem a lista completa, na mesma ordem, sem repetir nem pular.
+    const paginas: string[] = [];
+    for (let pagina = 1; pagina <= 3; pagina += 1) {
+      const parte = (await get(`/central/usuarios?limite=2&pagina=${String(pagina)}`, ADMIN))
+        .resposta;
+      paginas.push(...parte.json<PaginaJson<{ id: string }>>().itens.map((o) => o.id));
+    }
+    assert.deepEqual(
+      paginas,
+      todos.itens.map((o) => o.id),
+    );
+
+    // Além do fim (inclusive no teto de 10000): itens vazios, mas o total verdadeiro.
+    for (const pagina of [4, 10000]) {
+      const alem = (await get(`/central/usuarios?limite=2&pagina=${String(pagina)}`, ADMIN))
+        .resposta;
+      assert.deepEqual(alem.json(), { pagina, limite: 2, total: 6, itens: [] });
+    }
+    for (const query of ['limite=101', 'pagina=10001', 'pagina=0']) {
+      const invalida = (await get(`/central/usuarios?${query}`, ADMIN)).resposta;
+      assert.equal(invalida.statusCode, 400, query);
+    }
+  });
+
+  test('GET /central/usuarios/:id: concessões revogadas, sem motivos nem e-mail', async () => {
+    const { resposta } = await get(`/central/usuarios/${id(REVOGADO)}`, ADMIN);
+    assert.equal(resposta.statusCode, 200);
+    const operador = resposta.json<{
+      id: string;
+      permissoes: {
+        vigente: boolean;
+        efetiva: boolean;
+        revogadaEm: string | null;
+        revogadaPor: string | null;
+      }[];
+    }>();
+    assert.equal(operador.id, id(REVOGADO));
+    assert.equal(operador.permissoes.length, 2);
+    for (const p of operador.permissoes) {
+      assert.equal(p.vigente, false);
+      assert.equal(p.efetiva, false);
+      assert.ok(p.revogadaEm !== null);
+      assert.equal(p.revogadaPor, id(ADMIN));
+    }
+    assert.ok(!/motivo|TESTE|exemplo\.invalid/i.test(resposta.body), 'sem motivos nem e-mail');
+
+    const inexistente = (await get('/central/usuarios/00000000-0000-4000-8000-0000000a0aff', ADMIN))
+      .resposta;
+    assert.equal(inexistente.statusCode, 404);
+    assert.equal(corpoErro(inexistente).codigo, 'nao_encontrado');
+    // Usuário central que não é operador não aparece nas visões da Central: também 404.
+    const naoOperador = (await get(`/central/usuarios/${id(SEM_OPERADOR)}`, ADMIN)).resposta;
+    assert.equal(naoOperador.statusCode, 404);
+    assert.equal((await get('/central/usuarios/nao-e-uuid', ADMIN)).resposta.statusCode, 400);
+  });
+
+  test('sem conceder_permissao, inclusive revogada: 403 em /usuarios e /usuarios/:id', async () => {
+    for (const n of [SO_SOLICITA, SO_APROVA, SEM_PERMISSAO, REVOGADO]) {
+      for (const url of ['/central/usuarios', `/central/usuarios/${id(ADMIN)}`]) {
+        const { resposta } = await get(url, n);
+        assert.equal(resposta.statusCode, 403, `operador ${String(n)} em ${url}`);
+        assert.deepEqual(corpoErro(resposta), {
+          codigo: 'acesso_negado',
+          mensagem: 'Acesso negado.',
+        });
+      }
+    }
+  });
+
+  test('403 igual para não-operador, suspenso, sem permissão e permissão revogada', async () => {
+    const respostas = await Promise.all(
+      [SEM_OPERADOR, SUSPENSO, SO_SOLICITA, REVOGADO].map(
+        async (n) => (await get('/central/usuarios', n)).resposta,
+      ),
+    );
+    const primeira = respostas.at(0);
+    assert.ok(primeira !== undefined);
+    for (const resposta of respostas) {
+      assert.equal(resposta.statusCode, 403);
+      assert.equal(resposta.body, primeira.body);
+      assert.deepEqual(semVariaveis(resposta.headers), semVariaveis(primeira.headers));
+    }
+  });
+
+  test('GET /central/reajustes: os três lotes, do mais recente ao mais antigo, e filtros', async () => {
+    for (const n of [SO_SOLICITA, SO_APROVA]) {
+      const { resposta } = await get('/central/reajustes', n);
+      assert.equal(resposta.statusCode, 200, `operador ${String(n)}`);
+      const lista =
+        resposta.json<
+          PaginaJson<{ situacao: string; percentualBp: number; regrasAfetadas: number | null }>
+        >();
+      assert.equal(lista.total, 3);
+      assert.deepEqual(
+        lista.itens.map((r) => [r.situacao, r.percentualBp, r.regrasAfetadas]),
+        [
+          ['solicitado', -300, null],
+          ['cancelado', 500, null],
+          ['aprovado', 1000, 2],
+        ],
+      );
+      assert.ok(!/"motivo|"regras"/.test(resposta.body), 'a lista não traz motivos nem regras');
+    }
+    const aprovados = (await get('/central/reajustes?situacao=aprovado', SO_APROVA)).resposta;
+    assert.equal(aprovados.json<PaginaJson<unknown>>().total, 1);
+    const futuro = encodeURIComponent(new Date(Date.now() + 86_400_000).toISOString());
+    const nenhum = (await get(`/central/reajustes?de=${futuro}`, SO_APROVA)).resposta;
+    assert.deepEqual(nenhum.json(), { pagina: 1, limite: 20, total: 0, itens: [] });
+    const alem = (await get('/central/reajustes?pagina=2&limite=3', SO_APROVA)).resposta;
+    assert.deepEqual(alem.json(), { pagina: 2, limite: 3, total: 3, itens: [] });
+  });
+
+  test('GET /central/reajustes/:id: motivos e regras com valor base e valor novo', async () => {
+    const lista = (await get('/central/reajustes?situacao=aprovado', SO_SOLICITA)).resposta.json<
+      PaginaJson<{ id: string }>
+    >();
+    const idAprovado = lista.itens.at(0)?.id;
+    assert.ok(idAprovado !== undefined);
+    const { resposta } = await get(`/central/reajustes/${idAprovado}`, SO_APROVA);
+    assert.equal(resposta.statusCode, 200);
+    const detalhe = resposta.json<{
+      motivo: string;
+      motivoDecisao: string | null;
+      solicitadoPor: string;
+      decididoPor: string | null;
+      regras: { uf: string | null; valorBase: number; valorNovo: number }[];
+    }>();
+    assert.equal(detalhe.motivo, '[TESTE] lote aprovado');
+    assert.equal(detalhe.motivoDecisao, '[TESTE] aprovado');
+    assert.equal(detalhe.solicitadoPor, id(SO_SOLICITA));
+    assert.equal(detalhe.decididoPor, id(SO_APROVA));
+    assert.deepEqual(
+      detalhe.regras.map((r) => [r.uf, r.valorBase, r.valorNovo]),
+      [
+        [null, 10000, 11000],
+        ['SP', 12000, 13200],
+      ],
+    );
+    const inexistente = (
+      await get('/central/reajustes/00000000-0000-4000-8000-0000000a0aff', SO_APROVA)
+    ).resposta;
+    assert.equal(inexistente.statusCode, 404);
+  });
+
+  test('reajustes sem solicitar nem aprovar (inclusive revogada): 403', async () => {
+    for (const n of [ADMIN, SEM_PERMISSAO, REVOGADO]) {
+      const { resposta } = await get('/central/reajustes', n);
+      assert.equal(resposta.statusCode, 403, `operador ${String(n)}`);
+    }
+  });
+
+  test('sem token, acr errado e azp do app: 401 nas leituras', async () => {
+    const { app } = montar();
+    assert.equal((await app.inject({ method: 'GET', url: '/central/usuarios' })).statusCode, 401);
+    const acr = (await get('/central/usuarios', ADMIN, { acr: '1' })).resposta;
+    assert.equal(acr.statusCode, 401);
+    const azp = (await get('/central/usuarios', ADMIN, { azp: 'safetycar-web' })).resposta;
+    assert.equal(azp.statusCode, 401);
   });
 });
