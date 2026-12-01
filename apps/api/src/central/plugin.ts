@@ -7,6 +7,7 @@ import type { BancoCentral } from './banco.ts';
 import { erroApiDe, ErroFuncaoBanco, traduzir } from './erros.ts';
 import { criarLimites, criarPseudonimo, type Limites } from './limite.ts';
 import { rotaEu } from './rotas/eu.ts';
+import { LIMITE_CORPO_ESCRITA, rotasEscritasUsuarios } from './rotas/escritas-usuarios.ts';
 import { rotasPermissoes } from './rotas/permissoes.ts';
 import { rotasReajustes } from './rotas/reajustes.ts';
 import { rotaSessao } from './rotas/sessao.ts';
@@ -64,6 +65,20 @@ export function registrarCentral(app: FastifyInstance, opcoes: OpcoesCentral): v
         return responderErro(erro, req, reply);
       });
 
+      // Corpo guardado como TEXTO, sem interpretar, qualquer que seja o tipo: o tipo (415) e o
+      // JSON (400) são conferidos no handler (corpoJson), depois da sessão, da permissão e do
+      // OTP recente. Com os parsers padrão, isso aconteceria antes dos preHandlers, e o erro do
+      // JSON.parse (que repete um trecho do corpo, e portanto do motivo) iria para o log.
+      // O tamanho continua barrado aqui (413), antes de tudo.
+      escopo.removeAllContentTypeParsers();
+      escopo.addContentTypeParser(
+        '*',
+        { parseAs: 'string', bodyLimit: LIMITE_CORPO_ESCRITA },
+        (_req, corpo, pronto) => {
+          pronto(null, corpo);
+        },
+      );
+
       escopo.addHook('onRequest', async (req, reply) => {
         void reply.header('cache-control', 'no-store');
         const espera = limites.falhas.excedido(pseudonimo(req.ip));
@@ -102,6 +117,7 @@ export function registrarCentral(app: FastifyInstance, opcoes: OpcoesCentral): v
       rotaSessao(escopo, recursos);
       rotasPermissoes(escopo, recursos);
       rotasUsuarios(escopo, recursos);
+      rotasEscritasUsuarios(escopo, recursos);
       rotasReajustes(escopo, recursos);
       pronto();
     },

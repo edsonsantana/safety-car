@@ -37,6 +37,12 @@ const SEM_OPERADOR = 4;
 const SO_SOLICITA = 5;
 const SO_APROVA = 6;
 const REVOGADO = 7;
+/** Alvo das escritas (etapa 5): operador ativo sem permissão; os testes o devolvem a isso. */
+const ALVO = 8;
+/** Central ativo sem cadastro de operador: alvo do cadastro (etapa 5, irreversível). */
+const ALVO_CADASTRO = 9;
+/** Sub que não existe na semente. */
+const SUB_DESCONHECIDO = '00000000-0000-4000-8000-0000000a0bff';
 
 let config: Config;
 let poolCentral: pg.Pool | undefined;
@@ -62,8 +68,17 @@ before(async () => {
 
 after(async () => {
   await Promise.all(apps.map((app) => app.close()));
-  await Promise.all([poolCentral?.end(), poolApp?.end()]);
+  await Promise.all([poolCentral?.end(), poolApp?.end(), poolMigrator?.end()]);
 });
+
+let poolMigrator: pg.Pool | undefined;
+/** Pool do migrator, só para ler a auditoria; undefined sem a senha no .env. */
+function migrator(): pg.Pool | undefined {
+  const senha = process.env.SAFETYCAR_MIGRATOR_PASSWORD;
+  if (senha === undefined || senha === '') return undefined;
+  poolMigrator ??= criarPool({ ...config.banco, usuario: 'safetycar_migrator', senha });
+  return poolMigrator;
+}
 
 /** Pools criados no before (que recusa rodar fora do banco descartável). */
 function pools(): { central: pg.Pool; app: pg.Pool } {
@@ -98,7 +113,9 @@ describe('papel e funções do banco da Central', () => {
     assert.equal(await banco.atorPorSub(sub(SEM_PERMISSAO)), id(SEM_PERMISSAO));
     assert.equal(await banco.atorPorSub(sub(SUSPENSO)), undefined);
     assert.equal(await banco.atorPorSub(sub(SEM_OPERADOR)), undefined);
-    assert.equal(await banco.atorPorSub('00000000-0000-4000-8000-0000000a0b09'), undefined);
+    assert.equal(await banco.atorPorSub(sub(ALVO)), id(ALVO));
+    assert.equal(await banco.atorPorSub(sub(ALVO_CADASTRO)), undefined, 'ainda não é operador');
+    assert.equal(await banco.atorPorSub(SUB_DESCONHECIDO), undefined);
   });
 
   test('operador_tem_permissao e permissões vigentes', async () => {
@@ -252,17 +269,19 @@ describe('leituras da Central (etapa 4) com o banco real', () => {
     assert.equal(resposta.statusCode, 200);
     assert.equal(resposta.headers['cache-control'], 'no-store');
     const todos = resposta.json<PaginaJson<{ id: string }>>();
-    assert.equal(todos.total, 6, 'operadores 01, 02, 03, 05, 06 e 07');
+    // Etapa 5: a semente ganhou o operador 08 (alvo das escritas); o 09 só vira operador nas
+    // escritas, que rodam depois destas leituras.
+    assert.equal(todos.total, 7, 'operadores 01, 02, 03, 05, 06, 07 e 08');
     assert.deepEqual(
       todos.itens.map((o) => o.id).sort(),
-      [ADMIN, SEM_PERMISSAO, SUSPENSO, SO_SOLICITA, SO_APROVA, REVOGADO].map(id).sort(),
+      [ADMIN, SEM_PERMISSAO, SUSPENSO, SO_SOLICITA, SO_APROVA, REVOGADO, ALVO].map(id).sort(),
     );
     assert.ok(!resposta.body.includes('exemplo.invalid'), 'sem e-mail');
     assert.ok(!log.texto.includes(sub(ADMIN)) && !log.texto.includes('exemplo.invalid'));
 
     // Páginas de 2: juntas reproduzem a lista completa, na mesma ordem, sem repetir nem pular.
     const paginas: string[] = [];
-    for (let pagina = 1; pagina <= 3; pagina += 1) {
+    for (let pagina = 1; pagina <= 4; pagina += 1) {
       const parte = (await get(`/central/usuarios?limite=2&pagina=${String(pagina)}`, ADMIN))
         .resposta;
       paginas.push(...parte.json<PaginaJson<{ id: string }>>().itens.map((o) => o.id));
@@ -273,10 +292,10 @@ describe('leituras da Central (etapa 4) com o banco real', () => {
     );
 
     // Além do fim (inclusive no teto de 10000): itens vazios, mas o total verdadeiro.
-    for (const pagina of [4, 10000]) {
+    for (const pagina of [5, 10000]) {
       const alem = (await get(`/central/usuarios?limite=2&pagina=${String(pagina)}`, ADMIN))
         .resposta;
-      assert.deepEqual(alem.json(), { pagina, limite: 2, total: 6, itens: [] });
+      assert.deepEqual(alem.json(), { pagina, limite: 2, total: 7, itens: [] });
     }
     for (const query of ['limite=101', 'pagina=10001', 'pagina=0']) {
       const invalida = (await get(`/central/usuarios?${query}`, ADMIN)).resposta;
@@ -418,5 +437,312 @@ describe('leituras da Central (etapa 4) com o banco real', () => {
     assert.equal(acr.statusCode, 401);
     const azp = (await get('/central/usuarios', ADMIN, { azp: 'safetycar-web' })).resposta;
     assert.equal(azp.statusCode, 401);
+  });
+});
+
+// Escritas (etapa 5). Rodam DEPOIS das leituras (o node:test roda os testes deste arquivo em
+// ordem) e devolvem o operador 08 ao estado da semente: ativo e sem permissão vigente. Só o
+// cadastro do 09 como operador fica, por não ter volta, e é o último teste que muda estado.
+describe('escritas da Central (etapa 5) com o banco real', () => {
+  const MOTIVO = '[TESTE] motivo fictício da integração';
+  /** Ids gravados pelas escritas, conferidos na auditoria no fim. */
+  const gravados = { concessao: '', revogacao: '' };
+
+  type Metodo = 'POST' | 'PUT';
+  const escrever = async (
+    n: number,
+    metodo: Metodo,
+    url: string,
+    corpo: unknown,
+    opcoes: { idadeOtp?: number; tipo?: string; bruto?: string } = {},
+  ) => {
+    const { app, log } = montar();
+    const authTime = Math.floor(Date.now() / 1000) - (opcoes.idadeOtp ?? 5);
+    const token = await tokenCentral(chaves, sub(n), { auth_time: authTime });
+    const resposta = await app.inject({
+      method: metodo,
+      url,
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': opcoes.tipo ?? 'application/json',
+      },
+      payload: opcoes.bruto ?? JSON.stringify(corpo),
+    });
+    assert.ok(!log.texto.includes(MOTIVO), `o motivo foi para o log (${url})`);
+    assert.ok(!log.texto.includes('exemplo.invalid'), 'e-mail no log');
+    assert.equal(resposta.headers['cache-control'], 'no-store');
+    return resposta;
+  };
+
+  const usuario = (n: number | string) => `/central/usuarios/${typeof n === 'number' ? id(n) : n}`;
+  const ID_INEXISTENTE = '00000000-0000-4000-8000-0000000a0aff';
+
+  /** Todas as escritas, com corpo válido, sobre o alvo 08 (e o 09 no cadastro). */
+  const TODAS: [Metodo, string, unknown][] = [
+    ['POST', `${usuario(ALVO)}/permissoes`, { codigo: 'aprovar_reajuste_taxa', motivo: MOTIVO }],
+    ['POST', `${usuario(ALVO)}/permissoes/conceder_permissao/revogacao`, { motivo: MOTIVO }],
+    ['POST', `${usuario(ALVO)}/desativacao`, { motivo: MOTIVO }],
+    ['POST', `${usuario(ALVO)}/ativacao`, { motivo: MOTIVO }],
+    ['PUT', `${usuario(ALVO)}/status`, { status: 'suspenso', motivo: MOTIVO }],
+    ['POST', `${usuario(ALVO_CADASTRO)}/operador`, { motivo: MOTIVO }],
+  ];
+
+  /** Situação do 08 pelo papel da Central: ator, operador ativo e permissões vigentes. */
+  const situacaoAlvo = async () => {
+    const { rows } = await pools().central.query<{ ativo: boolean }>(
+      'SELECT ativo FROM operador_central WHERE usuario_id = $1',
+      [id(ALVO)],
+    );
+    const vigentes = await pools().central.query<{ codigo: string }>(
+      `SELECT permissao_codigo AS codigo FROM vw_operador_permissao
+        WHERE operador_id = $1 AND vigente ORDER BY 1`,
+      [id(ALVO)],
+    );
+    return {
+      ator: await banco.atorPorSub(sub(ALVO)),
+      ativo: rows[0]?.ativo,
+      vigentes: vigentes.rows.map((r) => r.codigo),
+    };
+  };
+  const SITUACAO_INICIAL = { ator: id(ALVO), ativo: true, vigentes: [] };
+
+  const erro = (resposta: { body: string }) => corpoErro(resposta).codigo;
+
+  test('sem conceder_permissao (inclusive revogada): 403 em toda escrita, nada gravado', async () => {
+    for (const n of [SEM_PERMISSAO, SO_APROVA, REVOGADO]) {
+      for (const [metodo, url, corpo] of TODAS) {
+        const resposta = await escrever(n, metodo, url, corpo);
+        assert.equal(resposta.statusCode, 403, `operador ${String(n)} em ${metodo} ${url}`);
+        assert.equal(erro(resposta), 'acesso_negado');
+      }
+    }
+    assert.deepEqual(await situacaoAlvo(), SITUACAO_INICIAL);
+    assert.equal(await banco.atorPorSub(sub(ALVO_CADASTRO)), undefined);
+  });
+
+  test('OTP vencido (auth_time de 601 s): 401 otp_recente_exigido com max_age, nada gravado', async () => {
+    for (const [metodo, url, corpo] of TODAS) {
+      const resposta = await escrever(ADMIN, metodo, url, corpo, { idadeOtp: 601 });
+      assert.equal(resposta.statusCode, 401, `${metodo} ${url}`);
+      assert.equal(erro(resposta), 'otp_recente_exigido');
+      assert.match(String(resposta.headers['www-authenticate']), /max_age=600/);
+    }
+    assert.deepEqual(await situacaoAlvo(), SITUACAO_INICIAL);
+    assert.equal(await banco.atorPorSub(sub(ALVO_CADASTRO)), undefined);
+  });
+
+  test('415 e 400 antes de tocar o banco', async () => {
+    const url = `${usuario(ALVO)}/desativacao`;
+    const texto = await escrever(ADMIN, 'POST', url, null, { tipo: 'text/plain', bruto: MOTIVO });
+    assert.equal(texto.statusCode, 415);
+    const malformado = await escrever(ADMIN, 'POST', url, null, {
+      bruto: `{"motivo":"${MOTIVO}"`,
+    });
+    assert.equal(malformado.statusCode, 400);
+    const curto = await escrever(ADMIN, 'POST', url, { motivo: '  curto  ' });
+    assert.equal(curto.statusCode, 400);
+    assert.deepEqual(await situacaoAlvo(), SITUACAO_INICIAL);
+  });
+
+  test('conceder permissão sensível e revogar: 201, efetiva, repetição 409 e estado devolvido', async () => {
+    const conceder = () =>
+      escrever(ADMIN, 'POST', `${usuario(ALVO)}/permissoes`, {
+        codigo: 'aprovar_reajuste_taxa',
+        motivo: MOTIVO,
+      });
+    const revogar = () =>
+      escrever(ADMIN, 'POST', `${usuario(ALVO)}/permissoes/aprovar_reajuste_taxa/revogacao`, {
+        motivo: MOTIVO,
+      });
+
+    const concedida = await conceder();
+    assert.equal(concedida.statusCode, 201);
+    const { concessaoId, codigo } = concedida.json<{ concessaoId: string; codigo: string }>();
+    assert.equal(codigo, 'aprovar_reajuste_taxa');
+    assert.match(concessaoId, /^[0-9a-f-]{36}$/);
+    gravados.concessao = concessaoId;
+    assert.equal(await banco.temPermissao(id(ALVO), 'aprovar_reajuste_taxa'), true);
+
+    const repetida = await conceder();
+    assert.equal(repetida.statusCode, 409);
+    assert.equal(erro(repetida), 'permissao_em_conflito');
+
+    const revogada = await revogar();
+    assert.equal(revogada.statusCode, 201);
+    const corpo = revogada.json<{ revogacaoId: string; codigo: string }>();
+    assert.equal(corpo.codigo, 'aprovar_reajuste_taxa');
+    gravados.revogacao = corpo.revogacaoId;
+    assert.equal(await banco.temPermissao(id(ALVO), 'aprovar_reajuste_taxa'), false);
+
+    const revogadaDeNovo = await revogar();
+    assert.equal(revogadaDeNovo.statusCode, 409);
+    assert.equal(erro(revogadaDeNovo), 'permissao_em_conflito');
+    assert.deepEqual(await situacaoAlvo(), SITUACAO_INICIAL);
+  });
+
+  test('conceder: a si mesmo 403, alvo inexistente ou não operador 404, fora do catálogo 422', async () => {
+    const corpo = { codigo: 'solicitar_reajuste_taxa', motivo: MOTIVO };
+    const aSiMesmo = await escrever(ADMIN, 'POST', `${usuario(ADMIN)}/permissoes`, corpo);
+    assert.equal(aSiMesmo.statusCode, 403);
+    assert.equal(erro(aSiMesmo), 'acao_sobre_si_mesmo');
+    for (const alvo of [ID_INEXISTENTE, id(SEM_OPERADOR), id(ALVO_CADASTRO)]) {
+      const resposta = await escrever(ADMIN, 'POST', `${usuario(alvo)}/permissoes`, corpo);
+      assert.equal(resposta.statusCode, 404, alvo);
+      assert.equal(erro(resposta), 'nao_encontrado');
+    }
+    const foraDoCatalogo = await escrever(ADMIN, 'POST', `${usuario(ALVO)}/permissoes`, {
+      codigo: 'nao_existe',
+      motivo: MOTIVO,
+    });
+    assert.equal(foraDoCatalogo.statusCode, 422);
+    assert.equal(await banco.temPermissao(id(ADMIN), 'solicitar_reajuste_taxa'), false);
+    assert.deepEqual(await situacaoAlvo(), SITUACAO_INICIAL);
+  });
+
+  test('revogar: o que não existe 409, fora do catálogo 404, último titular 409', async () => {
+    const revogar = (n: number | string, codigo: string) =>
+      escrever(ADMIN, 'POST', `${usuario(n)}/permissoes/${codigo}/revogacao`, { motivo: MOTIVO });
+
+    const naoTem = await revogar(ALVO, 'solicitar_reajuste_taxa');
+    assert.equal(naoTem.statusCode, 409);
+    assert.equal(erro(naoTem), 'permissao_em_conflito');
+    assert.equal((await revogar(ALVO, 'nao_existe')).statusCode, 404);
+    assert.equal((await revogar(ID_INEXISTENTE, 'conceder_permissao')).statusCode, 404);
+
+    // O 01 é o único titular efetivo de conceder_permissao (o 07 teve a dele revogada).
+    const ultimo = await revogar(ADMIN, 'conceder_permissao');
+    assert.equal(ultimo.statusCode, 409);
+    assert.equal(erro(ultimo), 'ultimo_titular');
+    assert.equal(await banco.temPermissao(id(ADMIN), 'conceder_permissao'), true);
+  });
+
+  test('desativar e reativar o operador: 204, repetição 409, inativo não recebe permissão', async () => {
+    const acao = (n: number | string, qual: 'desativacao' | 'ativacao') =>
+      escrever(ADMIN, 'POST', `${usuario(n)}/${qual}`, { motivo: MOTIVO });
+
+    assert.equal((await acao(ALVO, 'desativacao')).statusCode, 204);
+    assert.equal(await banco.atorPorSub(sub(ALVO)), undefined, 'inativo perde a sessão');
+    const deNovo = await acao(ALVO, 'desativacao');
+    assert.equal(deNovo.statusCode, 409);
+    assert.equal(erro(deNovo), 'situacao_ja_aplicada');
+
+    const concessao = await escrever(ADMIN, 'POST', `${usuario(ALVO)}/permissoes`, {
+      codigo: 'aprovar_reajuste_taxa',
+      motivo: MOTIVO,
+    });
+    assert.equal(concessao.statusCode, 409);
+    assert.equal(erro(concessao), 'operador_inativo');
+
+    assert.equal((await acao(ALVO, 'ativacao')).statusCode, 204);
+    assert.equal((await acao(ALVO, 'ativacao')).statusCode, 409);
+
+    const aSiMesmo = await acao(ADMIN, 'desativacao');
+    assert.equal(aSiMesmo.statusCode, 403);
+    assert.equal(erro(aSiMesmo), 'acao_sobre_si_mesmo');
+    assert.equal((await acao(ID_INEXISTENTE, 'ativacao')).statusCode, 404);
+    assert.deepEqual(await situacaoAlvo(), SITUACAO_INICIAL);
+  });
+
+  test('status do usuário: suspenso, bloqueado e de volta a ativo; repetição 409', async () => {
+    const status = (s: string, n = ALVO) =>
+      escrever(ADMIN, 'PUT', `${usuario(n)}/status`, { status: s, motivo: MOTIVO });
+
+    assert.equal((await status('suspenso')).statusCode, 204);
+    assert.equal(await banco.atorPorSub(sub(ALVO)), undefined, 'suspenso perde a sessão');
+    const repetido = await status('suspenso');
+    assert.equal(repetido.statusCode, 409);
+    assert.equal(erro(repetido), 'situacao_ja_aplicada');
+    assert.equal((await status('bloqueado')).statusCode, 204);
+    assert.equal((await status('ativo')).statusCode, 204);
+
+    const aSiMesmo = await status('suspenso', ADMIN);
+    assert.equal(aSiMesmo.statusCode, 403);
+    assert.equal(erro(aSiMesmo), 'acao_sobre_si_mesmo');
+    // Usuário central que não é operador: a Central não o enxerga (pendência 23).
+    assert.equal((await status('suspenso', SEM_OPERADOR)).statusCode, 404);
+    assert.deepEqual(await situacaoAlvo(), SITUACAO_INICIAL);
+  });
+
+  test('cadastro de operador (irreversível, por último): 201, repetição 409, inexistente 404', async () => {
+    const cadastrar = (n: number | string) =>
+      escrever(ADMIN, 'POST', `${usuario(n)}/operador`, { motivo: MOTIVO });
+
+    const cadastrado = await cadastrar(ALVO_CADASTRO);
+    assert.equal(cadastrado.statusCode, 201);
+    assert.deepEqual(cadastrado.json(), { id: id(ALVO_CADASTRO) });
+    assert.equal(await banco.atorPorSub(sub(ALVO_CADASTRO)), id(ALVO_CADASTRO));
+
+    const deNovo = await cadastrar(ALVO_CADASTRO);
+    assert.equal(deNovo.statusCode, 409);
+    assert.equal(erro(deNovo), 'ja_e_operador');
+    const inexistente = await cadastrar(ID_INEXISTENTE);
+    assert.equal(inexistente.statusCode, 404);
+    assert.equal(erro(inexistente), 'nao_encontrado');
+  });
+
+  test('auditoria: um evento central_* por ação, pela Central, sem e-mail (como migrator)', async (t) => {
+    const pool = migrator();
+    if (pool === undefined) {
+      t.skip('SAFETYCAR_MIGRATOR_PASSWORD ausente no .env');
+      return;
+    }
+    interface Evento {
+      ator: string | null;
+      papel: string;
+      motivo: string | null;
+      status: string | null;
+    }
+    const eventos = async (acao: string, entidadeId: string) =>
+      (
+        await pool.query<Evento>(
+          `SELECT ator_usuario_id AS ator, papel_bd AS papel, depois ->> 'motivo' AS motivo,
+                  depois ->> 'status' AS status
+             FROM auditoria WHERE acao = $1 AND entidade_id = $2 ORDER BY criado_em, id`,
+          [acao, entidadeId],
+        )
+      ).rows;
+    const umaVez = async (acao: string, entidadeId: string) => {
+      const linhas = await eventos(acao, entidadeId);
+      assert.equal(linhas.length, 1, `${acao} em ${entidadeId}`);
+      const [linha] = linhas;
+      assert.ok(linha !== undefined);
+      assert.equal(linha.ator, id(ADMIN), acao);
+      assert.equal(linha.papel, 'safetycar_central', acao);
+      assert.equal(linha.motivo, MOTIVO, acao);
+    };
+
+    assert.ok(gravados.concessao !== '' && gravados.revogacao !== '', 'as escritas rodaram antes');
+    await umaVez('central_permissao_concedida', gravados.concessao);
+    await umaVez('central_permissao_revogada', gravados.revogacao);
+    // A linha automática do trigger (parametrizacao_insert) acompanha cada uma.
+    assert.equal((await eventos('parametrizacao_insert', gravados.concessao)).length, 1);
+    assert.equal((await eventos('parametrizacao_insert', gravados.revogacao)).length, 1);
+    // As repetições recusadas (409) não gravaram nada.
+    await umaVez('central_desativar_operador', id(ALVO));
+    await umaVez('central_ativar_operador', id(ALVO));
+    await umaVez('central_cadastrar_operador', id(ALVO_CADASTRO));
+    assert.deepEqual(
+      (await eventos('central_definir_status_usuario', id(ALVO))).map((e) => e.status),
+      ['suspenso', 'bloqueado', 'ativo'],
+    );
+    // Nenhuma ação recusada (sobre si mesmo, último titular) deixou evento sobre o 01.
+    for (const acao of [
+      'central_permissao_concedida',
+      'central_permissao_revogada',
+      'central_desativar_operador',
+      'central_definir_status_usuario',
+    ]) {
+      const sobreAdmin: pg.QueryResult = await pool.query(
+        `SELECT 1 FROM auditoria
+          WHERE acao = $1 AND (entidade_id = $2::uuid OR depois ->> 'operador_id' = $3::text)`,
+        [acao, id(ADMIN), id(ADMIN)],
+      );
+      assert.equal(sobreAdmin.rowCount, 0, acao);
+    }
+    const comEmail = await pool.query<{ total: string }>(
+      `SELECT count(*) AS total FROM auditoria a WHERE to_jsonb(a)::text ILIKE '%exemplo.invalid%'`,
+      [],
+    );
+    assert.equal(comEmail.rows[0]?.total, '0');
   });
 });

@@ -20,6 +20,7 @@ import type {
   PermissaoCatalogo,
   ReajusteDetalhe,
 } from '../src/central/leituras.ts';
+import type { EntradaPermissao, Recusa, Resultado } from '../src/central/escritas.ts';
 import type { Limites } from '../src/central/limite.ts';
 import { bancoOk, LogCapturado, verificadorRecusaTudo } from './apoio.ts';
 
@@ -115,6 +116,10 @@ export function montarAppCentral(opcoes: OpcoesMontagem) {
   });
   return { app, log };
 }
+
+/** Ids que o banco falso devolve nas escritas. */
+export const ID_CONCESSAO_FALSA = uuidTeste(0xc0c);
+export const ID_REVOGACAO_FALSA = uuidTeste(0xc0d);
 
 export const corpoErro = (resposta: { body: string }) =>
   (JSON.parse(resposta.body) as { erro: { codigo: string; mensagem: string } }).erro;
@@ -258,6 +263,44 @@ export class BancoCentralFalso implements BancoCentral {
 
   reajuste(id: string) {
     return this.#ler('reajuste', () => this.reajustesCadastrados.find((r) => r.id === id));
+  }
+
+  /** Escritas pedidas, com os argumentos (para conferir ator, motivo já aparado etc.). */
+  readonly escritas: { nome: string; entrada: Record<string, unknown> }[] = [];
+  /** Se definido para uma escrita, ela devolve esta recusa ou falha com este erro. */
+  readonly respostasEscrita = new Map<string, Recusa | Error>();
+
+  #escrever<T>(nome: string, entrada: object, valor: T): Promise<Resultado<T>> {
+    this.escritas.push({ nome, entrada: { ...entrada } });
+    const resposta = this.respostasEscrita.get(nome);
+    if (resposta instanceof Error) return Promise.reject(resposta);
+    if (resposta !== undefined) return Promise.resolve({ ok: false, recusa: resposta });
+    return Promise.resolve({ ok: true, valor });
+  }
+
+  concederPermissao(entrada: EntradaPermissao) {
+    return this.#escrever('concederPermissao', entrada, { concessaoId: ID_CONCESSAO_FALSA });
+  }
+
+  revogarPermissao(entrada: EntradaPermissao) {
+    return this.#escrever('revogarPermissao', entrada, { revogacaoId: ID_REVOGACAO_FALSA });
+  }
+
+  definirOperadorAtivo(entrada: {
+    ator: string;
+    operador: string;
+    ativo: boolean;
+    motivo: string;
+  }) {
+    return this.#escrever('definirOperadorAtivo', entrada, undefined);
+  }
+
+  definirStatusUsuario(entrada: { ator: string; usuario: string; status: string; motivo: string }) {
+    return this.#escrever('definirStatusUsuario', entrada, undefined);
+  }
+
+  cadastrarOperador(entrada: { ator: string; usuario: string; motivo: string }) {
+    return this.#escrever('cadastrarOperador', entrada, undefined);
   }
 
   encerrar() {

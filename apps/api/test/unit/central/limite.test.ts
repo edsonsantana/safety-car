@@ -4,7 +4,12 @@ import { after, before, describe, test } from 'node:test';
 
 import type { FastifyInstance } from 'fastify';
 
-import { criarLimites, criarPseudonimo, LimiteJanela } from '../../../src/central/limite.ts';
+import {
+  criarLimites,
+  criarPseudonimo,
+  LimiteJanela,
+  LIMITES_PADRAO,
+} from '../../../src/central/limite.ts';
 import {
   BancoCentralFalso,
   type Chaves,
@@ -111,6 +116,75 @@ describe('limites nas rotas', () => {
       (await app.inject({ method: 'GET', url: '/central/eu', headers })).statusCode,
       200,
     );
+  });
+
+  test('padrão de 20 escritas/min: POST e PUT em /central/usuarios; a 21ª recebe 429', async () => {
+    assert.equal(LIMITES_PADRAO.escritaPorMinuto, 20);
+    let agora = Date.now();
+    const relogio = () => agora;
+    const admin = uuidTeste(0xf3);
+    const banco = new BancoCentralFalso(
+      new Map([
+        [
+          admin,
+          { ator: uuidTeste(0xf4), permissoes: [{ codigo: 'conceder_permissao', sensivel: true }] },
+        ],
+      ]),
+    );
+    // Valores padrão (LIMITES_PADRAO), só com o relógio controlado pelo teste.
+    const montado = montarAppCentral({
+      chaves,
+      banco,
+      agora: relogio,
+      limites: criarLimites(relogio),
+    });
+    apps.push(montado.app);
+    const headers = {
+      authorization: `Bearer ${await tokenCentral(chaves, admin)}`,
+      'content-type': 'application/json',
+    };
+    const alvo = `/central/usuarios/${uuidTeste(0xf5)}`;
+    const motivo = 'Motivo fictício do teste de limite';
+    // POST e PUT alternados, nas rotas de escrita da etapa 5.
+    const escritas: { method: 'POST' | 'PUT'; url: string; payload: string }[] = [
+      { method: 'POST', url: `${alvo}/ativacao`, payload: JSON.stringify({ motivo }) },
+      {
+        method: 'PUT',
+        url: `${alvo}/status`,
+        payload: JSON.stringify({ status: 'ativo', motivo }),
+      },
+    ];
+    const escrever = (i: number) => {
+      const escrita = escritas[i % escritas.length];
+      assert.ok(escrita !== undefined);
+      return montado.app.inject({ ...escrita, headers });
+    };
+
+    for (let i = 0; i < 20; i += 1) {
+      assert.equal((await escrever(i)).statusCode, 204, `escrita ${String(i + 1)}`);
+    }
+    const vigesimaPrimeira = await escrever(20);
+    assert.equal(vigesimaPrimeira.statusCode, 429);
+    assert.equal(corpoErro(vigesimaPrimeira).codigo, 'limite_excedido');
+    assert.match(String(vigesimaPrimeira.headers['retry-after']), /^\d+$/);
+    assert.equal(vigesimaPrimeira.headers['cache-control'], 'no-store');
+    assert.equal(banco.escritas.length, 20, 'a 21ª não chegou ao banco');
+    assert.deepEqual([...new Set(banco.escritas.map((e) => e.nome))].sort(), [
+      'definirOperadorAtivo',
+      'definirStatusUsuario',
+    ]);
+
+    // O PUT também está barrado (o limite é por ator, não por rota) e a leitura continua livre.
+    assert.equal((await escrever(1)).statusCode, 429);
+    assert.equal(
+      (await montado.app.inject({ method: 'GET', url: '/central/eu', headers })).statusCode,
+      200,
+    );
+
+    // Janela seguinte: volta a escrever.
+    agora += 60_000;
+    assert.equal((await escrever(0)).statusCode, 204);
+    assert.equal(banco.escritas.length, 21);
   });
 
   test('falhas (401/403) por IP: atingido o limite, nem o token válido passa', async () => {

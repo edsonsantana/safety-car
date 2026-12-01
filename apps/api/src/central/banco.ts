@@ -4,6 +4,7 @@ import { ErroPapelBanco } from '../banco.ts';
 import type { Config } from '../config.ts';
 import { NOME_SERVICO } from '../identidade.ts';
 import { ErroFuncaoBanco, sqlstateDe } from './erros.ts';
+import { criarEscritasCentral, type EscritasCentral } from './escritas.ts';
 import { criarLeiturasCentral, type LeiturasCentral } from './leituras.ts';
 
 export interface PermissaoVigente {
@@ -16,7 +17,7 @@ export interface PermissaoVigente {
  * Toda falha vira ErroFuncaoBanco (nome da função + SQLSTATE, sem a mensagem do banco).
  * Interface para os testes trocarem por um falso.
  */
-export interface BancoCentral extends LeiturasCentral {
+export interface BancoCentral extends LeiturasCentral, EscritasCentral {
   /** usuario.id do operador ativo com este sub (0021); undefined em qualquer outro caso. */
   atorPorSub(keycloakSub: string): Promise<string | undefined>;
   /** O ator tem a permissão agora? (operador_tem_permissao, 0014). */
@@ -31,6 +32,53 @@ export interface BancoCentral extends LeiturasCentral {
 /** Pool ou cliente avulso. */
 export interface Executor {
   query<R extends pg.QueryResultRow>(texto: string, valores: unknown[]): Promise<pg.QueryResult<R>>;
+}
+
+/** O pool: além de consultar, empresta uma conexão exclusiva para as transações das escritas. */
+export interface PoolCentral extends Executor {
+  /** Opcional só para os testes de leitura, que passam um executor simples. */
+  connect?(): Promise<Conexao>;
+}
+
+/** Conexão exclusiva do pool; release(true) a descarta em vez de devolvê-la. */
+export interface Conexao extends Executor {
+  release(descartar?: boolean): void;
+}
+
+/**
+ * Transação única: BEGIN, fn e COMMIT na mesma conexão. Qualquer erro (do banco ou da própria
+ * fn) desfaz tudo com ROLLBACK; se o ROLLBACK também falhar, a conexão é descartada. `confirmar`
+ * decide, pelo resultado, entre COMMIT e ROLLBACK (uma recusa das pré-checagens não grava nada).
+ */
+export async function emTransacao<T>(
+  executor: PoolCentral,
+  fn: (conexao: Executor) => Promise<T>,
+  confirmar: (resultado: T) => boolean = () => true,
+): Promise<T> {
+  if (executor.connect === undefined) throw new Error('executor da Central sem connect()');
+  let conexao: Conexao;
+  try {
+    conexao = await executor.connect();
+  } catch (erro) {
+    throw new ErroFuncaoBanco('connect', sqlstateDe(erro));
+  }
+  let descartar = false;
+  try {
+    await executar(conexao, 'BEGIN', 'BEGIN', []);
+    const resultado = await fn(conexao);
+    if (confirmar(resultado)) await executar(conexao, 'COMMIT', 'COMMIT', []);
+    else await executar(conexao, 'ROLLBACK', 'ROLLBACK', []);
+    return resultado;
+  } catch (erro) {
+    try {
+      await conexao.query('ROLLBACK', []);
+    } catch {
+      descartar = true;
+    }
+    throw erro;
+  } finally {
+    conexao.release(descartar);
+  }
 }
 
 /** Executa e, em caso de erro, troca o erro do pg por ErroFuncaoBanco (sem mensagem nem detalhe). */
@@ -48,11 +96,12 @@ export async function executar<R extends pg.QueryResultRow>(
 }
 
 export function criarBancoCentral(
-  executor: Executor,
+  executor: PoolCentral,
   encerrar: () => Promise<void> = () => Promise.resolve(),
 ): BancoCentral {
   return {
     ...criarLeiturasCentral(executor),
+    ...criarEscritasCentral(executor),
     async atorPorSub(keycloakSub) {
       const linhas = await executar<{ ator: string | null }>(
         executor,

@@ -26,7 +26,7 @@ export function sqlstateDe(erro: unknown): string {
   return 'conexao';
 }
 
-interface Traducao {
+export interface Traducao {
   readonly status: number;
   readonly codigo: string;
   readonly mensagem: string;
@@ -131,6 +131,32 @@ export const TRADUCOES: Readonly<Record<string, Traducao>> = {
   '57014': INDISPONIVEL,
   conexao: INDISPONIVEL,
 };
+
+/**
+ * Respostas próprias das escritas (etapa 5). Vêm das pré-checagens feitas na transação, ou de
+ * SQLSTATEs que numa rota específica têm um sentido só (sobrescritas da tabela acima).
+ */
+export const NAO_ENCONTRADO: Traducao = {
+  status: 404,
+  codigo: 'nao_encontrado',
+  mensagem: 'Recurso não encontrado.',
+};
+export const OPERADOR_INATIVO: Traducao = {
+  status: 409,
+  codigo: 'operador_inativo',
+  mensagem: 'O operador está inativo.',
+};
+export const SITUACAO_JA_APLICADA: Traducao = {
+  status: 409,
+  codigo: 'situacao_ja_aplicada',
+  mensagem: 'O usuário já está nessa situação, ou ela não pode ser alterada por aqui.',
+};
+export const JA_E_OPERADOR: Traducao = {
+  status: 409,
+  codigo: 'ja_e_operador',
+  mensagem: 'O usuário já é operador da Central.',
+};
+export const PERMISSAO_INVALIDA: Traducao = DADOS_INVALIDOS;
 
 export function traduzir(sqlstate: string): Traducao {
   return TRADUCOES[sqlstate] ?? ERRO_INTERNO;

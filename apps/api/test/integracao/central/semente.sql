@@ -10,6 +10,12 @@
 -- 05                05                 operador ativo, só solicitar_reajuste_taxa
 -- 06                06                 operador ativo, só aprovar_reajuste_taxa
 -- 07                07                 operador ativo, conceder_permissao e solicitar_reajuste_taxa REVOGADAS
+-- 08                08                 operador ativo, sem permissão: ALVO das escritas (etapa 5)
+-- 09                09                 central ativo, sem cadastro de operador: ALVO do cadastro (etapa 5)
+--
+-- As escritas da etapa 5 rodam DEPOIS das leituras e devolvem 08 ao estado inicial (ativo, sem
+-- permissão vigente). O cadastro de 09 como operador não se desfaz (operador não é excluído):
+-- por isso ele fica no fim e as leituras contam 7 operadores.
 --
 -- Reajustes (etapa 4, leituras), sobre duas regras fictícias de chaveiro × pneu (nacional e SP),
 -- fora da carga inicial da 0012, como no teste 18 do banco. Criados pelas funções da Central, na
@@ -30,7 +36,9 @@ INSERT INTO usuario (id, keycloak_sub, email, perfil, status) VALUES
   ('00000000-0000-4000-8000-0000000a0a04', '00000000-0000-4000-8000-0000000a0b04', 'api-central-04@exemplo.invalid', 'central', 'ativo'),
   ('00000000-0000-4000-8000-0000000a0a05', '00000000-0000-4000-8000-0000000a0b05', 'api-central-05@exemplo.invalid', 'central', 'ativo'),
   ('00000000-0000-4000-8000-0000000a0a06', '00000000-0000-4000-8000-0000000a0b06', 'api-central-06@exemplo.invalid', 'central', 'ativo'),
-  ('00000000-0000-4000-8000-0000000a0a07', '00000000-0000-4000-8000-0000000a0b07', 'api-central-07@exemplo.invalid', 'central', 'ativo');
+  ('00000000-0000-4000-8000-0000000a0a07', '00000000-0000-4000-8000-0000000a0b07', 'api-central-07@exemplo.invalid', 'central', 'ativo'),
+  ('00000000-0000-4000-8000-0000000a0a08', '00000000-0000-4000-8000-0000000a0b08', 'api-central-08@exemplo.invalid', 'central', 'ativo'),
+  ('00000000-0000-4000-8000-0000000a0a09', '00000000-0000-4000-8000-0000000a0b09', 'api-central-09@exemplo.invalid', 'central', 'ativo');
 
 SELECT conceder_permissao_inicial('00000000-0000-4000-8000-0000000a0a01', '[TESTE] administrador da integração');
 INSERT INTO operador_central (usuario_id) VALUES
@@ -41,7 +49,8 @@ INSERT INTO operador_central (usuario_id) VALUES
 SELECT cadastrar_operador('00000000-0000-4000-8000-0000000a0a01', u::uuid, '[TESTE] equipe da integração')
   FROM unnest(ARRAY['00000000-0000-4000-8000-0000000a0a05',
                     '00000000-0000-4000-8000-0000000a0a06',
-                    '00000000-0000-4000-8000-0000000a0a07']) u;
+                    '00000000-0000-4000-8000-0000000a0a07',
+                    '00000000-0000-4000-8000-0000000a0a08']) u;
 SELECT conceder_permissao('00000000-0000-4000-8000-0000000a0a01', '00000000-0000-4000-8000-0000000a0a05',
                           'solicitar_reajuste_taxa', '[TESTE] solicitante');
 SELECT conceder_permissao('00000000-0000-4000-8000-0000000a0a01', '00000000-0000-4000-8000-0000000a0a06',
