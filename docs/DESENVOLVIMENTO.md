@@ -50,7 +50,7 @@ bash db/scripts/testar_api_central.sh  # (na raiz) integração da Central num b
 
 ### API da Central (`/central`)
 
-Módulo próprio em `apps/api/src/central`. Usa o pool do `safetycar_central` e aceita **só** tokens do client da Central. Hoje tem a base (etapa 2), as leituras (etapa 4), as escritas de permissões e operadores (etapa 5) e o reajuste de taxa (etapa 6a). A etapa 6 foi dividida: a definição da primeira tarifa (6b) e os parâmetros (6c) vêm depois.
+Módulo próprio em `apps/api/src/central`. Usa o pool do `safetycar_central` e aceita **só** tokens do client da Central. Hoje tem a base (etapa 2), as leituras (etapa 4), as escritas de permissões e operadores (etapa 5), o reajuste de taxa (etapa 6a) e a definição da primeira tarifa (etapa 6b). Os parâmetros (6c) vêm depois.
 
 | Variável | Padrão | Uso |
 |---|---|---|
@@ -67,7 +67,7 @@ Na subida, a API confere que o pool da Central é o `safetycar_central`, sem sup
 3. O ator vem do `sub` por `ator_central`, **nunca** do corpo nem da URL. Sem ator: `403 acesso_negado`, a mesma resposta para quem não tem registro, não é operador, está inativo, não tem a permissão ou recebeu SC016.
 4. Limite por ator.
 5. Nas rotas com permissão: a API pergunta ao banco, com `operador_tem_permissao`, se o ator tem a permissão **efetiva agora** (concessão sem revogação, com operador, usuário e permissão ativos). Sem ela: o mesmo `403 acesso_negado`, **antes** de validar a entrada e de consultar qualquer dado. Assim, quem não tem a permissão não descobre se um id existe.
-6. Nas ações sensíveis (★, hoje todas as escritas menos `POST /central/sessao` e a simulação `POST /central/reajustes/simulacao`, que só lê): depois da permissão, OTP recente, com `auth_time` de até 600 s. Fora disso, `401 otp_recente_exigido` com `max_age=600`. Até aqui o banco só respondeu `ator_central` e `operador_tem_permissao`: nenhum dado foi lido e nada foi escrito. **As leituras não exigem OTP recente.**
+6. Nas ações sensíveis (★, hoje todas as escritas menos `POST /central/sessao` e as simulações `POST /central/reajustes/simulacao` e `POST /central/definicoes/simulacao`, que só leem): depois da permissão, OTP recente, com `auth_time` de até 600 s. Fora disso, `401 otp_recente_exigido` com `max_age=600`. Até aqui o banco só respondeu `ator_central` e `operador_tem_permissao`: nenhum dado foi lido e nada foi escrito. **As leituras não exigem OTP recente.**
 7. Nas escritas, depois do OTP: tipo do corpo (`415`), corpo e parâmetros (`400`) e, por fim, **uma transação** com as pré-checagens e a função do banco.
 
 | Rota | Permissão | Resposta |
@@ -86,6 +86,14 @@ Na subida, a API confere que o pool da Central é o `safetycar_central`, sem sup
 | ★ `POST /central/reajustes/:id/aprovacao` | `aprovar_reajuste_taxa` | corpo `{"motivo"}` → `aprovar_reajuste_taxa`. `200 {"id","regrasAfetadas","inicioEfetivo","regras":[…]}`, com as regras **gravadas** (as mesmas do `GET /central/reajustes/:id`), lidas na mesma transação |
 | ★ `POST /central/reajustes/:id/rejeicao` | `aprovar_reajuste_taxa` | corpo `{"motivo"}` → `rejeitar_reajuste_taxa`. `204` |
 | ★ `POST /central/reajustes/:id/cancelamento` | `solicitar_reajuste_taxa` **ou** `aprovar_reajuste_taxa` | corpo `{"motivo"}` → `cancelar_reajuste_taxa`. `204`. O banco aceita o próprio solicitante ou quem tem `aprovar_reajuste_taxa`; quem só tem solicitar e não pediu o lote recebe `403` |
+| `GET /central/definicoes` | `solicitar_reajuste_taxa` **ou** `aprovar_reajuste_taxa` | página de lotes de definição (`vw_definicao_taxa`): `{"id","situacao","itens","solicitadoPor","solicitadoEm","decididoPor","decididoEm","inicioEfetivo","regrasAfetadas"}`, do mais recente para o mais antigo. Mesmos filtros de `/central/reajustes` |
+| `GET /central/definicoes/:id` | idem | o lote com `motivo`, `motivoDecisao`, `itensGravados:[{"id","tipoParceiro","servico","uf","regiao","componente","unidade","valor"}]` (`definicao_taxa_item`, já com a região expandida em UFs) e, se aprovado, `regras:[{"regraId","regraOrigemId","tipoParceiro","servico","uf","componente","unidade","valor","inicioVigencia"}]` (`regra_taxa`) |
+| `POST /central/definicoes/simulacao` | idem | **só leitura, sem OTP recente**, limite de leitura, corpo de até **32 KiB**. Corpo `{"itens":[…]}`. `200 {"itens":[{"tipoParceiro","servico","uf","regiao","abrangencia","componente","unidade","valorNovo","regraAtualId","situacaoAtual","unidadeAtual","valorAtual","fimAtual","acao","problema"}]}` (`simular_definicao_taxa`). `acao`: `criar` ou `definir`; `problema`: `duplicado`, `ja_definida`, `regra_futura` ou nulo |
+| `GET /central/definicoes/:id/simulacao` | idem | o lote já pedido, simulado com as regras de **agora**. Mesma resposta. Lote inexistente: `404` |
+| ★ `POST /central/definicoes` | `solicitar_reajuste_taxa` | corpo de até **32 KiB**: `{"itens":[{"tipoParceiro","servico","componente","unidade"?,"valor","uf"\|"regiao"\|"nacional":true}],"motivo"}` → `solicitar_definicao_taxa`. `201 {"id","situacao","itens"}`, com `itens` já expandidos em UFs |
+| ★ `POST /central/definicoes/:id/aprovacao` | `aprovar_reajuste_taxa` | corpo `{"motivo"}` → `aprovar_definicao_taxa`. `200 {"id","regrasAfetadas","inicioEfetivo","regras":[…]}`, com as regras criadas, lidas na mesma transação. **Irreversível** |
+| ★ `POST /central/definicoes/:id/rejeicao` | `aprovar_reajuste_taxa` | corpo `{"motivo"}` → `rejeitar_definicao_taxa`. `204` |
+| ★ `POST /central/definicoes/:id/cancelamento` | `solicitar_reajuste_taxa` **ou** `aprovar_reajuste_taxa` | corpo `{"motivo"}` → `cancelar_definicao_taxa`. `204`. Como no reajuste: o banco aceita o próprio solicitante ou quem aprova; quem só solicita e não pediu o lote recebe `403` |
 | ★ `POST /central/usuarios/:id/permissoes` | `conceder_permissao` | corpo `{"codigo","motivo"}` → `conceder_permissao`. `201 {"concessaoId","codigo"}` |
 | ★ `POST /central/usuarios/:id/permissoes/:codigo/revogacao` | `conceder_permissao` | corpo `{"motivo"}` → `revogar_permissao`. `201 {"revogacaoId","codigo"}` |
 | ★ `POST /central/usuarios/:id/desativacao` e `/ativacao` | `conceder_permissao` | corpo `{"motivo"}` → `definir_operador_ativo`. `204`. Tira o operador da operação (ou o devolve); o usuário continua existindo |
@@ -116,7 +124,8 @@ Na subida, a API confere que o pool da Central é o `safetycar_central`, sem sup
   - **Corpo:**
     - Só `application/json`, com no máximo `charset=utf-8`. Qualquer outro tipo, ou corpo sem tipo, recebe `415 tipo_nao_suportado`.
     - O módulo da Central guarda o corpo como texto e só o interpreta no handler, **depois** da sessão, da permissão e do OTP. Assim a ordem das checagens vale também para JSON malformado, e o erro do `JSON.parse`, que repete um trecho do corpo, não vai para o log.
-    - Corpo acima de 8 KiB: `413`, barrado antes de ler o token.
+    - Corpo acima de 8 KiB: `413`, barrado antes de ler o token. **Exceção:** `POST /central/definicoes` e `POST /central/definicoes/simulacao` aceitam até **32 KiB** (lote de até 100 itens), pelo `bodyLimit` da rota, que no Fastify 5 vence o do parser do módulo. Nenhuma outra rota muda: o teste `cobertura-rotas.test.ts` manda 20 KiB a todas e confere `413` em todas as outras.
+    - **O corpo é lido antes do token**, como em toda a Central: um cliente sem token pode fazer o servidor ler até 32 KiB nessas duas rotas antes de receber o `401` (8 KiB nas outras).
     - Esquemas Zod estritos: campo desconhecido, JSON malformado, `null` e lista recebem `400 requisicao_invalida`.
   - **Motivo:** obrigatório, de 10 a 500 **caracteres Unicode (code points)** contados **depois do trim**. Um emoji conta 1, e não 2 unidades UTF-16. São recusados caracteres de controle (exceto a quebra de linha `\n`; tab, NUL e C1 dão `400`) e UTF-16 malformado.
     - **O motivo não pode ter dado pessoal** (nome, e-mail, CPF, telefone). Ele vai para o histórico e para a auditoria (`depois ->> 'motivo'`), e a tela deve avisar isso. Ver a pendência 20 do `docs/BANCO_DE_DADOS.md`.
@@ -150,7 +159,28 @@ Na subida, a API confere que o pool da Central é o `safetycar_central`, sem sup
   - **Textos livres:** `motivo` e `motivoExcecao` seguem a regra do motivo, de 10 a 500 code points. `indiceReferencia` vai de 1 a 100, sem quebra de linha. Nenhum deles vai para o log. Vão para o lote e para a auditoria, e por isso **não podem ter dado pessoal**.
   - **Leituras novas:** colunas listadas uma a uma, nunca `SELECT *`. O teste `reajuste-sql.test.ts` confere isso.
   - **Auditoria:** um evento por ação, gravado pela função: `central_reajuste_solicitado`, `central_reajuste_aprovado`, `central_reajuste_rejeitado` e `central_reajuste_cancelado`.
-- **Toda rota nova da Central** precisa de permissão, a não ser que entre na lista `SO_SESSAO` de `test/unit/central/cobertura-rotas.test.ts`. Esse teste lê as rotas do próprio Fastify e falha se alguma responder a um operador sem permissões. Toda rota que **não é GET** é tratada como ★ (exige permissão e OTP recente), a não ser que esteja em `ESCRITA_SEM_OTP`. Hoje essa lista tem `POST /central/sessao` e `POST /central/reajustes/simulacao`; o teste confere que a simulação continua exigindo a permissão. Acrescentar uma rota a qualquer das duas listas é decisão de revisão.
+- **Definição da primeira tarifa (etapa 6b)**, pelas funções da 0017 (`src/central/definicao.ts` e `rotas/definicoes.ts`):
+  - **Permissões**, conferidas pelo banco (linhas da `db/migrations/0017_regioes_definicao_taxa.sql`):
+    - pedir: `solicitar_reajuste_taxa` (linha 450);
+    - aprovar e rejeitar: `aprovar_reajuste_taxa` (linhas 483 e 550);
+    - cancelar: o próprio solicitante ou `aprovar_reajuste_taxa` (581 a 584). A API exige uma das duas, como na 6a (pendência 29);
+    - simular: qualquer das duas (`exige_solicitar_ou_aprovar_taxa`, linhas 402 a 406).
+  - **Quem pede nunca decide:** SC017 do banco (linhas 498 e 558), `403 acao_sobre_si_mesmo`, mesmo com as duas permissões. Não há exceção.
+  - **A aprovação é irreversível.** Ela encerra as regras "a definir" e cria as definidas no mesmo instante. Uma regra definida só muda depois por **reajuste**; um valor errado não se desfaz pela definição. A tela de aprovação precisa deixar isso claro.
+  - **Itens** em camelCase. A API os converte para o jsonb do banco (`tipo_parceiro`, `servico` etc.) num ponto só, `itensParaBanco` em `definicao.ts`, com teste do jsonb exato. Cada item tem **exatamente um** alvo: `uf`, `regiao` ou `nacional: true`. A unidade é opcional, exceto no cancelamento (`centavos` ou `pontos_base`), e precisa servir ao componente.
+  - **Valor sem float:** inteiro seguro de 0 a 10^12, na unidade (pontos-base até 10000). Decimal, texto, negativo e `1e400` (que o `JSON.parse` transforma em `Infinity`) recebem `400`. O jsonb é montado só com inteiros, sem ponto nem expoente.
+  - **Tetos**, na solicitação e na simulação: até **100 itens** e até **500 regras no pior caso**, contando 1 por item com `uf` ou `nacional` e 9 por item com `regiao`. A API não copia a tabela de UFs: usa o 9, e o teste de integração confere que nenhuma região do banco passa disso. Uma aprovação de 469 regras (55 itens) levou cerca de **0,3 s** na integração, longe do `statement_timeout` de 5 s.
+  - **UF e região:** a API confere só o formato. Quem diz se existem é o banco.
+  - **Recusas do banco:**
+    - regra já definida no escopo: `409 regra_ja_definida` (SC028, use o reajuste);
+    - lote de definição em aberto no mesmo escopo: `409 pedido_em_aberto` (SC024);
+    - regra futura: `409 regra_futura` (SC021);
+    - tipo ou serviço inexistente, combinação fora da carga, região inexistente e escopo repetido depois de expandir a região: `422 dados_invalidos` (`22023`), **sem dizer qual item**. A interface deve simular antes de pedir: a simulação diz o problema de cada item.
+  - **Decisões:** a pré-checagem (`vw_definicao_taxa.situacao`) responde `404` e `409 ja_decidido`, como no reajuste.
+  - **Leituras diretas de tabela:** o detalhe lê `definicao_taxa_item`, e o detalhe e a aprovação leem `regra_taxa` (não há visões para elas). Ver a pendência 22 do `docs/BANCO_DE_DADOS.md`.
+  - **Textos livres:** o `motivo` segue a regra do motivo e nunca vai para o log. A `abrangencia` da simulação é texto do banco, não do operador.
+  - **Auditoria:** um evento por ação, gravado pela função (0017, linhas 464, 536, 565 e 593), com `entidade = 'definicao_taxa'`: `central_definicao_taxa_solicitada`, `central_definicao_taxa_aprovada`, `central_definicao_taxa_rejeitada` e `central_definicao_taxa_cancelada`. As recusas não gravam nada. O teste de integração confere, como migrator, um evento de pedido e um de decisão por lote, com `papel_bd = safetycar_central`, o motivo e nenhum e-mail.
+- **Toda rota nova da Central** precisa de permissão, a não ser que entre na lista `SO_SESSAO` de `test/unit/central/cobertura-rotas.test.ts`. Esse teste lê as rotas do próprio Fastify e falha se alguma responder a um operador sem permissões. Toda rota que **não é GET** é tratada como ★ (exige permissão e OTP recente), a não ser que esteja em `ESCRITA_SEM_OTP`. Hoje essa lista tem três rotas: `POST /central/sessao`, `POST /central/reajustes/simulacao` e `POST /central/definicoes/simulacao`. O teste confere que as simulações continuam exigindo a permissão, e que fora do GET só essas rotas podem declarar `config.limiteCentral = 'leitura'`. A lista `CORPO_32_KIB`, no mesmo arquivo, tem as únicas rotas com corpo de até 32 KiB: `POST /central/definicoes` e `POST /central/definicoes/simulacao`. O teste manda 20 KiB a toda rota que aceita corpo e exige `413` fora dessa lista. Acrescentar uma rota a qualquer das três listas é decisão de revisão.
 
 - **Erros do banco:** cada SQLSTATE vira uma resposta fixa, e a mensagem do PostgreSQL, que traz UUIDs e valores, nunca é repassada.
   - `403`: SC016 e SC017.
@@ -173,6 +203,7 @@ Na subida, a API confere que o pool da Central é o `safetycar_central`, sem sup
   - Precisa de `API_CENTRAL_DB_SENHA` no `.env`. Os tokens são assinados com chaves locais, sem Keycloak.
   - A semente fictícia (`apps/api/test/integracao/central/semente.sql`) tem os usuários 01 a 09: administrador; sem permissão; suspenso; sem cadastro de operador; só solicitar reajuste; só aprovar; com as permissões revogadas; 08, operador sem permissão, **alvo das escritas**; e 09, central sem cadastro de operador, **alvo do cadastro**. Desde a 6a, também os usuários 10 (segundo aprovador de reajuste) e 11 (pede **e** aprova reajuste, para provar a recusa de autoaprovação). Os ids e subs usam dois dígitos (`…0a0a01` a `…0a0a11`). Tem também três lotes de reajuste (aprovado, cancelado e em aberto) sobre chaveiro × pneu e, para as escritas da 6a, regras fictícias de chaveiro × bateria (nacional 200,00 e RJ 300,00), fora da carga da 0012 e de qualquer lote em aberto. Os e-mails são `@exemplo.invalid` e os UUIDs, `00000000-…`.
   - **Ordem:** as escritas rodam **depois** das leituras, no mesmo arquivo (o `node:test` roda os testes de um arquivo em ordem), e devolvem o 08 ao estado da semente: ativo e sem permissão vigente. Só o cadastro do 09 como operador não tem volta, e por isso as leituras contam 9 operadores. As escritas de reajuste (6a) vêm por último. Elas mudam os valores de chaveiro × bateria (aprovação de +10%), deixam seus lotes decididos e não tocam o lote 3 em aberto.
+  - Desde a 6b, a semente tem quatro lotes de definição em `mecanica × combustivel` no Sul, criados pelas funções da 0017: aprovado (PR), rejeitado, cancelado e em aberto (região sul). As escritas de definição usam outras combinações (`mecanica × bateria`, `guincho × guincho_leve`) e, no teste de desempenho, só UFs do Nordeste e do Norte, para não colidir: a aprovação é permanente no banco descartável.
   - A auditoria das escritas é conferida como `safetycar_migrator` (precisa de `SAFETYCAR_MIGRATOR_PASSWORD` no `.env`; sem ela, esse teste é pulado).
 
 ## Frontend (`apps/web`)
