@@ -35,21 +35,33 @@ SELECT pg_temp.aceita($$
 -- ---------- Acesso e leitura ----------
 SELECT pg_temp.aceita($$SELECT registrar_acesso_central('00000000-0000-4000-8000-0000000c0f01')$$,
   'Central: registra o acesso de A');
+-- Desde a 0023, pelas funções ler_* (0022), e não pelas visões e tabelas.
 SELECT pg_temp.confere(
-  (SELECT ultimo_acesso_em IS NOT NULL FROM vw_operador_central WHERE usuario_id = '00000000-0000-4000-8000-0000000c0f01'),
-  'Central lê o último acesso em vw_operador_central');
+  (SELECT ultimo_acesso_em IS NOT NULL
+     FROM ler_operador('00000000-0000-4000-8000-0000000c0f01', '00000000-0000-4000-8000-0000000c0f01')),
+  'Central lê o último acesso por ler_operador');
 SELECT pg_temp.confere(
-  (SELECT count(*) = 2 FROM vw_operador_permissao WHERE vigente AND permissao_codigo = 'conceder_permissao'),
-  'Central lê o histórico em vw_operador_permissao');
+  (SELECT count(*) FROM ler_operador_permissoes('00000000-0000-4000-8000-0000000c0f01', '00000000-0000-4000-8000-0000000c0f01')
+    WHERE vigente AND codigo = 'conceder_permissao')
+  + (SELECT count(*) FROM ler_operador_permissoes('00000000-0000-4000-8000-0000000c0f01', '00000000-0000-4000-8000-0000000c0f02')
+    WHERE vigente AND codigo = 'conceder_permissao') = 2,
+  'Central lê o histórico de concessões por ler_operador_permissoes');
 SELECT pg_temp.confere(
-  (SELECT count(*) = 5 FROM permissao_central) AND (SELECT count(*) = 3 FROM permissao_central WHERE sensivel),
-  'Central lê o catálogo, com a marca de sensível');
+  (SELECT count(*) = 5 FROM ler_catalogo_permissoes('00000000-0000-4000-8000-0000000c0f01'))
+  AND (SELECT count(*) = 3 FROM ler_catalogo_permissoes('00000000-0000-4000-8000-0000000c0f01') WHERE sensivel),
+  'Central lê o catálogo por ler_catalogo_permissoes, com a marca de sensível');
+SELECT pg_temp.espera_erro($$SELECT count(*) FROM vw_operador_central$$,
+  '42501', 'Central não lê vw_operador_central direto (0023)');
+SELECT pg_temp.espera_erro($$SELECT count(*) FROM vw_operador_permissao$$,
+  '42501', 'Central não lê vw_operador_permissao direto (0023)');
+SELECT pg_temp.espera_erro($$SELECT count(*) FROM permissao_central$$,
+  '42501', 'Central não lê permissao_central direto (0023)');
 
 -- ---------- Sem escrita direta nem acesso aos utilitários ----------
 SELECT pg_temp.espera_erro($$UPDATE permissao_central SET sensivel = false$$,
   '42501', 'Central não altera o catálogo');
 SELECT pg_temp.espera_erro($$SELECT count(*) FROM auditoria$$,
-  '42501', 'Central continua sem ler a auditoria (só o último acesso, pela visão)');
+  '42501', 'Central continua sem ler a auditoria (só o último acesso, por ler_operador)');
 SELECT pg_temp.espera_erro($$SELECT existe_outro_titular_conceder('00000000-0000-4000-8000-0000000c0f01')$$,
   '42501', 'Central não executa o utilitário interno existe_outro_titular_conceder');
 SELECT pg_temp.espera_erro($$SELECT exige_outro_titular_conceder('00000000-0000-4000-8000-0000000c0f01')$$,

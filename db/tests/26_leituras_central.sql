@@ -61,6 +61,10 @@ SELECT set_config('teste.v1', alterar_parametro('00000000-0000-4000-8000-0000000
 SELECT set_config('teste.p1', solicitar_alteracao_parametro('00000000-0000-4000-8000-0000000f1a04',
   'limite_variacao_reajuste', 25, '[TESTE] pedido')::text, false);
 
+-- Tamanho do catálogo, contado aqui (como postgres): desde a 0023 a Central não lê
+-- permissao_central direto.
+SELECT set_config('teste.n_catalogo', (SELECT count(*) FROM permissao_central)::text, false);
+
 -- @como_central
 
 SELECT pg_temp.confere(session_user = 'safetycar_central', 'sessão como safetycar_central');
@@ -127,7 +131,7 @@ SELECT pg_temp.confere(
 SELECT pg_temp.confere(NOT EXISTS (SELECT 1 FROM ler_permissoes_ator(pg_temp.u('Z'))),
   'ler_permissoes_ator: operador sem permissão recebe lista vazia, não erro');
 SELECT pg_temp.confere(
-  (SELECT count(*) FROM ler_catalogo_permissoes(pg_temp.u('Z'))) = (SELECT count(*) FROM permissao_central)
+  (SELECT count(*) FROM ler_catalogo_permissoes(pg_temp.u('Z'))) = current_setting('teste.n_catalogo')::bigint
   AND (SELECT sensivel FROM ler_catalogo_permissoes(pg_temp.u('Z')) WHERE codigo = 'conceder_permissao'),
   'ler_catalogo_permissoes: o catálogo inteiro, para qualquer operador ativo');
 
@@ -261,8 +265,9 @@ SELECT pg_temp.confere(
      FROM ler_parametro_valor(pg_temp.u('M'), pg_temp.g('v1'))),
   'ler_parametro_valor: o valor gravado e o anterior');
 
--- ---------- A 0022 é aditiva ----------
--- O SELECT direto ainda existe (sai na 0023) e as auxiliares não são da Central.
-SELECT pg_temp.confere(has_table_privilege('safetycar_central', 'vw_reajuste_taxa', 'SELECT'),
-  'a 0022 não revoga o SELECT direto (o REVOKE fica na 0023)');
+-- ---------- Depois da 0023 ----------
+-- A 0022 era aditiva; a 0023 tirou o SELECT direto (a lista completa está em 28_revoke_central.sql).
+SELECT pg_temp.confere(NOT has_table_privilege('safetycar_central', 'vw_reajuste_taxa', 'SELECT'),
+  'depois da 0023, a Central só lê pelas funções ler_* (sem SELECT direto)');
+-- As auxiliares não são da Central.
 SELECT pg_temp.espera_erro($$SELECT exige_paginacao(20, 0)$$, '42501', 'a Central não executa a auxiliar exige_paginacao');

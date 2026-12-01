@@ -16,9 +16,18 @@ SELECT conceder_permissao('00000000-0000-4000-8000-0000000d2b01', o::uuid, 'admi
 SELECT pg_temp.confere(session_user = 'safetycar_central', 'sessão como safetycar_central');
 CREATE TEMP TABLE v (k text PRIMARY KEY, id uuid);
 
+-- Desde a 0023, pelas funções ler_* (0022), e não pelas visões e tabelas.
 SELECT pg_temp.confere(
-  (SELECT count(*) = 2 FROM vw_parametro_vigente) AND parametro_vigente('limite_variacao_reajuste') = 20,
-  'Central lê os valores vigentes');
+  (SELECT count(*) = 2 FROM ler_parametros('00000000-0000-4000-8000-0000000d2b02'))
+  AND (SELECT valor = 20 FROM ler_parametros('00000000-0000-4000-8000-0000000d2b02')
+        WHERE chave = 'limite_variacao_reajuste'),
+  'Central lê os valores vigentes por ler_parametros');
+SELECT pg_temp.espera_erro($$SELECT count(*) FROM vw_parametro_vigente$$,
+  '42501', 'Central não lê vw_parametro_vigente direto (0023)');
+-- parametro_vigente é SECURITY INVOKER e lê parametro e parametro_valor: depois da 0023, chamada
+-- direta pela Central dá 42501 (registrado na 0023; a API não a usa).
+SELECT pg_temp.espera_erro($$SELECT parametro_vigente('limite_variacao_reajuste')$$,
+  '42501', 'parametro_vigente (INVOKER) chamada pela Central: 42501 depois da 0023');
 SELECT pg_temp.aceita($$
   SELECT alterar_parametro('00000000-0000-4000-8000-0000000d2b02', 'alerta_documento_dias', 60, '[TESTE] mais antecedência')$$,
   'Central: M altera o alerta (comum)');
@@ -30,12 +39,22 @@ SELECT pg_temp.espera_erro($$
 SELECT pg_temp.aceita($$
   SELECT aprovar_alteracao_parametro('00000000-0000-4000-8000-0000000d2b03', (SELECT id FROM v WHERE k = 'P'), '[TESTE] de acordo')$$,
   'Central: N aprova');
+-- O valor mais recente de cada histórico (ler_parametros filtra por now(), o início desta
+-- transação, e ainda mostraria os valores antigos).
 SELECT pg_temp.confere(
-  parametro_vigente('limite_variacao_reajuste', clock_timestamp()) = 22
-  AND parametro_vigente('alerta_documento_dias', clock_timestamp()) = 60
-  AND (SELECT situacao = 'aprovado' FROM vw_parametro_alteracao WHERE id = (SELECT id FROM v WHERE k = 'P')),
-  'Central: limite 22, alerta 60, pedido aprovado');
-SELECT pg_temp.confere((SELECT count(*) = 4 FROM parametro_valor), 'Central lê o histórico de valores');
+  (SELECT valor = 22 FROM ler_parametro_historico('00000000-0000-4000-8000-0000000d2b02', 'limite_variacao_reajuste', 1, 0))
+  AND (SELECT valor = 60 FROM ler_parametro_historico('00000000-0000-4000-8000-0000000d2b02', 'alerta_documento_dias', 1, 0))
+  AND (SELECT situacao = 'aprovado'
+         FROM ler_parametro_alteracao('00000000-0000-4000-8000-0000000d2b02', (SELECT id FROM v WHERE k = 'P'))),
+  'Central: limite 22, alerta 60, pedido aprovado (pelas funções ler_*)');
+SELECT pg_temp.confere(
+  (SELECT DISTINCT total FROM ler_parametro_historico('00000000-0000-4000-8000-0000000d2b02', 'limite_variacao_reajuste', 20, 0))
+  + (SELECT DISTINCT total FROM ler_parametro_historico('00000000-0000-4000-8000-0000000d2b02', 'alerta_documento_dias', 20, 0)) = 4,
+  'Central lê o histórico de valores por ler_parametro_historico');
+SELECT pg_temp.espera_erro($$SELECT count(*) FROM parametro_valor$$,
+  '42501', 'Central não lê parametro_valor direto (0023)');
+SELECT pg_temp.espera_erro($$SELECT count(*) FROM vw_parametro_alteracao$$,
+  '42501', 'Central não lê vw_parametro_alteracao direto (0023)');
 
 -- ---------- Sem escrita direta nem acesso aos utilitários ----------
 SELECT pg_temp.espera_erro($$INSERT INTO parametro_valor (parametro_chave, valor, origem, motivo) VALUES ('alerta_documento_dias', 10, 'migracao', 'x')$$,

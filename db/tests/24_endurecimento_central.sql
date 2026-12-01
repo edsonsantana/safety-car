@@ -23,11 +23,13 @@ GRANT ALL ON novo TO safetycar_central;
 SELECT pg_temp.confere(session_user = 'safetycar_central', 'sessão como safetycar_central');
 
 SELECT pg_temp.confere(
-  (SELECT ultimo_acesso_em IS NULL FROM vw_operador_central WHERE usuario_id = '00000000-0000-4000-8000-0000000d4c02'),
-  'vw_operador_central ignora o central_acesso gravado pelo app');
+  (SELECT ultimo_acesso_em IS NULL
+     FROM ler_operador('00000000-0000-4000-8000-0000000d4c01', '00000000-0000-4000-8000-0000000d4c02')),
+  'o último acesso (ler_operador, sobre vw_operador_central) ignora o central_acesso gravado pelo app');
 SELECT registrar_acesso_central('00000000-0000-4000-8000-0000000d4c02');
 SELECT pg_temp.confere(
-  (SELECT ultimo_acesso_em IS NOT NULL FROM vw_operador_central WHERE usuario_id = '00000000-0000-4000-8000-0000000d4c02'),
+  (SELECT ultimo_acesso_em IS NOT NULL
+     FROM ler_operador('00000000-0000-4000-8000-0000000d4c01', '00000000-0000-4000-8000-0000000d4c02')),
   'o acesso registrado pela Central conta');
 
 INSERT INTO novo

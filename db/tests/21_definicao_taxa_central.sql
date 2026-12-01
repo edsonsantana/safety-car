@@ -28,8 +28,11 @@ SELECT 'L', solicitar_definicao_taxa('00000000-0000-4000-8000-0000000d1b02',
   '[{"tipo_parceiro":"guincho","servico":"guincho_pesado","nacional":true,"componente":"base","valor":30000}]'::jsonb,
   '[TESTE] primeira tarifa');
 SELECT pg_temp.confere(
-  (SELECT situacao = 'solicitado' AND itens = 1 FROM vw_definicao_taxa WHERE id = (SELECT id FROM v WHERE k = 'L')),
-  'Central: S solicita e lê o lote');
+  (SELECT situacao = 'solicitado' AND itens = 1
+     FROM ler_definicao('00000000-0000-4000-8000-0000000d1b02', (SELECT id FROM v WHERE k = 'L'))),
+  'Central: S solicita e lê o lote por ler_definicao');
+SELECT pg_temp.espera_erro($$SELECT count(*) FROM vw_definicao_taxa$$,
+  '42501', 'Central não lê vw_definicao_taxa direto (0023)');
 SELECT pg_temp.confere(
   (SELECT count(*) = 1 FROM simular_definicao_taxa('00000000-0000-4000-8000-0000000d1b03', (SELECT id FROM v WHERE k = 'L'))),
   'Central: P simula o lote solicitado');
@@ -40,9 +43,9 @@ SELECT pg_temp.confere(
   aprovar_definicao_taxa('00000000-0000-4000-8000-0000000d1b03', (SELECT id FROM v WHERE k = 'L'), '[TESTE] aprovado') = 1,
   'Central: P aprova');
 SELECT pg_temp.confere(
-  (SELECT valor = 30000 AND situacao = 'definido' FROM regra_taxa
-    WHERE definicao_id = (SELECT id FROM v WHERE k = 'L')),
-  'Central: regra definida com 30000');
+  (SELECT count(*) = 1 AND bool_and(valor = 30000)
+     FROM ler_definicao_regras('00000000-0000-4000-8000-0000000d1b03', (SELECT id FROM v WHERE k = 'L'))),
+  'Central: a regra criada pelo lote, com 30000, por ler_definicao_regras');
 
 -- ---------- Sem escrita direta nem acesso aos utilitários ----------
 SELECT pg_temp.espera_erro($$INSERT INTO definicao_taxa (motivo, solicitado_por) VALUES ('x', '00000000-0000-4000-8000-0000000d1b02')$$,
@@ -60,12 +63,21 @@ SELECT pg_temp.espera_erro($$SELECT * FROM definicao_calculo('[]'::jsonb, now())
   '42501', 'Central não executa definicao_calculo');
 SELECT pg_temp.espera_erro($$SELECT ufs_da_regiao('sul')$$,
   '42501', 'Central não executa ufs_da_regiao (lê regiao_uf)');
+-- Sem função de leitura de regiões (GET /central/regioes ficou fora, pendência de interface):
+-- desde a 0023 a Central não as lê.
+SELECT pg_temp.espera_erro($$SELECT count(*) FROM regiao$$,
+  '42501', 'Central não lê regiao direto (0023)');
+SELECT pg_temp.espera_erro($$SELECT count(*) FROM regiao_uf$$,
+  '42501', 'Central não lê regiao_uf direto (0023)');
+
+-- ---------- Auditoria e dados (conferidos como postgres) ----------
+RESET SESSION AUTHORIZATION;
 SELECT pg_temp.confere(
   (SELECT count(*) = 5 FROM regiao) AND (SELECT count(*) = 27 FROM regiao_uf),
-  'Central lê regiões e UFs');
-
--- ---------- Auditoria (conferida como postgres) ----------
-RESET SESSION AUTHORIZATION;
+  'regiões e UFs da carga (conferido como postgres)');
+SELECT pg_temp.confere(
+  (SELECT situacao = 'definido' FROM regra_taxa WHERE definicao_id = (SELECT id FROM v WHERE k = 'L')),
+  'a regra criada está definida (conferido como postgres)');
 SELECT pg_temp.confere(
   EXISTS (SELECT 1 FROM auditoria WHERE acao = 'central_definicao_taxa_solicitada' AND papel_bd = 'safetycar_central'
              AND ator_usuario_id = '00000000-0000-4000-8000-0000000d1b02')

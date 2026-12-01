@@ -48,9 +48,13 @@ SELECT pg_temp.aceita($$
   'Central: A concede aprovar_reajuste_taxa a B');
 SELECT pg_temp.confere(operador_tem_permissao('00000000-0000-4000-8000-0000000c0b02', 'aprovar_reajuste_taxa'),
   'Central: B tem a permissão vigente');
+-- Desde a 0023 a Central não lê as visões direto: lê pelas funções ler_* (0022).
 SELECT pg_temp.confere(
-  (SELECT count(*) = 2 FROM vw_permissao_vigente WHERE efetiva),
-  'Central lê as permissões vigentes');
+  ARRAY(SELECT codigo FROM ler_permissoes_ator('00000000-0000-4000-8000-0000000c0b01')) = ARRAY['conceder_permissao']
+  AND ARRAY(SELECT codigo FROM ler_permissoes_ator('00000000-0000-4000-8000-0000000c0b02')) = ARRAY['aprovar_reajuste_taxa'],
+  'Central lê as permissões efetivas de cada operador por ler_permissoes_ator');
+SELECT pg_temp.espera_erro($$SELECT count(*) FROM vw_permissao_vigente$$,
+  '42501', 'Central não lê vw_permissao_vigente direto (0023)');
 SELECT pg_temp.aceita($$
   SELECT revogar_permissao('00000000-0000-4000-8000-0000000c0b01', '00000000-0000-4000-8000-0000000c0b02', 'aprovar_reajuste_taxa', '[TESTE] fim do projeto')$$,
   'Central: A revoga a permissão de B');

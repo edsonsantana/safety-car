@@ -44,8 +44,11 @@ INSERT INTO lote
 SELECT solicitar_reajuste_taxa('00000000-0000-4000-8000-0000000d0b02', 3, '{chaveiro}', '{pneu}', NULL, NULL,
                                true, '{base}', false, '[TESTE] índice do mês', NULL, 'IPCA (fictício)');
 SELECT pg_temp.confere(
-  (SELECT situacao = 'solicitado' AND limite_bp_na_criacao = 2000 FROM vw_reajuste_taxa WHERE id = (SELECT id FROM lote)),
-  'Central: S solicita e lê o lote, com o limite copiado');
+  (SELECT situacao = 'solicitado' AND limite_bp_na_criacao = 2000
+     FROM ler_reajuste('00000000-0000-4000-8000-0000000d0b02', (SELECT id FROM lote))),
+  'Central: S solicita e lê o lote por ler_reajuste, com o limite copiado');
+SELECT pg_temp.espera_erro($$SELECT count(*) FROM vw_reajuste_taxa$$,
+  '42501', 'Central não lê vw_reajuste_taxa direto (0023)');
 SELECT pg_temp.espera_erro($$
   SELECT aprovar_reajuste_taxa('00000000-0000-4000-8000-0000000d0b02', (SELECT id FROM lote), '[TESTE]')$$,
   'SC016', 'Central: solicitante sem permissão não aprova');
@@ -61,9 +64,11 @@ SELECT pg_temp.confere(
   aprovar_reajuste_taxa('00000000-0000-4000-8000-0000000d0b03', (SELECT id FROM lote), '[TESTE] aprovado') = 1,
   'Central: P aprova');
 SELECT pg_temp.confere(
-  (SELECT valor = 10300 FROM regra_taxa WHERE reajuste_id = (SELECT id FROM lote))
-  AND (SELECT valor_base = 10000 AND valor_novo = 10300 FROM vw_reajuste_taxa_regra WHERE reajuste_id = (SELECT id FROM lote)),
-  'Central: regra nova com 10300, e vw_reajuste_taxa_regra mostra base e novo');
+  (SELECT count(*) = 1 AND bool_and(valor_base = 10000 AND valor_novo = 10300)
+     FROM ler_reajuste_regras('00000000-0000-4000-8000-0000000d0b03', (SELECT id FROM lote))),
+  'Central: regra nova com 10300; ler_reajuste_regras mostra base e novo');
+SELECT pg_temp.espera_erro($$SELECT count(*) FROM regra_taxa$$,
+  '42501', 'Central não lê regra_taxa direto (0023)');
 
 -- ---------- Auditoria (conferida como postgres) ----------
 RESET SESSION AUTHORIZATION;
