@@ -64,9 +64,26 @@ Plataforma de assistência rodoviária conectada (guincho, mecânica e serviços
   - Auditoria: o app perde o SELECT e não grava direto `central_`, `migrator_` nem `parametrizacao_` (SC030; as linhas de trigger, com `pg_trigger_depth() > 1`, continuam). `vw_operador_central` só conta acesso gravado pela Central ou pelo migrator.
   - Testes: `_app.sql` com `-- @como_app` prepara dados como postgres antes de virar o app.
   - Com migração própria, ainda a planejar: REVOKE geral de EXECUTE (pendência 16) e decisões da Central gravadas pelo app (pendência 18).
-- **Ator da Central** (migração `0021`, testes `25_ator_central_*`), etapa 1 da API da Central: `ator_central(keycloak_sub)` devolve o `usuario.id` só de usuário central ativo (sem `excluido_em`) com operador ativo, e NULL nos outros casos. SECURITY DEFINER, `search_path` fixo, STABLE, **sem STRICT** (com STRICT, `ator_central(NULL)` pularia a checagem de EXECUTE); EXECUTE só do `safetycar_central`. Só identificação: a permissão continua no `operador_tem_permissao` e nas funções. Ainda não aplicada no `safetycar`.
+- **Ator da Central** (migração `0021`, testes `25_ator_central_*`), etapa 1 da API da Central (etapas 1 a 5 feitas; próxima: 6): `ator_central(keycloak_sub)` devolve o `usuario.id` só de usuário central ativo (sem `excluido_em`) com operador ativo, e NULL nos outros casos. SECURITY DEFINER, `search_path` fixo, STABLE, **sem STRICT** (com STRICT, `ator_central(NULL)` pularia a checagem de EXECUTE); EXECUTE só do `safetycar_central`. Só identificação: a permissão continua no `operador_tem_permissao` e nas funções. Ainda não aplicada no `safetycar`.
   - **Etapa 2 (base da Central) feita e testada** (131 unitários, 10 de integração): módulo `apps/api/src/central` (pool `safetycar_central`, `azp` e `acr` por variável, 403 uniforme, OTP recente pronto para as rotas ★, SQLSTATE→HTTP com log só de função e SQLSTATE, limite em memória para uma instância), rotas `GET /central/eu` e `POST /central/sessao`. `API_CENTRAL_DB_SENHA` é obrigatória na subida. Integração em `bash db/scripts/testar_api_central.sh` (banco descartável `safetycar_api_teste`). Detalhes em `docs/DESENVOLVIMENTO.md`.
   - **Etapa 4 (leituras) feita e testada** (199 unitários, 19 de integração da Central): `GET /central/permissoes` e `/permissoes/catalogo` (só sessão), `/usuarios` e `/usuarios/:id` (`conceder_permissao`), `/reajustes` e `/reajustes/:id` (`solicitar_reajuste_taxa` ou `aprovar_reajuste_taxa`). Autorização pela **opção A**: a API confere a permissão efetiva com `operador_tem_permissao` antes de ler as visões; levar isso ao banco é a pendência 22 do `docs/BANCO_DE_DADOS.md` (0022, com as 16 e 18). Paginação de até 100 por página e 10000 páginas, com o total contado à parte. Toda rota nova precisa de permissão ou entra na lista `SO_SESSAO` do `test/unit/central/cobertura-rotas.test.ts`.
+  - **Etapa 5 (escritas de permissões e operadores) feita e testada** (248 unitários, 29 de integração da Central). Todas as rotas são ★ e exigem `conceder_permissao`:
+    - conceder (`POST /central/usuarios/:id/permissoes`) e revogar (`…/permissoes/:codigo/revogacao`);
+    - desativar e ativar operador (`…/desativacao`, `…/ativacao`, com `definir_operador_ativo`);
+    - status do usuário (`PUT …/status`, com `definir_status_usuario_central`, só para operadores);
+    - cadastrar operador (`…/operador`, com `cadastrar_operador`, só para usuário central que já existe).
+  - Regras das escritas:
+    - Ordem das checagens: sessão, permissão (403), OTP recente (401 com `max_age`), tipo do corpo (415, só `application/json`), corpo (400) e uma transação com pré-checagens de leitura e a função do banco. Nada de DML direto.
+    - O ator vem só do token.
+    - Motivo de 10 a 500 code points depois do trim, sem controle exceto `\n`, nunca logado.
+    - Dentro de `/central`, o corpo é guardado como texto e só é interpretado no handler.
+    - Toda rota que não é GET é ★, salvo a lista `ESCRITA_SEM_OTP` do teste de cobertura.
+  - Fora da etapa 5:
+    - `cadastrar_usuario_central`;
+    - `registrar_mfa_central`;
+    - a revogação da própria permissão sem `conceder_permissao`.
+  - A Central ainda não vê `usuario.status`: um operador suspenso aparece como ativo (pendência 23).
+  - As pendências 24 a 28 do `docs/BANCO_DE_DADOS.md` ficam para a 0022: repetição sem recusa e SQLSTATE ambíguos.
   - Plano aprovado da API da Central, nesta ordem: 1) 0021; 2) base da Central (pool `safetycar_central`, `azp` da Central por variável, 2FA no login e OTP recente de 10 min nas rotas sensíveis, erros SC→HTTP, limite de requisições em memória, válido para uma instância); 3) realm e OTP (client `safetycar-central`, conferência de `acr`/`amr`/`auth_time` com token real); 4) leituras; 5) escritas de usuários e permissões; 6) escritas de reajuste, definição e parâmetros. E-mail e nome de operadores ficam para uma futura 0022, restrita a `conceder_permissao`; `registrar_mfa_central` fica fora desta fase.
 - **Keycloak de desenvolvimento** no `docker-compose.yml` (26.8.2, `start-dev`, só em 127.0.0.1), com banco próprio (`keycloak-db`). O realm `safetycar-dev` é versionado em `keycloak/realms/safetycar-dev.json`, **sem usuários, senhas nem segredos**. O client `safetycar-web` é público, com PKCE S256 e `aud=safetycar-api`. Detalhes em `docs/KEYCLOAK.md`.
 - **Esqueleto do backend** em `apps/api` (Node 24 + TypeScript estrito; Fastify, `pg`, Zod, `jose` e pino-pretty em dev; testes com `node:test`). Rotas: `GET /saude` (SELECT 1) e `GET /me` (ver Login abaixo).

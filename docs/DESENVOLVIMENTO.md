@@ -50,7 +50,7 @@ bash db/scripts/testar_api_central.sh  # (na raiz) integração da Central num b
 
 ### API da Central (`/central`)
 
-Módulo próprio em `apps/api/src/central`. Usa o pool do `safetycar_central` e aceita **só** tokens do client da Central. Hoje tem a base (etapa 2) e as leituras (etapa 4); as escritas entram nas etapas seguintes.
+Módulo próprio em `apps/api/src/central`. Usa o pool do `safetycar_central` e aceita **só** tokens do client da Central. Hoje tem a base (etapa 2), as leituras (etapa 4) e as escritas de permissões e operadores (etapa 5). As escritas de reajuste, definição de tarifa e parâmetros entram na etapa 6.
 
 | Variável | Padrão | Uso |
 |---|---|---|
@@ -67,7 +67,8 @@ Na subida, a API confere que o pool da Central é o `safetycar_central`, sem sup
 3. O ator vem do `sub` por `ator_central`, **nunca** do corpo nem da URL. Sem ator: `403 acesso_negado`, a mesma resposta para quem não tem registro, não é operador, está inativo, não tem a permissão ou recebeu SC016.
 4. Limite por ator.
 5. Nas rotas com permissão: a API pergunta ao banco, com `operador_tem_permissao`, se o ator tem a permissão **efetiva agora** (concessão sem revogação, com operador, usuário e permissão ativos). Sem ela: o mesmo `403 acesso_negado`, **antes** de validar a entrada e de consultar qualquer dado. Assim, quem não tem a permissão não descobre se um id existe.
-6. Nas ações sensíveis (★, nas próximas etapas): depois da permissão, OTP recente, com `auth_time` de até 600 s. Fora disso, `401 otp_recente_exigido` com `max_age=600`. **As leituras não exigem OTP recente.**
+6. Nas ações sensíveis (★, hoje todas as escritas menos `POST /central/sessao`): depois da permissão, OTP recente, com `auth_time` de até 600 s. Fora disso, `401 otp_recente_exigido` com `max_age=600`. Até aqui o banco só respondeu `ator_central` e `operador_tem_permissao`: nenhum dado foi lido e nada foi escrito. **As leituras não exigem OTP recente.**
+7. Nas escritas, depois do OTP: tipo do corpo (`415`), corpo e parâmetros (`400`) e, por fim, **uma transação** com as pré-checagens e a função do banco.
 
 | Rota | Permissão | Resposta |
 |---|---|---|
@@ -79,6 +80,11 @@ Na subida, a API confere que o pool da Central é o `safetycar_central`, sem sup
 | `GET /central/usuarios/:id` | `conceder_permissao` | o operador e o histórico de concessões (`vw_operador_permissao`): `permissoes:[{"codigo","sensivel","vigente","efetiva","concedidaEm","concedidaPor","revogadaEm","revogadaPor"}]`, em ordem de concessão. **Sem** os motivos de concessão e revogação. Id que não é operador: `404` |
 | `GET /central/reajustes` | `solicitar_reajuste_taxa` **ou** `aprovar_reajuste_taxa` | página de lotes (`vw_reajuste_taxa`): `{"id","situacao","percentualBp","escopo","solicitadoPor","solicitadoEm","decididoPor","decididoEm","inicioEfetivo","regrasAfetadas"}`, do mais recente para o mais antigo (`solicitado_em` e id). Filtros `?situacao` (`solicitado`, `aprovado`, `rejeitado` ou `cancelado`) e `?de`/`?ate` (ISO 8601 com fuso, período `[de, ate)` sobre `solicitado_em`) |
 | `GET /central/reajustes/:id` | idem | o lote com `motivo`, `motivoExcecao`, `indiceReferencia`, `limiteBpNaCriacao`, `motivoDecisao` e `regras:[{"regraId","regraOrigemId","tipoParceiro","servico","uf","componente","unidade","valorBase","valorNovo","inicioVigencia"}]` (`vw_reajuste_taxa_regra`; valores em centavos, centavos/km ou pontos-base) |
+| ★ `POST /central/usuarios/:id/permissoes` | `conceder_permissao` | corpo `{"codigo","motivo"}` → `conceder_permissao`. `201 {"concessaoId","codigo"}` |
+| ★ `POST /central/usuarios/:id/permissoes/:codigo/revogacao` | `conceder_permissao` | corpo `{"motivo"}` → `revogar_permissao`. `201 {"revogacaoId","codigo"}` |
+| ★ `POST /central/usuarios/:id/desativacao` e `/ativacao` | `conceder_permissao` | corpo `{"motivo"}` → `definir_operador_ativo`. `204`. Tira o operador da operação (ou o devolve); o usuário continua existindo |
+| ★ `PUT /central/usuarios/:id/status` | `conceder_permissao` | corpo `{"status":"ativo"\|"suspenso"\|"bloqueado","motivo"}` → `definir_status_usuario_central`. `204`. Só para quem já é operador |
+| ★ `POST /central/usuarios/:id/operador` | `conceder_permissao` | corpo `{"motivo"}` → `cadastrar_operador`: um usuário **central que já existe** passa a ser operador. `201 {"id"}` |
 
 - **Leituras:**
   - **Paginação:** `?pagina` vai de 1 a 10000 (padrão 1) e `?limite` de 1 a 100 (padrão 20), só com dígitos. A resposta é `{"pagina","limite","total","itens"}`.
@@ -86,17 +92,52 @@ Na subida, a API confere que o pool da Central é o `safetycar_central`, sem sup
   - **Entrada:** parâmetro desconhecido, fora da faixa ou do formato, e `:id` que não é UUID recebem `400 requisicao_invalida`, sem dizer qual campo. O id é aceito em maiúsculas e normalizado.
   - **Dados pessoais:** nenhuma leitura devolve e-mail, nome, senha, hash ou token. O `safetycar_central` não lê `usuario`, por isso um usuário central que ainda não é operador não aparece. Ver as pendências da 0022 em [`docs/BANCO_DE_DADOS.md`](BANCO_DE_DADOS.md#pendências-não-decididas).
 - **Autorização das leituras (opção A):** a permissão é conferida pela API, com `operador_tem_permissao`, antes de ler as visões. O banco não a impõe sozinho, porque o `safetycar_central` tem SELECT direto nas visões. Levar essa conferência para o banco é a pendência 22 do `docs/BANCO_DE_DADOS.md`.
-- **Toda rota nova da Central** precisa de permissão, a não ser que entre na lista `SO_SESSAO` de `test/unit/central/cobertura-rotas.test.ts`. Esse teste lê as rotas do próprio Fastify e falha se alguma responder a um operador sem permissões.
+- **Escritas (etapa 5):**
+  - **Ator:** sempre o do token (`ator_central`), nunca o do corpo ou da URL. Um campo `ator` no corpo é campo desconhecido: `400`.
+  - **Só pelas funções do banco** (SECURITY DEFINER, 0014, 0016 e 0020), nunca por INSERT ou UPDATE direto. Cada requisição é **uma transação** (`emTransacao` em `src/central/banco.ts`): `BEGIN`, pré-checagens de leitura, a função e `COMMIT`. Qualquer erro ou recusa faz `ROLLBACK`.
+  - **Pré-checagens:** servem só para dar a resposta certa onde o SQLSTATE da função é ambíguo ou falta (pendências 24 a 26 do `docs/BANCO_DE_DADOS.md`). Quem garante a regra é a função: numa corrida, vale o erro dela.
+    - Alvo que não é operador: `404`.
+    - Concessão a operador inativo: `409 operador_inativo`.
+    - Código fora do catálogo: `422` na concessão (vem no corpo) e `404` na revogação (vem na URL).
+    - Ativar quem já está ativo, ou desativar quem já está inativo: `409 situacao_ja_aplicada`, porque a função não recusa a repetição e gravaria o evento de novo.
+    - Cadastrar quem já é operador: `409 ja_e_operador`.
+  - **Respostas do banco:**
+    - SC017 (sobre si mesmo): `403 acao_sobre_si_mesmo`.
+    - SC018 (já concedida, ou revogar o que não está vigente): `409 permissao_em_conflito`.
+    - SC023 (último titular de `conceder_permissao`): `409 ultimo_titular`.
+    - Em `PUT …/status`, o `22023` da função vira `409 situacao_ja_aplicada`: já está nesse status, ou o status atual não é ativo, suspenso nem bloqueado.
+    - Em `POST …/operador`, o SC001 (usuário inexistente ou que não é central) vira `404`, e o `23505` vira `409 ja_e_operador`.
+  - **Corpo:**
+    - Só `application/json`, com no máximo `charset=utf-8`. Qualquer outro tipo, ou corpo sem tipo, recebe `415 tipo_nao_suportado`.
+    - O módulo da Central guarda o corpo como texto e só o interpreta no handler, **depois** da sessão, da permissão e do OTP. Assim a ordem das checagens vale também para JSON malformado, e o erro do `JSON.parse`, que repete um trecho do corpo, não vai para o log.
+    - Corpo acima de 8 KiB: `413`, barrado antes de ler o token.
+    - Esquemas Zod estritos: campo desconhecido, JSON malformado, `null` e lista recebem `400 requisicao_invalida`.
+  - **Motivo:** obrigatório, de 10 a 500 **caracteres Unicode (code points)** contados **depois do trim**. Um emoji conta 1, e não 2 unidades UTF-16. São recusados caracteres de controle (exceto a quebra de linha `\n`; tab, NUL e C1 dão `400`) e UTF-16 malformado.
+    - **O motivo não pode ter dado pessoal** (nome, e-mail, CPF, telefone). Ele vai para o histórico e para a auditoria (`depois ->> 'motivo'`), e a tela deve avisar isso. Ver a pendência 20 do `docs/BANCO_DE_DADOS.md`.
+    - **O motivo nunca vai para o log**, nem no sucesso, nem na recusa, nem no erro do banco, nem no JSON malformado. Os testes conferem.
+  - **Auditoria:** cada ação grava **um** evento `central_*` pela própria função, com `papel_bd = safetycar_central`, o ator e o motivo:
+    - `central_permissao_concedida` e `central_permissao_revogada`;
+    - `central_ativar_operador` e `central_desativar_operador`;
+    - `central_definir_status_usuario`;
+    - `central_cadastrar_operador`.
+
+    As escritas em `permissao_concessao`, `permissao_revogacao` e `operador_central` também deixam a linha automática do trigger (`parametrizacao_*`). As recusas não gravam nada. A auditoria não recebe e-mail.
+  - **`PUT /central/usuarios/:id/status` sem visão do status:** a Central ainda **não lê `usuario.status`** (pendência 23 do `docs/BANCO_DE_DADOS.md`, 0022). `GET /central/usuarios` e `/usuarios/:id` mostram só a situação do **operador** (`ativo`), então **a tela não consegue mostrar quem está suspenso ou bloqueado**. Um operador suspenso continua aparecendo como `ativo: true` e não entra mais na Central, porque `ator_central` devolve NULL. Até a 0022, quem suspende precisa registrar isso fora do sistema, sem dado pessoal no motivo.
+  - **Cadastro de operador:** só serve para um usuário central **que já existe**. Criar o usuário (`cadastrar_usuario_central`, com e-mail e `keycloak_sub`) ficou fora desta etapa, e a Central ainda não lista os usuários centrais que não são operadores (pendência 23). O cadastro não se desfaz: operador não é excluído, só desativado.
+  - **Fora desta etapa:** a revogação da própria permissão por quem **não** tem `conceder_permissao`, que o banco permite (pendência 28); `cadastrar_usuario_central`; e `registrar_mfa_central`.
+  - **Idempotência:** não há chave de idempotência. A repetição de uma ação já aplicada recebe `409` com código estável e não grava evento. Quem não tem a permissão recebe o `403` uniforme antes de qualquer consulta, e por isso não descobre se o id existe.
+- **Toda rota nova da Central** precisa de permissão, a não ser que entre na lista `SO_SESSAO` de `test/unit/central/cobertura-rotas.test.ts`. Esse teste lê as rotas do próprio Fastify e falha se alguma responder a um operador sem permissões. Toda rota que **não é GET** é tratada como ★ (exige permissão e OTP recente), a não ser que esteja em `ESCRITA_SEM_OTP` (hoje só `POST /central/sessao`). Acrescentar uma rota a qualquer das duas listas é decisão de revisão.
 
 - **Erros do banco:** cada SQLSTATE vira uma resposta fixa, e a mensagem do PostgreSQL, que traz UUIDs e valores, nunca é repassada.
   - `403`: SC016 e SC017.
   - `409`: SC013, SC018, SC020, SC021, SC023, SC024, SC027, SC028, `23505`, `40P01`, `40001` e `55P03` (estes três como `tente_novamente`).
+  - As escritas trocam alguns SQLSTATE por uma resposta específica da rota (ver "Escritas" acima). O log continua só com a função e o SQLSTATE.
   - `422`: SC012, SC019, SC022, SC025, SC026, `22023`, `22P02` e `23514`.
   - `503`: `57014` e falha de conexão.
   - `500`: qualquer outro, inclusive SC029 e SC030.
   - O log registra **só o nome da função e o SQLSTATE**.
 - **Limite de requisições, em memória: vale para UMA instância.**
-  - Por ator, 120 leituras (GET) e 20 escritas por minuto. Por IP, 30 respostas `401`/`403` por minuto; atingido esse limite, o IP recebe `429` antes de o token ser lido.
+  - Por ator, 120 leituras (GET) e 20 escritas (todo método que não é GET, inclusive as ★) por minuto. Por IP, 30 respostas `401`/`403` por minuto; atingido esse limite, o IP recebe `429` antes de o token ser lido.
   - O `429` vem com `retry-after`.
   - O IP é guardado como pseudônimo (HMAC com chave aleatória do processo) e nunca vai para o log.
   - Com mais de uma instância, ou atrás de proxy (hoje `trustProxy` está desligado, e o IP visto é o do proxy), o limite precisa ir para um armazenamento compartilhado ou para o proxy.
@@ -106,7 +147,9 @@ Na subida, a API confere que o pool da Central é o `safetycar_central`, sem sup
   - O script recria o banco descartável `safetycar_api_teste`, aplica as migrações, carrega a semente fictícia como migrator, roda `npm run test:integracao:central` e apaga o banco no fim.
   - Ele recusa o `safetycar`, e o teste em Node recusa qualquer `API_DB_NOME` que não seja `safetycar_api_teste`.
   - Precisa de `API_CENTRAL_DB_SENHA` no `.env`. Os tokens são assinados com chaves locais, sem Keycloak.
-  - A semente fictícia (`apps/api/test/integracao/central/semente.sql`) tem os operadores 01 a 07: administrador; sem permissão; suspenso; sem cadastro de operador; só solicitar reajuste; só aprovar; e com as permissões revogadas. Tem também três lotes de reajuste (aprovado, cancelado e em aberto) sobre regras fictícias, criados pelas funções do banco. Os e-mails são `@exemplo.invalid` e os UUIDs, `00000000-…`.
+  - A semente fictícia (`apps/api/test/integracao/central/semente.sql`) tem os usuários 01 a 09: administrador; sem permissão; suspenso; sem cadastro de operador; só solicitar reajuste; só aprovar; com as permissões revogadas; 08, operador sem permissão, **alvo das escritas**; e 09, central sem cadastro de operador, **alvo do cadastro**. Tem também três lotes de reajuste (aprovado, cancelado e em aberto) sobre regras fictícias, criados pelas funções do banco. Os e-mails são `@exemplo.invalid` e os UUIDs, `00000000-…`.
+  - **Ordem:** as escritas rodam **depois** das leituras, no mesmo arquivo (o `node:test` roda os testes de um arquivo em ordem), e devolvem o 08 ao estado da semente: ativo e sem permissão vigente. Só o cadastro do 09 como operador não tem volta. Por isso ele é o último teste que muda estado, e as leituras contam 7 operadores.
+  - A auditoria das escritas é conferida como `safetycar_migrator` (precisa de `SAFETYCAR_MIGRATOR_PASSWORD` no `.env`; sem ela, esse teste é pulado).
 
 ## Frontend (`apps/web`)
 
