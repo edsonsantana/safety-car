@@ -33,6 +33,7 @@ import type {
   Paginacao,
   PermissaoCatalogo,
   ReajusteDetalhe,
+  UsuarioSemOperador,
 } from '../src/central/leituras.ts';
 import type { EntradaPermissao, Recusa, Resultado } from '../src/central/escritas.ts';
 import type { Limites } from '../src/central/limite.ts';
@@ -233,18 +234,22 @@ export class BancoCentralFalso implements BancoCentral {
     return Promise.resolve();
   }
 
-  #ler<T>(nome: string, valor: () => T): Promise<T> {
+  /** Ator de cada leitura, na ordem (as funções ler_* da 0022 recebem o ator). */
+  readonly atoresLeitura: string[] = [];
+
+  #ler<T>(nome: string, ator: string, valor: () => T): Promise<T> {
     this.leituras.push(nome);
+    this.atoresLeitura.push(ator);
     if (this.falhaLeitura !== undefined) return Promise.reject(this.falhaLeitura);
     return Promise.resolve(valor());
   }
 
-  catalogoPermissoes() {
-    return this.#ler('catalogoPermissoes', () => this.catalogo);
+  catalogoPermissoes(ator: string) {
+    return this.#ler('catalogoPermissoes', ator, () => this.catalogo);
   }
 
-  listarOperadores(paginacao: Paginacao) {
-    return this.#ler('listarOperadores', () => {
+  listarOperadores(ator: string, paginacao: Paginacao) {
+    return this.#ler('listarOperadores', ator, () => {
       const ordenados = [...this.operadoresCadastrados].sort(
         (a, b) => a.criadoEm.localeCompare(b.criadoEm) || a.id.localeCompare(b.id),
       );
@@ -255,12 +260,12 @@ export class BancoCentralFalso implements BancoCentral {
     });
   }
 
-  operador(id: string) {
-    return this.#ler('operador', () => this.operadoresCadastrados.find((o) => o.id === id));
+  operador(ator: string, id: string) {
+    return this.#ler('operador', ator, () => this.operadoresCadastrados.find((o) => o.id === id));
   }
 
-  listarReajustes(filtro: FiltroReajustes) {
-    return this.#ler('listarReajustes', () => {
+  listarReajustes(ator: string, filtro: FiltroReajustes) {
+    return this.#ler('listarReajustes', ator, () => {
       const filtrados = this.reajustesCadastrados
         .filter((r) => filtro.situacao === undefined || r.situacao === filtro.situacao)
         .filter(
@@ -286,8 +291,17 @@ export class BancoCentralFalso implements BancoCentral {
     });
   }
 
-  reajuste(id: string) {
-    return this.#ler('reajuste', () => this.reajustesCadastrados.find((r) => r.id === id));
+  /** Usuários da Central que ainda não são operadores (GET /central/usuarios/sem-operador). */
+  usuariosSemOperador: UsuarioSemOperador[] = [];
+
+  listarUsuariosSemOperador(ator: string, paginacao: Paginacao) {
+    return this.#ler('listarUsuariosSemOperador', ator, () =>
+      paginar(this.usuariosSemOperador, paginacao),
+    );
+  }
+
+  reajuste(ator: string, id: string) {
+    return this.#ler('reajuste', ator, () => this.reajustesCadastrados.find((r) => r.id === id));
   }
 
   /** Escritas pedidas, com os argumentos (para conferir ator, motivo já aparado etc.). */
@@ -421,8 +435,8 @@ export class BancoCentralFalso implements BancoCentral {
     return Promise.resolve({ itens: [] });
   }
 
-  listarDefinicoes(filtro: FiltroDefinicoes) {
-    return this.#ler('listarDefinicoes', () => {
+  listarDefinicoes(ator: string, filtro: FiltroDefinicoes) {
+    return this.#ler('listarDefinicoes', ator, () => {
       const filtrados = this.definicoesCadastradas
         .filter((d) => filtro.situacao === undefined || d.situacao === filtro.situacao)
         .sort((a, b) => b.solicitadoEm.localeCompare(a.solicitadoEm) || b.id.localeCompare(a.id));
@@ -433,8 +447,8 @@ export class BancoCentralFalso implements BancoCentral {
     });
   }
 
-  definicao(id: string) {
-    return this.#ler('definicao', () => this.definicoesCadastradas.find((d) => d.id === id));
+  definicao(ator: string, id: string) {
+    return this.#ler('definicao', ator, () => this.definicoesCadastradas.find((d) => d.id === id));
   }
 
   // --- Parâmetros (etapa 6c) ---
@@ -446,19 +460,19 @@ export class BancoCentralFalso implements BancoCentral {
   /** Pedidos de alteração para as leituras. */
   alteracoesCadastradas: AlteracaoDetalhe[] = [];
 
-  listarParametros() {
-    return this.#ler('listarParametros', () => this.parametros);
+  listarParametros(ator: string) {
+    return this.#ler('listarParametros', ator, () => this.parametros);
   }
 
-  historicoParametro(chave: string, paginacao: Paginacao) {
-    return this.#ler('historicoParametro', () => {
+  historicoParametro(ator: string, chave: string, paginacao: Paginacao) {
+    return this.#ler('historicoParametro', ator, () => {
       const versoes = this.historicos.get(chave);
       return versoes === undefined ? undefined : paginar(versoes, paginacao);
     });
   }
 
-  listarAlteracoes(filtro: FiltroAlteracoes) {
-    return this.#ler('listarAlteracoes', () =>
+  listarAlteracoes(ator: string, filtro: FiltroAlteracoes) {
+    return this.#ler('listarAlteracoes', ator, () =>
       paginar(
         this.alteracoesCadastradas
           .filter((a) => filtro.situacao === undefined || a.situacao === filtro.situacao)
@@ -469,8 +483,8 @@ export class BancoCentralFalso implements BancoCentral {
     );
   }
 
-  alteracao(id: string) {
-    return this.#ler('alteracao', () => this.alteracoesCadastradas.find((a) => a.id === id));
+  alteracao(ator: string, id: string) {
+    return this.#ler('alteracao', ator, () => this.alteracoesCadastradas.find((a) => a.id === id));
   }
 
   alterarParametro(entrada: EntradaValor) {

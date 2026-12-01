@@ -1,4 +1,5 @@
 import { emTransacao, executar, type Executor, type PoolCentral } from './banco.ts';
+import { ErroFuncaoBanco } from './erros.ts';
 import type { Recusa, Resultado } from './escritas.ts';
 import type { Pagina, Paginacao, SituacaoReajuste } from './leituras.ts';
 import type { DecisaoEntrada } from './reajuste.ts';
@@ -118,17 +119,18 @@ export interface AprovacaoParametro extends TrocaDeValor {
 }
 
 export interface ParametrosCentral {
-  /** Catálogo ativo com o valor de agora (vw_parametro_vigente), em ordem de chave. */
-  listarParametros(): Promise<ParametroVigente[]>;
-  /** Histórico de valores (parametro_valor); undefined se a chave não existe ou está inativa. */
+  /** Catálogo ativo com o valor de agora (ler_parametros, 0022), em ordem de chave. */
+  listarParametros(ator: string): Promise<ParametroVigente[]>;
+  /** Histórico de valores (ler_parametro_historico, 0022); undefined se a chave não existe ou está inativa. */
   historicoParametro(
+    ator: string,
     chave: string,
     paginacao: Paginacao,
   ): Promise<Pagina<VersaoParametro> | undefined>;
-  /** Pedidos de alteração (vw_parametro_alteracao), do mais recente para o mais antigo. */
-  listarAlteracoes(filtro: FiltroAlteracoes): Promise<Pagina<AlteracaoResumo>>;
+  /** Pedidos de alteração (ler_parametro_alteracoes, 0022), do mais recente para o mais antigo. */
+  listarAlteracoes(ator: string, filtro: FiltroAlteracoes): Promise<Pagina<AlteracaoResumo>>;
   /** Pedido com motivos; undefined se não existe. */
-  alteracao(id: string): Promise<AlteracaoDetalhe | undefined>;
+  alteracao(ator: string, id: string): Promise<AlteracaoDetalhe | undefined>;
   /** alterar_parametro (0018): parâmetro comum, direto. */
   alterarParametro(entrada: EntradaValor): Promise<Resultado<TrocaDeValor>>;
   /** solicitar_alteracao_parametro (0018): parâmetro sensível. */
@@ -148,35 +150,39 @@ const iso = (data: Date) => data.toISOString();
 const isoOuNulo = (data: Date | null) => (data === null ? null : iso(data));
 
 /**
- * Pré-checagem do parâmetro (vw_parametro_vigente): existe e está ativo, é sensível, e o valor
+ * Pré-checagem do parâmetro (ler_parametros, 0022): existe e está ativo, é sensível, e o valor
  * pedido é igual ao vigente — comparado no SQL, com ::numeric ("20" = "20.00"). Só serve para
  * responder 404, 409 ou 422 com a mensagem certa; a função do banco decide de novo com o
  * parâmetro travado (FOR UPDATE).
  */
 async function conferirParametro(
   conexao: Executor,
+  ator: string,
   chave: string,
   valor: string,
 ): Promise<{ sensivel: boolean; igual: boolean } | undefined> {
   const [linha] = await executar<{ sensivel: boolean; igual: boolean | null }>(
     conexao,
-    'vw_parametro_vigente',
-    `SELECT sensivel, (valor = $2::numeric) AS igual
-       FROM vw_parametro_vigente
-      WHERE chave = $1::text`,
-    [chave, valor],
+    'ler_parametros',
+    `SELECT sensivel, (valor = $3::numeric) AS igual
+       FROM ler_parametros($1::uuid)
+      WHERE chave = $2::text`,
+    [ator, chave, valor],
   );
   if (linha === undefined) return undefined;
   return { sensivel: linha.sensivel, igual: linha.igual === true };
 }
 
 /**
- * O valor gravado e o anterior, lidos da TABELA parametro_valor (pendência 22): dentro da mesma
- * transação, vw_parametro_vigente ainda mostra o valor antigo, porque filtra por now() (o início
- * da transação) e o valor novo começa em clock_timestamp(). O anterior é o que terminou no
- * instante em que o novo começou.
+ * O valor gravado e o anterior (ler_parametro_valor, 0022), pelo id que a função de escrita
+ * devolve: dentro da mesma transação, ler_parametros ainda mostra o valor antigo, porque filtra
+ * por now() (o início da transação) e o valor novo começa em clock_timestamp().
  */
-async function trocaGravada(conexao: Executor, valorId: string): Promise<TrocaDeValor> {
+async function trocaGravada(
+  conexao: Executor,
+  ator: string,
+  valorId: string,
+): Promise<TrocaDeValor> {
   const [linha] = await executar<{
     chave: string;
     valor: string;
@@ -184,14 +190,10 @@ async function trocaGravada(conexao: Executor, valorId: string): Promise<TrocaDe
     valor_anterior: string | null;
   }>(
     conexao,
-    'parametro_valor',
-    `SELECT n.parametro_chave AS chave, n.valor::text AS valor, n.inicio_vigencia,
-            (SELECT a.valor::text FROM parametro_valor a
-              WHERE a.parametro_chave = n.parametro_chave AND a.fim_vigencia = n.inicio_vigencia
-                AND a.id <> n.id) AS valor_anterior
-       FROM parametro_valor n
-      WHERE n.id = $1::uuid`,
-    [valorId],
+    'ler_parametro_valor',
+    `SELECT chave, valor::text AS valor, inicio_vigencia, valor_anterior::text AS valor_anterior
+       FROM ler_parametro_valor($1::uuid, $2::uuid)`,
+    [ator, valorId],
   );
   if (linha === undefined) throw new Error('valor de parâmetro recém-gravado não encontrado');
   return {
@@ -204,21 +206,21 @@ async function trocaGravada(conexao: Executor, valorId: string): Promise<TrocaDe
 }
 
 /**
- * Pré-checagem do pedido (vw_parametro_alteracao): situação e, para a aprovação, se o valor
- * pedido já é o vigente (comparado no SQL, com numeric).
+ * Pré-checagem do pedido (ler_parametro_alteracao e ler_parametros, 0022): situação e, para a
+ * aprovação, se o valor pedido já é o vigente (comparado no SQL, com numeric).
  */
 async function conferirPedido(
   conexao: Executor,
+  ator: string,
   id: string,
 ): Promise<{ situacao: string; igual: boolean } | undefined> {
   const [linha] = await executar<{ situacao: string; igual: boolean | null }>(
     conexao,
-    'vw_parametro_alteracao',
+    'ler_parametro_alteracao',
     `SELECT a.situacao, (a.valor_novo = v.valor) AS igual
-       FROM vw_parametro_alteracao a
-       LEFT JOIN vw_parametro_vigente v ON v.chave = a.parametro_chave
-      WHERE a.id = $1::uuid`,
-    [id],
+       FROM ler_parametro_alteracao($1::uuid, $2::uuid) a
+       LEFT JOIN ler_parametros($1::uuid) v ON v.chave = a.parametro_chave`,
+    [ator, id],
   );
   if (linha === undefined) return undefined;
   return { situacao: linha.situacao, igual: linha.igual === true };
@@ -233,7 +235,7 @@ function decidir(
   return emTransacao(
     executor,
     async (conexao) => {
-      const pedido = await conferirPedido(conexao, id);
+      const pedido = await conferirPedido(conexao, ator, id);
       if (pedido === undefined) return recusa('alvo_inexistente');
       if (pedido.situacao !== 'solicitado') return recusa('ja_decidido');
       await executar(conexao, funcao, `SELECT ${funcao}($1::uuid, $2::uuid, $3::text)`, [
@@ -293,7 +295,7 @@ const alteracaoDe = (
 
 export function criarParametrosCentral(executor: PoolCentral): ParametrosCentral {
   return {
-    async listarParametros() {
+    async listarParametros(ator) {
       const linhas = await executar<{
         chave: string;
         descricao: string;
@@ -306,15 +308,11 @@ export function criarParametrosCentral(executor: PoolCentral): ParametrosCentral
         pedido_em_aberto: boolean;
       }>(
         executor,
-        'vw_parametro_vigente',
-        `SELECT p.chave, p.descricao, p.tipo, p.minimo::text AS minimo, p.maximo::text AS maximo,
-                p.sensivel, p.valor::text AS valor, p.vigente_desde,
-                EXISTS (SELECT 1 FROM vw_parametro_alteracao a
-                         WHERE a.parametro_chave = p.chave AND a.situacao = 'solicitado')
-                  AS pedido_em_aberto
-           FROM vw_parametro_vigente p
-          ORDER BY p.chave`,
-        [],
+        'ler_parametros',
+        `SELECT chave, descricao, tipo, minimo::text AS minimo, maximo::text AS maximo, sensivel,
+                valor::text AS valor, vigente_desde, pedido_em_aberto
+           FROM ler_parametros($1::uuid)`,
+        [ator],
       );
       return linhas.map((l) => ({
         chave: l.chave,
@@ -330,15 +328,9 @@ export function criarParametrosCentral(executor: PoolCentral): ParametrosCentral
       }));
     },
 
-    async historicoParametro(chave, paginacao) {
-      const [existe] = await executar<{ chave: string }>(
-        executor,
-        'vw_parametro_vigente',
-        'SELECT chave FROM vw_parametro_vigente WHERE chave = $1::text',
-        [chave],
-      );
-      if (existe === undefined) return undefined;
-      // Lê a TABELA parametro_valor direto (não há visão do histórico; pendência 22).
+    async historicoParametro(ator, chave, paginacao) {
+      // ler_parametro_historico (0022). Chave desconhecida ou inativa: 22023 — com a permissão
+      // conferida antes e a paginação já validada pela rota, é o único 22023 possível.
       const linhas = await executar<{
         total: number;
         id: string | null;
@@ -353,21 +345,16 @@ export function criarParametrosCentral(executor: PoolCentral): ParametrosCentral
         fim_vigencia: Date | null;
       }>(
         executor,
-        'parametro_valor',
-        `WITH total AS (SELECT count(*)::int AS total FROM parametro_valor WHERE parametro_chave = $3::text),
-              pagina AS (
-                SELECT id, valor::text AS valor, origem, referencia_alinhamento, motivo, alterado_por,
-                       aprovado_por, alteracao_id, inicio_vigencia, fim_vigencia
-                  FROM parametro_valor
-                 WHERE parametro_chave = $3::text
-                 ORDER BY inicio_vigencia DESC, id DESC
-                 LIMIT $1 OFFSET $2)
-         SELECT t.total, p.id, p.valor, p.origem, p.referencia_alinhamento, p.motivo, p.alterado_por,
-                p.aprovado_por, p.alteracao_id, p.inicio_vigencia, p.fim_vigencia
-           FROM total t LEFT JOIN pagina p ON true
-          ORDER BY p.inicio_vigencia DESC, p.id DESC`,
-        [paginacao.limite, (paginacao.pagina - 1) * paginacao.limite, chave],
-      );
+        'ler_parametro_historico',
+        `SELECT total, id, valor::text AS valor, origem, referencia_alinhamento, motivo,
+                alterado_por, aprovado_por, alteracao_id, inicio_vigencia, fim_vigencia
+           FROM ler_parametro_historico($1::uuid, $2::text, $3::integer, $4::integer)`,
+        [ator, chave, paginacao.limite, (paginacao.pagina - 1) * paginacao.limite],
+      ).catch((erro: unknown) => {
+        if (erro instanceof ErroFuncaoBanco && erro.sqlstate === '22023') return undefined;
+        throw erro;
+      });
+      if (linhas === undefined) return undefined;
       return {
         ...paginacao,
         total: linhas[0]?.total ?? 0,
@@ -388,26 +375,15 @@ export function criarParametrosCentral(executor: PoolCentral): ParametrosCentral
       };
     },
 
-    async listarAlteracoes(filtro) {
-      const condicao = `($3::text IS NULL OR situacao = $3::text)
-                    AND ($4::text IS NULL OR parametro_chave = $4::text)
-                    AND ($5::timestamptz IS NULL OR solicitado_em >= $5::timestamptz)
-                    AND ($6::timestamptz IS NULL OR solicitado_em <  $6::timestamptz)`;
+    async listarAlteracoes(ator, filtro) {
       const linhas = await executar<LinhaAlteracao>(
         executor,
-        'vw_parametro_alteracao',
-        `WITH total AS (SELECT count(*)::int AS total FROM vw_parametro_alteracao WHERE ${condicao}),
-              pagina AS (
-                SELECT ${colunasAlteracao()}
-                  FROM vw_parametro_alteracao
-                 WHERE ${condicao}
-                 ORDER BY solicitado_em DESC, id DESC
-                 LIMIT $1 OFFSET $2)
-         SELECT t.total, p.id, p.parametro_chave, p.valor_novo, p.valor_na_criacao, p.situacao,
-                p.solicitado_por, p.solicitado_em, p.decidido_por, p.decidido_em, p.inicio_efetivo
-           FROM total t LEFT JOIN pagina p ON true
-          ORDER BY p.solicitado_em DESC, p.id DESC`,
+        'ler_parametro_alteracoes',
+        `SELECT total, ${colunasAlteracao()}
+           FROM ler_parametro_alteracoes($1::uuid, $2::integer, $3::integer, $4::text, $5::text,
+                                         $6::timestamptz, $7::timestamptz)`,
         [
+          ator,
           filtro.limite,
           (filtro.pagina - 1) * filtro.limite,
           filtro.situacao ?? null,
@@ -426,7 +402,7 @@ export function criarParametrosCentral(executor: PoolCentral): ParametrosCentral
       };
     },
 
-    async alteracao(id) {
+    async alteracao(ator, id) {
       const [linha] = await executar<
         Omit<LinhaAlteracao, 'total' | 'id'> & {
           id: string;
@@ -436,11 +412,10 @@ export function criarParametrosCentral(executor: PoolCentral): ParametrosCentral
         }
       >(
         executor,
-        'vw_parametro_alteracao',
+        'ler_parametro_alteracao',
         `SELECT ${colunasAlteracao()}, motivo, referencia_alinhamento, motivo_decisao
-           FROM vw_parametro_alteracao
-          WHERE id = $1::uuid`,
-        [id],
+           FROM ler_parametro_alteracao($1::uuid, $2::uuid)`,
+        [ator, id],
       );
       if (linha === undefined) return undefined;
       return {
@@ -455,7 +430,7 @@ export function criarParametrosCentral(executor: PoolCentral): ParametrosCentral
       return emTransacao(
         executor,
         async (conexao) => {
-          const parametro = await conferirParametro(conexao, chave, valor);
+          const parametro = await conferirParametro(conexao, ator, chave, valor);
           if (parametro === undefined) return recusa('alvo_inexistente');
           if (parametro.sensivel) return recusa('caminho_incorreto');
           if (parametro.igual) return recusa('nada_a_alterar');
@@ -466,7 +441,7 @@ export function criarParametrosCentral(executor: PoolCentral): ParametrosCentral
             [ator, chave, valor, motivo, referenciaAlinhamento],
           );
           if (gravado === undefined) throw new Error('alterar_parametro não devolveu id');
-          return ok(await trocaGravada(conexao, gravado.id));
+          return ok(await trocaGravada(conexao, ator, gravado.id));
         },
         confirmar,
       );
@@ -476,7 +451,7 @@ export function criarParametrosCentral(executor: PoolCentral): ParametrosCentral
       return emTransacao(
         executor,
         async (conexao) => {
-          const parametro = await conferirParametro(conexao, chave, valor);
+          const parametro = await conferirParametro(conexao, ator, chave, valor);
           if (parametro === undefined) return recusa('alvo_inexistente');
           if (!parametro.sensivel) return recusa('caminho_incorreto');
           if (parametro.igual) return recusa('nada_a_alterar');
@@ -489,7 +464,7 @@ export function criarParametrosCentral(executor: PoolCentral): ParametrosCentral
           );
           if (criado === undefined)
             throw new Error('solicitar_alteracao_parametro não devolveu id');
-          // Pela visão: o pedido ainda não decidido.
+          // Pela função de leitura (0022), na mesma transação: o pedido ainda não decidido.
           const [pedido] = await executar<{
             parametro_chave: string;
             valor_novo: string;
@@ -497,12 +472,11 @@ export function criarParametrosCentral(executor: PoolCentral): ParametrosCentral
             situacao: SituacaoReajuste;
           }>(
             conexao,
-            'vw_parametro_alteracao',
+            'ler_parametro_alteracao',
             `SELECT parametro_chave, valor_novo::text AS valor_novo,
                     valor_na_criacao::text AS valor_na_criacao, situacao
-               FROM vw_parametro_alteracao
-              WHERE id = $1::uuid`,
-            [criado.id],
+               FROM ler_parametro_alteracao($1::uuid, $2::uuid)`,
+            [ator, criado.id],
           );
           if (pedido === undefined) throw new Error('pedido recém-criado não encontrado');
           return ok({
@@ -521,7 +495,7 @@ export function criarParametrosCentral(executor: PoolCentral): ParametrosCentral
       return emTransacao(
         executor,
         async (conexao) => {
-          const pedido = await conferirPedido(conexao, id);
+          const pedido = await conferirPedido(conexao, ator, id);
           if (pedido === undefined) return recusa('alvo_inexistente');
           if (pedido.situacao !== 'solicitado') return recusa('ja_decidido');
           if (pedido.igual) return recusa('nada_a_alterar');
@@ -532,7 +506,7 @@ export function criarParametrosCentral(executor: PoolCentral): ParametrosCentral
             [ator, id, motivo],
           );
           if (gravado === undefined) throw new Error('aprovar_alteracao_parametro não devolveu id');
-          return ok({ id, ...(await trocaGravada(conexao, gravado.id)) });
+          return ok({ id, ...(await trocaGravada(conexao, ator, gravado.id)) });
         },
         confirmar,
       );

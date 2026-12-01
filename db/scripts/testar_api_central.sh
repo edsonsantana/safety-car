@@ -8,8 +8,9 @@
 #   "npm run test:integracao:central" em apps/api com API_DB_NOME=safetycar_api_teste.
 # - Apaga o banco no fim, mesmo em caso de falha ou Ctrl+C. Recusa rodar contra o safetycar (e
 #   contra os outros bancos conhecidos); o teste em Node recusa de novo se o banco não for este.
-# - A API conecta por TCP com as senhas do .env (API_DB_SENHA e API_CENTRAL_DB_SENHA). Este
-#   script só confere que as variáveis existem; nunca imprime valores.
+# - A API conecta por TCP com as senhas do .env (API_DB_SENHA e API_CENTRAL_DB_SENHA); as
+#   conferências diretas dos testes, como safetycar_migrator (SAFETYCAR_MIGRATOR_PASSWORD). Este
+#   script só confere que as variáveis existem; nunca lê nem imprime valores.
 set -euo pipefail
 source "$(dirname "$0")/_comum.sh"
 
@@ -26,7 +27,9 @@ if [[ "$(psql_como postgres postgres -tA -c "SELECT count(*) FROM pg_roles WHERE
   echo "ERRO: o papel safetycar_central não existe (migração 0014). Rode: bash db/scripts/criar_papeis.sh" >&2
   exit 1
 fi
-for variavel in API_DB_SENHA API_CENTRAL_DB_SENHA; do
+# Desde a 0022, as conferências diretas dos testes leem como migrator (a Central perde o SELECT
+# direto na 0023): a senha dele também é obrigatória. Só se confere que existe.
+for variavel in API_DB_SENHA API_CENTRAL_DB_SENHA SAFETYCAR_MIGRATOR_PASSWORD; do
   if [[ -z "$(le_env "$variavel")" ]]; then
     echo "ERRO: defina $variavel no .env (veja .env.example)." >&2
     exit 1

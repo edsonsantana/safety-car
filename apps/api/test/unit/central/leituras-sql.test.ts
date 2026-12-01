@@ -33,30 +33,39 @@ function executorFalso(respostas: unknown[][]) {
   return { executor, chamadas };
 }
 
+/** Ator fictício: as funções ler_* (0022) recebem o ator como $1. */
+const ATOR = '00000000-0000-4000-8000-0000000000a1';
+
 test('operadores: página além do fim devolve itens vazios e o total da contagem', async () => {
   // O LEFT JOIN traz uma linha só com o total quando a página está vazia.
   const { executor, chamadas } = executorFalso([
     [{ total: 25, usuario_id: null, ativo: null, criado_em: null, ultimo_acesso_em: null }],
   ]);
-  const pagina = await criarLeiturasCentral(executor).listarOperadores({ pagina: 3, limite: 20 });
+  const pagina = await criarLeiturasCentral(executor).listarOperadores(ATOR, {
+    pagina: 3,
+    limite: 20,
+  });
   assert.deepEqual(pagina, { pagina: 3, limite: 20, total: 25, itens: [] });
   const chamada = primeiro(chamadas);
-  assert.deepEqual(chamada.valores, [20, 40]);
-  assert.match(chamada.texto, /LIMIT \$1 OFFSET \$2/);
+  assert.deepEqual(chamada.valores, [ATOR, 20, 40]);
+  assert.match(chamada.texto, /FROM ler_operadores\(\$1::uuid, \$2::integer, \$3::integer\)/);
 });
 
 test('operadores: tabela vazia dá total 0', async () => {
   const { executor } = executorFalso([
     [{ total: 0, usuario_id: null, ativo: null, criado_em: null, ultimo_acesso_em: null }],
   ]);
-  const pagina = await criarLeiturasCentral(executor).listarOperadores({ pagina: 1, limite: 20 });
+  const pagina = await criarLeiturasCentral(executor).listarOperadores(ATOR, {
+    pagina: 1,
+    limite: 20,
+  });
   assert.deepEqual(pagina, { pagina: 1, limite: 20, total: 0, itens: [] });
 });
 
 test('reajustes: filtros vão como parâmetros, nunca no texto do SQL', async () => {
   const { executor, chamadas } = executorFalso([[]]);
   const de = '2026-11-01T00:00:00Z';
-  await criarLeiturasCentral(executor).listarReajustes({
+  await criarLeiturasCentral(executor).listarReajustes(ATOR, {
     pagina: 2,
     limite: 10,
     situacao: 'aprovado',
@@ -64,9 +73,10 @@ test('reajustes: filtros vão como parâmetros, nunca no texto do SQL', async ()
     ate: undefined,
   });
   const chamada = primeiro(chamadas);
-  assert.deepEqual(chamada.valores, [10, 10, 'aprovado', de, null]);
+  assert.deepEqual(chamada.valores, [ATOR, 10, 10, 'aprovado', de, null]);
   assert.ok(!chamada.texto.includes('aprovado') && !chamada.texto.includes(de));
-  assert.match(chamada.texto, /ORDER BY solicitado_em DESC, id DESC/);
+  // A ordenação (solicitado_em DESC, id DESC) fica na função do banco.
+  assert.match(chamada.texto, /FROM ler_reajustes\(\$1::uuid, /);
 });
 
 test('detalhe do reajuste: bigint dos valores vira number; inexistente vira undefined', async () => {
@@ -114,14 +124,14 @@ test('detalhe do reajuste: bigint dos valores vira number; inexistente vira unde
     [],
   ]);
   const leituras = criarLeiturasCentral(executor);
-  const detalhe = await leituras.reajuste('00000000-0000-4000-8000-000000000201');
+  const detalhe = await leituras.reajuste(ATOR, '00000000-0000-4000-8000-000000000201');
   assert.ok(detalhe !== undefined);
   assert.deepEqual(
     detalhe.regras.map((r) => [r.valorBase, r.valorNovo]),
     [[10000, 11000]],
   );
   assert.equal(detalhe.solicitadoEm, data.toISOString());
-  assert.equal(await leituras.reajuste('00000000-0000-4000-8000-000000000999'), undefined);
+  assert.equal(await leituras.reajuste(ATOR, '00000000-0000-4000-8000-000000000999'), undefined);
 });
 
 test('inteiroSeguro recusa o que não cabe exatamente num number', () => {
@@ -130,7 +140,7 @@ test('inteiroSeguro recusa o que não cabe exatamente num number', () => {
   assert.throws(() => inteiroSeguro('1.5'));
 });
 
-test('erro do pg vira ErroFuncaoBanco só com a visão e o SQLSTATE', async () => {
+test('erro do pg vira ErroFuncaoBanco só com a função e o SQLSTATE', async () => {
   const executor: Executor = {
     query() {
       const erro = new pg.DatabaseError(
@@ -142,9 +152,9 @@ test('erro do pg vira ErroFuncaoBanco só com a visão e o SQLSTATE', async () =
       return Promise.reject(erro);
     },
   };
-  await assert.rejects(criarLeiturasCentral(executor).catalogoPermissoes(), (erro: unknown) => {
+  await assert.rejects(criarLeiturasCentral(executor).catalogoPermissoes(ATOR), (erro: unknown) => {
     assert.ok(erro instanceof ErroFuncaoBanco);
-    assert.equal(erro.funcao, 'permissao_central');
+    assert.equal(erro.funcao, 'ler_catalogo_permissoes');
     assert.equal(erro.sqlstate, '57014');
     assert.ok(!erro.message.includes('00000000'));
     return true;

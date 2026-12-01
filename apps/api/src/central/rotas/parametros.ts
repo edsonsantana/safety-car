@@ -57,25 +57,25 @@ export function rotasParametros(escopo: FastifyInstance, recursos: RecursosCentr
         exigeAlgumaPermissao(banco, [PERMISSAO_PARAMETROS, PERMISSAO_SOLICITAR, PERMISSAO_APROVAR]),
       ],
     },
-    async () => ({ itens: await banco.listarParametros() }),
+    async (req) => ({ itens: await banco.listarParametros(contexto(req).ator) }),
   );
 
   escopo.get('/parametros/:chave/historico', leitura, async (req) => {
     const { chave } = validar(esquemaChave, req.params);
     const paginacao = validar(esquemaPaginacao, req.query);
-    const historico = await banco.historicoParametro(chave, paginacao);
+    const historico = await banco.historicoParametro(contexto(req).ator, chave, paginacao);
     if (historico === undefined) throw naoEncontrado();
     return historico;
   });
 
   escopo.get('/parametro-alteracoes', leitura, async (req) => {
     const filtro = validar(esquemaFiltroAlteracoes, req.query);
-    return banco.listarAlteracoes(filtro);
+    return banco.listarAlteracoes(contexto(req).ator, filtro);
   });
 
   escopo.get('/parametro-alteracoes/:id', leitura, async (req) => {
     const { id } = validar(esquemaId, req.params);
-    const alteracao = await banco.alteracao(id);
+    const alteracao = await banco.alteracao(contexto(req).ator, id);
     if (alteracao === undefined) throw naoEncontrado();
     return alteracao;
   });

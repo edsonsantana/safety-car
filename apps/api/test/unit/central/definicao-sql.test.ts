@@ -62,7 +62,7 @@ describe('solicitarDefinicao', () => {
   test('jsonb em snake_case como parâmetro, numa transação, e o retorno pela visão', async () => {
     const { banco, consultas } = poolFalso([
       ['solicitar_definicao_taxa(', [{ id: LOTE }]],
-      ['FROM vw_definicao_taxa', [{ situacao: 'solicitado', itens: '3' }]],
+      ['FROM ler_definicao(', [{ situacao: 'solicitado', itens: '3' }]],
     ]);
     const criada = await banco.solicitarDefinicao({ ator: ATOR, itens: [ITEM], motivo: MOTIVO });
     assert.deepEqual(criada, { id: LOTE, situacao: 'solicitado', itens: 3 });
@@ -77,7 +77,10 @@ describe('solicitarDefinicao', () => {
       MOTIVO,
     ]);
     assert.ok(!chamada.texto.includes(MOTIVO) && !chamada.texto.includes('guincho'));
-    assert.ok(!textos(consultas).some((t) => /FROM definicao_taxa\b/.test(t)), 'lê a visão');
+    assert.ok(
+      !textos(consultas).some((t) => /FROM (definicao_taxa|vw_definicao_taxa)\b/.test(t)),
+      'lê pela função ler_definicao (0022), nunca pela tabela nem pela visão',
+    );
     semSelectAsterisco(consultas);
   });
 });
@@ -98,7 +101,7 @@ describe('decisões: pré-checagem do lote na transação', () => {
         'rejeitarDefinicao',
         'cancelarDefinicao',
       ] as const) {
-        const { banco, consultas } = poolFalso([['FROM vw_definicao_taxa', [{ situacao }]]]);
+        const { banco, consultas } = poolFalso([['FROM ler_definicao(', [{ situacao }]]]);
         const resultado = await banco[metodo]({ ator: ATOR, id: LOTE, motivo: MOTIVO });
         assert.deepEqual(resultado, { ok: false, recusa: 'ja_decidido' }, metodo);
         assert.ok(!textos(consultas).some((t) => t.includes('_definicao_taxa($1')), metodo);
@@ -106,14 +109,14 @@ describe('decisões: pré-checagem do lote na transação', () => {
     });
   }
 
-  test('aprovação: chama a função e devolve as regras de regra_taxa, valores inteiros', async () => {
+  test('aprovação: chama a função e devolve as regras de ler_definicao_regras, valores inteiros', async () => {
     const inicio = new Date('2026-12-01T12:00:00Z');
     const { banco, consultas } = poolFalso([
-      ['SELECT situacao FROM vw_definicao_taxa', [{ situacao: 'solicitado' }]],
+      ['SELECT situacao FROM ler_definicao(', [{ situacao: 'solicitado' }]],
       ['aprovar_definicao_taxa(', [{}]],
       ['inicio_efetivo, regras_afetadas', [{ inicio_efetivo: inicio, regras_afetadas: 1 }]],
       [
-        'FROM regra_taxa',
+        'FROM ler_definicao_regras(',
         [
           {
             id: uuidTeste(0x3c),
@@ -195,17 +198,17 @@ describe('simulações e leituras', () => {
   });
 
   test('lista: página além do fim devolve itens vazios e o total da contagem', async () => {
-    const { banco, consultas } = poolFalso([['WITH total', [{ total: 7, id: null }]]]);
-    const pagina = await banco.listarDefinicoes({ pagina: 3, limite: 5 });
+    const { banco, consultas } = poolFalso([['FROM ler_definicoes(', [{ total: 7, id: null }]]]);
+    const pagina = await banco.listarDefinicoes(ATOR, { pagina: 3, limite: 5 });
     assert.deepEqual(pagina, { pagina: 3, limite: 5, total: 7, itens: [] });
-    assert.deepEqual(consultas[0]?.valores, [5, 10, null, null, null]);
+    assert.deepEqual(consultas[0]?.valores, [ATOR, 5, 10, null, null, null]);
     semSelectAsterisco(consultas);
   });
 
-  test('detalhe: itens de definicao_taxa_item e regras de regra_taxa, colunas listadas', async () => {
+  test('detalhe: itens e regras pelas funções ler_definicao_itens e ler_definicao_regras', async () => {
     const { banco, consultas } = poolFalso([
       [
-        'FROM vw_definicao_taxa',
+        'FROM ler_definicao(',
         [
           {
             id: LOTE,
@@ -223,7 +226,7 @@ describe('simulações e leituras', () => {
         ],
       ],
       [
-        'FROM definicao_taxa_item',
+        'FROM ler_definicao_itens(',
         [
           {
             id: uuidTeste(0x3d),
@@ -238,7 +241,7 @@ describe('simulações e leituras', () => {
         ],
       ],
     ]);
-    const detalhe = await banco.definicao(LOTE);
+    const detalhe = await banco.definicao(ATOR, LOTE);
     assert.ok(detalhe !== undefined);
     assert.equal(detalhe.itens, 1);
     const gravado = primeiro(detalhe.itensGravados);

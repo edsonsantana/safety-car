@@ -204,10 +204,10 @@ export interface DefinicoesCentral {
   simularDefinicao(entrada: { ator: string; itens: ItemDefinicao[] }): Promise<SimulacaoDefinicao>;
   /** simular_definicao_taxa de um lote já pedido, com as regras de agora (0017): só leitura. */
   simularLoteDefinicao(ator: string, id: string): Promise<SimulacaoDefinicao>;
-  /** Lotes (vw_definicao_taxa), do mais recente para o mais antigo. */
-  listarDefinicoes(filtro: FiltroDefinicoes): Promise<Pagina<DefinicaoResumo>>;
+  /** Lotes (ler_definicoes, 0022), do mais recente para o mais antigo. */
+  listarDefinicoes(ator: string, filtro: FiltroDefinicoes): Promise<Pagina<DefinicaoResumo>>;
   /** Lote com motivos, itens gravados e regras criadas; undefined se não existe. */
-  definicao(id: string): Promise<DefinicaoDetalhe | undefined>;
+  definicao(ator: string, id: string): Promise<DefinicaoDetalhe | undefined>;
 }
 
 const ok = <T>(valor: T): Resultado<T> => ({ ok: true, valor });
@@ -217,15 +217,20 @@ const iso = (data: Date) => data.toISOString();
 const isoOuNulo = (data: Date | null) => (data === null ? null : iso(data));
 
 /**
- * Situação do lote (vw_definicao_taxa); undefined se não existe. Só confere para responder 404
- * ou 409; a função do banco decide de novo com o lote travado.
+ * Situação do lote (ler_definicao, 0022); undefined se não existe. Só confere para responder 404
+ * ou 409; a função do banco decide de novo com o lote travado. O ator já tem solicitar ou
+ * aprovar reajuste (as rotas o exigem), e a função confere de novo.
  */
-async function situacaoLote(conexao: Executor, id: string): Promise<string | undefined> {
+async function situacaoLote(
+  conexao: Executor,
+  ator: string,
+  id: string,
+): Promise<string | undefined> {
   const [linha] = await executar<{ situacao: string }>(
     conexao,
-    'vw_definicao_taxa',
-    'SELECT situacao FROM vw_definicao_taxa WHERE id = $1::uuid',
-    [id],
+    'ler_definicao',
+    'SELECT situacao FROM ler_definicao($1::uuid, $2::uuid)',
+    [ator, id],
   );
   return linha?.situacao;
 }
@@ -242,20 +247,19 @@ interface LinhaRegra {
   inicio_vigencia: Date;
 }
 
-/**
- * Regras criadas pela aprovação do lote. Lê a TABELA regra_taxa direto (não há visão; pendência
- * 22 do docs/BANCO_DE_DADOS.md).
- */
-async function regrasDoLote(executor: Executor, id: string): Promise<RegraDefinida[]> {
+/** Regras criadas pela aprovação do lote (ler_definicao_regras, 0022), na ordem da função. */
+async function regrasDoLote(
+  executor: Executor,
+  ator: string,
+  id: string,
+): Promise<RegraDefinida[]> {
   const linhas = await executar<LinhaRegra>(
     executor,
-    'regra_taxa',
+    'ler_definicao_regras',
     `SELECT id, regra_origem_id, tipo_parceiro_codigo, servico_codigo, uf, componente, unidade,
             valor, inicio_vigencia
-       FROM regra_taxa
-      WHERE definicao_id = $1::uuid
-      ORDER BY tipo_parceiro_codigo, servico_codigo, uf NULLS FIRST, componente, id`,
-    [id],
+       FROM ler_definicao_regras($1::uuid, $2::uuid)`,
+    [ator, id],
   );
   return linhas.map((r) => ({
     regraId: r.id,
@@ -361,7 +365,7 @@ function decidir(
   return emTransacao(
     executor,
     async (conexao) => {
-      const situacao = await situacaoLote(conexao, id);
+      const situacao = await situacaoLote(conexao, ator, id);
       if (situacao === undefined) return recusa('alvo_inexistente');
       if (situacao !== 'solicitado') return recusa('ja_decidido');
       await executar(conexao, funcao, `SELECT ${funcao}($1::uuid, $2::uuid, $3::text)`, [
@@ -386,12 +390,12 @@ export function criarDefinicoesCentral(executor: PoolCentral): DefinicoesCentral
           [ator, itensParaBanco(itens), motivo],
         );
         if (criado === undefined) throw new Error('solicitar_definicao_taxa não devolveu id');
-        // Pela visão (não pela tabela): situação e itens gravados, já expandidos.
+        // Pela função de leitura (0022), na mesma transação: situação e itens já expandidos.
         const [lote] = await executar<{ situacao: SituacaoReajuste; itens: string }>(
           conexao,
-          'vw_definicao_taxa',
-          'SELECT situacao, itens FROM vw_definicao_taxa WHERE id = $1::uuid',
-          [criado.id],
+          'ler_definicao',
+          'SELECT situacao, itens FROM ler_definicao($1::uuid, $2::uuid)',
+          [ator, criado.id],
         );
         if (lote === undefined) throw new Error('lote recém-criado não encontrado');
         return { id: criado.id, situacao: lote.situacao, itens: inteiroSeguro(lote.itens) };
@@ -402,7 +406,7 @@ export function criarDefinicoesCentral(executor: PoolCentral): DefinicoesCentral
       return emTransacao(
         executor,
         async (conexao) => {
-          const situacao = await situacaoLote(conexao, id);
+          const situacao = await situacaoLote(conexao, ator, id);
           if (situacao === undefined) return recusa('alvo_inexistente');
           if (situacao !== 'solicitado') return recusa('ja_decidido');
           await executar(
@@ -416,9 +420,9 @@ export function criarDefinicoesCentral(executor: PoolCentral): DefinicoesCentral
             regras_afetadas: number | null;
           }>(
             conexao,
-            'vw_definicao_taxa',
-            'SELECT inicio_efetivo, regras_afetadas FROM vw_definicao_taxa WHERE id = $1::uuid',
-            [id],
+            'ler_definicao',
+            'SELECT inicio_efetivo, regras_afetadas FROM ler_definicao($1::uuid, $2::uuid)',
+            [ator, id],
           );
           if (
             decisao === undefined ||
@@ -431,7 +435,7 @@ export function criarDefinicoesCentral(executor: PoolCentral): DefinicoesCentral
             id,
             regrasAfetadas: decisao.regras_afetadas,
             inicioEfetivo: iso(decisao.inicio_efetivo),
-            regras: await regrasDoLote(conexao, id),
+            regras: await regrasDoLote(conexao, ator, id),
           });
         },
         confirmar,
@@ -466,24 +470,15 @@ export function criarDefinicoesCentral(executor: PoolCentral): DefinicoesCentral
       return { itens: linhas.map(itemSimulacaoDe) };
     },
 
-    async listarDefinicoes(filtro) {
-      const condicao = `($3::text IS NULL OR situacao = $3::text)
-                    AND ($4::timestamptz IS NULL OR solicitado_em >= $4::timestamptz)
-                    AND ($5::timestamptz IS NULL OR solicitado_em <  $5::timestamptz)`;
+    async listarDefinicoes(ator, filtro) {
       const linhas = await executar<LinhaDefinicao>(
         executor,
-        'vw_definicao_taxa',
-        `WITH total AS (SELECT count(*)::int AS total FROM vw_definicao_taxa WHERE ${condicao}),
-              pagina AS (
-                SELECT ${COLUNAS_DEFINICAO}
-                  FROM vw_definicao_taxa
-                 WHERE ${condicao}
-                 ORDER BY solicitado_em DESC, id DESC
-                 LIMIT $1 OFFSET $2)
-         SELECT t.total, ${colunasDefinicao('p.')}
-           FROM total t LEFT JOIN pagina p ON true
-          ORDER BY p.solicitado_em DESC, p.id DESC`,
+        'ler_definicoes',
+        `SELECT total, ${COLUNAS_DEFINICAO}
+           FROM ler_definicoes($1::uuid, $2::integer, $3::integer, $4::text, $5::timestamptz,
+                               $6::timestamptz)`,
         [
+          ator,
           filtro.limite,
           (filtro.pagina - 1) * filtro.limite,
           filtro.situacao ?? null,
@@ -501,7 +496,7 @@ export function criarDefinicoesCentral(executor: PoolCentral): DefinicoesCentral
       };
     },
 
-    async definicao(id) {
+    async definicao(ator, id) {
       const [linha] = await executar<
         Omit<LinhaDefinicao, 'total' | 'id'> & {
           id: string;
@@ -510,14 +505,13 @@ export function criarDefinicoesCentral(executor: PoolCentral): DefinicoesCentral
         }
       >(
         executor,
-        'vw_definicao_taxa',
+        'ler_definicao',
         `SELECT ${COLUNAS_DEFINICAO}, motivo, motivo_decisao
-           FROM vw_definicao_taxa
-          WHERE id = $1::uuid`,
-        [id],
+           FROM ler_definicao($1::uuid, $2::uuid)`,
+        [ator, id],
       );
       if (linha === undefined) return undefined;
-      // Lê a TABELA definicao_taxa_item direto (não há visão; pendência 22).
+      // Itens gravados (ler_definicao_itens, 0022), na ordem da função.
       const itens = await executar<{
         id: string;
         tipo_parceiro_codigo: string;
@@ -529,13 +523,11 @@ export function criarDefinicoesCentral(executor: PoolCentral): DefinicoesCentral
         valor: string;
       }>(
         executor,
-        'definicao_taxa_item',
+        'ler_definicao_itens',
         `SELECT id, tipo_parceiro_codigo, servico_codigo, uf, regiao_codigo, componente, unidade,
                 valor
-           FROM definicao_taxa_item
-          WHERE definicao_id = $1::uuid
-          ORDER BY tipo_parceiro_codigo, servico_codigo, uf NULLS FIRST, componente, id`,
-        [id],
+           FROM ler_definicao_itens($1::uuid, $2::uuid)`,
+        [ator, id],
       );
       return {
         ...definicaoDe(linha),
@@ -551,7 +543,7 @@ export function criarDefinicoesCentral(executor: PoolCentral): DefinicoesCentral
           unidade: i.unidade,
           valor: inteiroSeguro(i.valor),
         })),
-        regras: await regrasDoLote(executor, id),
+        regras: await regrasDoLote(executor, ator, id),
       };
     },
   };

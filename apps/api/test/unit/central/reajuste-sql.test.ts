@@ -54,7 +54,7 @@ describe('solicitarReajuste', () => {
   test('pontos-base inteiros viram percentual no banco (inteiro::numeric / 100), numa transação', async () => {
     const { banco, consultas } = poolFalso([
       ['solicitar_reajuste_taxa(', [{ id: LOTE }]],
-      ['FROM reajuste_taxa', [{ percentual_bp: 2550, limite_bp_na_criacao: 2000 }]],
+      ['FROM ler_reajuste(', [{ percentual_bp: 2550, limite_bp_na_criacao: 2000 }]],
     ]);
     const criado = await banco.solicitarReajuste({
       ator: ATOR,
@@ -96,7 +96,7 @@ describe('decisões', () => {
   test('lote inexistente ou já decidido: recusa sem chamar a função, ROLLBACK', async () => {
     for (const [regras, recusa] of [
       [[], 'alvo_inexistente'],
-      [[['FROM vw_reajuste_taxa', [{ situacao: 'cancelado' }]]], 'ja_decidido'],
+      [[['FROM ler_reajuste(', [{ situacao: 'cancelado' }]]], 'ja_decidido'],
     ] as [[string, Resposta][], string][]) {
       const { banco, consultas } = poolFalso(regras);
       const entrada = { ator: ATOR, id: LOTE, motivo: MOTIVO };
@@ -118,10 +118,10 @@ describe('decisões', () => {
 
   test('aprovação: função e, na MESMA transação, as regras gravadas (ids e valores)', async () => {
     const { banco, consultas } = poolFalso([
-      ['SELECT situacao FROM vw_reajuste_taxa', [{ situacao: 'solicitado' }]],
+      ['SELECT situacao FROM ler_reajuste(', [{ situacao: 'solicitado' }]],
       ['aprovar_reajuste_taxa(', [{ aprovar_reajuste_taxa: 1 }]],
       [
-        'FROM vw_reajuste_taxa_regra',
+        'FROM ler_reajuste_regras(',
         [
           {
             regra_id: uuidTeste(0x3a),
@@ -138,7 +138,7 @@ describe('decisões', () => {
         ],
       ],
       [
-        'FROM vw_reajuste_taxa',
+        'FROM ler_reajuste(',
         [
           {
             id: LOTE,

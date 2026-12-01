@@ -1,13 +1,15 @@
 import { executar, type Executor } from './banco.ts';
 
 /**
- * Leituras da Central (etapa 4), sempre pelo pool do safetycar_central e só nas visões e no
- * catálogo que a 0014 a 0020 concedem a esse papel. Quem pode ler é decidido ANTES, pela API,
- * com operador_tem_permissao (opção A do plano; a opção B, funções de leitura com p_ator, é
- * pendência da 0022). SQL parametrizado e ordenação fixa e estável (com o id como desempate).
+ * Leituras da Central, pelas funções ler_* da 0022 (pendência 22, opção B): cada uma recebe o
+ * ator, confere a permissão efetiva NO BANCO e só então devolve o dado (SC016 → 403 uniforme).
+ * As rotas continuam pré-conferindo a permissão com operador_tem_permissao antes de validar a
+ * entrada (403 antes de 400): a função do banco é a regra; a pré-conferência só escolhe a
+ * mensagem. SQL parametrizado; a ordenação, estável, fica nas funções.
  *
- * Nada aqui devolve e-mail, nome, senha, hash ou token: o safetycar_central não lê `usuario`.
- * Os motivos de concessão e revogação de permissão também ficam de fora (texto livre).
+ * E-mail e status do usuário só nas leituras de operadores e de usuários sem operador, que
+ * exigem conceder_permissao (pendência 23). Nunca vão para o log. Os motivos de concessão e
+ * revogação de permissão ficam de fora (texto livre).
  */
 
 export interface PermissaoCatalogo {
@@ -29,11 +31,19 @@ export interface Pagina<T> extends Paginacao {
   total: number;
 }
 
+/** Status do usuário (usuario.status), visto só com conceder_permissao. */
+export type StatusUsuario = 'pendente' | 'ativo' | 'suspenso' | 'bloqueado' | 'excluido';
+
 export interface OperadorResumo {
   id: string;
+  /** Situação do OPERADOR (operador_central.ativo). */
   ativo: boolean;
   criadoEm: string;
   ultimoAcessoEm: string | null;
+  /** E-mail do usuário: dado pessoal, só com conceder_permissao, nunca no log. */
+  email: string;
+  /** Status do USUÁRIO (ativo, suspenso, bloqueado...). */
+  status: StatusUsuario;
 }
 
 export interface ConcessaoOperador {
@@ -51,6 +61,14 @@ export interface ConcessaoOperador {
 
 export interface OperadorDetalhe extends OperadorResumo {
   permissoes: ConcessaoOperador[];
+}
+
+/** Usuário da Central (não excluído) que ainda não é operador (pendência 23). */
+export interface UsuarioSemOperador {
+  id: string;
+  email: string;
+  status: StatusUsuario;
+  criadoEm: string;
 }
 
 export const SITUACOES_REAJUSTE = ['solicitado', 'aprovado', 'rejeitado', 'cancelado'] as const;
@@ -115,16 +133,21 @@ export interface ReajusteDetalhe extends ReajusteResumo {
 }
 
 export interface LeiturasCentral {
-  /** Catálogo de permissões (permissao_central), em ordem de código. */
-  catalogoPermissoes(): Promise<PermissaoCatalogo[]>;
-  /** Operadores (vw_operador_central), em ordem de criação e id. */
-  listarOperadores(paginacao: Paginacao): Promise<Pagina<OperadorResumo>>;
+  /** Catálogo de permissões (ler_catalogo_permissoes), em ordem de código. */
+  catalogoPermissoes(ator: string): Promise<PermissaoCatalogo[]>;
+  /** Operadores (ler_operadores), em ordem de criação e id, com e-mail e status. */
+  listarOperadores(ator: string, paginacao: Paginacao): Promise<Pagina<OperadorResumo>>;
   /** Operador e o histórico de concessões; undefined se o id não é operador. */
-  operador(id: string): Promise<OperadorDetalhe | undefined>;
-  /** Lotes de reajuste (vw_reajuste_taxa), do mais recente para o mais antigo. */
-  listarReajustes(filtro: FiltroReajustes): Promise<Pagina<ReajusteResumo>>;
+  operador(ator: string, id: string): Promise<OperadorDetalhe | undefined>;
+  /** Usuários da Central que ainda não são operadores (ler_usuarios_centrais_sem_operador). */
+  listarUsuariosSemOperador(
+    ator: string,
+    paginacao: Paginacao,
+  ): Promise<Pagina<UsuarioSemOperador>>;
+  /** Lotes de reajuste (ler_reajustes), do mais recente para o mais antigo. */
+  listarReajustes(ator: string, filtro: FiltroReajustes): Promise<Pagina<ReajusteResumo>>;
   /** Lote com motivos e as regras reajustadas; undefined se não existe. */
-  reajuste(id: string): Promise<ReajusteDetalhe | undefined>;
+  reajuste(ator: string, id: string): Promise<ReajusteDetalhe | undefined>;
 }
 
 const iso = (data: Date): string => data.toISOString();
@@ -137,21 +160,22 @@ export function inteiroSeguro(valor: string | number): number {
   return numero;
 }
 
-const offset = ({ pagina, limite }: Paginacao) => (pagina - 1) * limite;
+/** Deslocamento da página (a função do banco confere de 0 a 999900). */
+export const offset = ({ pagina, limite }: Paginacao) => (pagina - 1) * limite;
 
 /**
- * Página e total vêm numa só instrução (um só snapshot): a contagem é feita à parte e a página
- * entra por LEFT JOIN. Além do fim, volta uma linha só com o total (e o id nulo), e não total 0,
- * como aconteceria com count(*) OVER () numa página vazia.
+ * As funções de lista devolvem a coluna total, contada à parte, e a página por LEFT JOIN: além
+ * do fim, volta uma linha só com o total (e o id nulo), e não total 0.
  */
-const totalDe = (linhas: { total: number }[]): number => linhas[0]?.total ?? 0;
+export const totalDe = (linhas: { total: number }[]): number => linhas[0]?.total ?? 0;
 
 interface LinhaOperador {
-  total: number;
   usuario_id: string | null;
   ativo: boolean;
   criado_em: Date;
   ultimo_acesso_em: Date | null;
+  email: string;
+  status: StatusUsuario;
 }
 
 const operadorDe = (l: LinhaOperador & { usuario_id: string }): OperadorResumo => ({
@@ -159,10 +183,13 @@ const operadorDe = (l: LinhaOperador & { usuario_id: string }): OperadorResumo =
   ativo: l.ativo,
   criadoEm: iso(l.criado_em),
   ultimoAcessoEm: isoOuNulo(l.ultimo_acesso_em),
+  email: l.email,
+  status: l.status,
 });
 
+const COLUNAS_OPERADOR = 'usuario_id, ativo, criado_em, ultimo_acesso_em, email, status';
+
 interface LinhaReajuste {
-  total: number;
   id: string | null;
   situacao: SituacaoReajuste;
   percentual_bp: number | null;
@@ -185,7 +212,7 @@ const COLUNAS_REAJUSTE = `id, situacao, percentual_bp, tipos_parceiro, servicos,
        inclui_nacional, componentes, inclui_pontos_base, solicitado_por, solicitado_em,
        decidido_por, decidido_em, inicio_efetivo, regras_afetadas`;
 
-const reajusteDe = (l: Omit<LinhaReajuste, 'total' | 'id'> & { id: string }): ReajusteResumo => ({
+const reajusteDe = (l: LinhaReajuste & { id: string }): ReajusteResumo => ({
   id: l.id,
   situacao: l.situacao,
   percentualBp: l.percentual_bp,
@@ -208,51 +235,39 @@ const reajusteDe = (l: Omit<LinhaReajuste, 'total' | 'id'> & { id: string }): Re
 
 export function criarLeiturasCentral(executor: Executor): LeiturasCentral {
   return {
-    async catalogoPermissoes() {
+    async catalogoPermissoes(ator) {
       return executar<PermissaoCatalogo>(
         executor,
-        'permissao_central',
-        `SELECT codigo, nome, descricao, sensivel, ativo
-           FROM permissao_central
-          ORDER BY codigo`,
-        [],
+        'ler_catalogo_permissoes',
+        'SELECT codigo, nome, descricao, sensivel, ativo FROM ler_catalogo_permissoes($1::uuid)',
+        [ator],
       );
     },
 
-    async listarOperadores(paginacao) {
-      const linhas = await executar<LinhaOperador>(
+    async listarOperadores(ator, paginacao) {
+      const linhas = await executar<LinhaOperador & { total: number }>(
         executor,
-        'vw_operador_central',
-        `WITH total AS (SELECT count(*)::int AS total FROM vw_operador_central),
-              pagina AS (
-                SELECT usuario_id, ativo, criado_em, ultimo_acesso_em
-                  FROM vw_operador_central
-                 ORDER BY criado_em, usuario_id
-                 LIMIT $1 OFFSET $2)
-         SELECT t.total, p.usuario_id, p.ativo, p.criado_em, p.ultimo_acesso_em
-           FROM total t LEFT JOIN pagina p ON true
-          ORDER BY p.criado_em, p.usuario_id`,
-        [paginacao.limite, offset(paginacao)],
+        'ler_operadores',
+        `SELECT total, ${COLUNAS_OPERADOR}
+           FROM ler_operadores($1::uuid, $2::integer, $3::integer)`,
+        [ator, paginacao.limite, offset(paginacao)],
       );
       return {
         ...paginacao,
         total: totalDe(linhas),
         itens: linhas
-          .filter((l): l is LinhaOperador & { usuario_id: string } => l.usuario_id !== null)
+          .filter((l): l is typeof l & { usuario_id: string } => l.usuario_id !== null)
           .map(operadorDe),
       };
     },
 
-    async operador(id) {
-      const [linha] = await executar<Omit<LinhaOperador, 'total'> & { usuario_id: string }>(
+    async operador(ator, id) {
+      const [linha] = await executar<LinhaOperador & { usuario_id: string }>(
         executor,
-        'vw_operador_central',
-        `SELECT usuario_id, ativo, criado_em, ultimo_acesso_em
-           FROM vw_operador_central
-          WHERE usuario_id = $1::uuid`,
-        [id],
+        'ler_operador',
+        `SELECT ${COLUNAS_OPERADOR} FROM ler_operador($1::uuid, $2::uuid)`,
+        [ator, id],
       );
-      // usuario_id é a chave primária: a linha que vem tem sempre o id.
       if (linha === undefined) return undefined;
       const concessoes = await executar<{
         codigo: string;
@@ -265,16 +280,14 @@ export function criarLeiturasCentral(executor: Executor): LeiturasCentral {
         revogada_por: string | null;
       }>(
         executor,
-        'vw_operador_permissao',
-        `SELECT permissao_codigo AS codigo, sensivel, vigente, efetiva,
-                concedida_em, concedida_por, revogada_em, revogada_por
-           FROM vw_operador_permissao
-          WHERE operador_id = $1::uuid
-          ORDER BY concedida_em, concessao_id`,
-        [id],
+        'ler_operador_permissoes',
+        `SELECT codigo, sensivel, vigente, efetiva, concedida_em, concedida_por, revogada_em,
+                revogada_por
+           FROM ler_operador_permissoes($1::uuid, $2::uuid)`,
+        [ator, id],
       );
       return {
-        ...operadorDe({ ...linha, total: 0 }),
+        ...operadorDe(linha),
         permissoes: concessoes.map((c) => ({
           codigo: c.codigo,
           sensivel: c.sensivel,
@@ -288,24 +301,43 @@ export function criarLeiturasCentral(executor: Executor): LeiturasCentral {
       };
     },
 
-    async listarReajustes(filtro) {
-      const condicao = `($3::text IS NULL OR situacao = $3::text)
-                    AND ($4::timestamptz IS NULL OR solicitado_em >= $4::timestamptz)
-                    AND ($5::timestamptz IS NULL OR solicitado_em <  $5::timestamptz)`;
-      const linhas = await executar<LinhaReajuste>(
+    async listarUsuariosSemOperador(ator, paginacao) {
+      const linhas = await executar<{
+        total: number;
+        usuario_id: string | null;
+        email: string;
+        status: StatusUsuario;
+        criado_em: Date;
+      }>(
         executor,
-        'vw_reajuste_taxa',
-        `WITH total AS (SELECT count(*)::int AS total FROM vw_reajuste_taxa WHERE ${condicao}),
-              pagina AS (
-                SELECT ${COLUNAS_REAJUSTE}
-                  FROM vw_reajuste_taxa
-                 WHERE ${condicao}
-                 ORDER BY solicitado_em DESC, id DESC
-                 LIMIT $1 OFFSET $2)
-         SELECT t.total, p.*
-           FROM total t LEFT JOIN pagina p ON true
-          ORDER BY p.solicitado_em DESC, p.id DESC`,
+        'ler_usuarios_centrais_sem_operador',
+        `SELECT total, usuario_id, email, status, criado_em
+           FROM ler_usuarios_centrais_sem_operador($1::uuid, $2::integer, $3::integer)`,
+        [ator, paginacao.limite, offset(paginacao)],
+      );
+      return {
+        ...paginacao,
+        total: totalDe(linhas),
+        itens: linhas
+          .filter((l): l is typeof l & { usuario_id: string } => l.usuario_id !== null)
+          .map((l) => ({
+            id: l.usuario_id,
+            email: l.email,
+            status: l.status,
+            criadoEm: iso(l.criado_em),
+          })),
+      };
+    },
+
+    async listarReajustes(ator, filtro) {
+      const linhas = await executar<LinhaReajuste & { total: number }>(
+        executor,
+        'ler_reajustes',
+        `SELECT total, ${COLUNAS_REAJUSTE}
+           FROM ler_reajustes($1::uuid, $2::integer, $3::integer, $4::text, $5::timestamptz,
+                              $6::timestamptz)`,
         [
+          ator,
           filtro.limite,
           offset(filtro),
           filtro.situacao ?? null,
@@ -317,15 +349,13 @@ export function criarLeiturasCentral(executor: Executor): LeiturasCentral {
         pagina: filtro.pagina,
         limite: filtro.limite,
         total: totalDe(linhas),
-        itens: linhas
-          .filter((l): l is LinhaReajuste & { id: string } => l.id !== null)
-          .map(reajusteDe),
+        itens: linhas.filter((l): l is typeof l & { id: string } => l.id !== null).map(reajusteDe),
       };
     },
 
-    async reajuste(id) {
+    async reajuste(ator, id) {
       const [linha] = await executar<
-        Omit<LinhaReajuste, 'total' | 'id'> & {
+        LinhaReajuste & {
           id: string;
           motivo: string;
           motivo_excecao: string | null;
@@ -335,12 +365,11 @@ export function criarLeiturasCentral(executor: Executor): LeiturasCentral {
         }
       >(
         executor,
-        'vw_reajuste_taxa',
+        'ler_reajuste',
         `SELECT ${COLUNAS_REAJUSTE}, motivo, motivo_excecao, indice_referencia,
                 limite_bp_na_criacao, motivo_decisao
-           FROM vw_reajuste_taxa
-          WHERE id = $1::uuid`,
-        [id],
+           FROM ler_reajuste($1::uuid, $2::uuid)`,
+        [ator, id],
       );
       if (linha === undefined) return undefined;
       const regras = await executar<{
@@ -356,13 +385,11 @@ export function criarLeiturasCentral(executor: Executor): LeiturasCentral {
         inicio_vigencia: Date;
       }>(
         executor,
-        'vw_reajuste_taxa_regra',
+        'ler_reajuste_regras',
         `SELECT regra_id, regra_origem_id, tipo_parceiro_codigo, servico_codigo, uf, componente,
                 unidade, valor_base, valor_novo, inicio_vigencia
-           FROM vw_reajuste_taxa_regra
-          WHERE reajuste_id = $1::uuid
-          ORDER BY tipo_parceiro_codigo, servico_codigo, uf NULLS FIRST, componente, regra_id`,
-        [id],
+           FROM ler_reajuste_regras($1::uuid, $2::uuid)`,
+        [ator, id],
       );
       return {
         ...reajusteDe(linha),

@@ -48,6 +48,8 @@ function operadoresFicticios(): OperadorDetalhe[] {
     ativo: i % 5 !== 4,
     criadoEm: new Date(Date.UTC(2026, 10, 1, 12, i)).toISOString(),
     ultimoAcessoEm: null,
+    email: `operador-${String(i)}@exemplo.invalid`,
+    status: i === 7 ? ('suspenso' as const) : ('ativo' as const),
     permissoes: [
       {
         codigo: 'solicitar_reajuste_taxa',
@@ -277,7 +279,15 @@ describe('GET /central/usuarios (conceder_permissao)', () => {
     const primeiro = corpo.itens.at(0);
     assert.ok(primeiro !== undefined);
     assert.equal(primeiro.id, uuidTeste(0x100));
-    assert.deepEqual(Object.keys(primeiro).sort(), ['ativo', 'criadoEm', 'id', 'ultimoAcessoEm']);
+    // 0022: e-mail e status do usuário, só nesta rota (conceder_permissao).
+    assert.deepEqual(Object.keys(primeiro).sort(), [
+      'ativo',
+      'criadoEm',
+      'email',
+      'id',
+      'status',
+      'ultimoAcessoEm',
+    ]);
   });
 
   test('última página parcial, limite 1 e limite 100', async () => {
@@ -343,6 +353,61 @@ describe('GET /central/usuarios (conceder_permissao)', () => {
       assert.deepEqual(banco.leituras, []);
     });
   }
+});
+
+describe('GET /central/usuarios/sem-operador (conceder_permissao, 0022)', () => {
+  const usuarios = [
+    {
+      id: uuidTeste(0x501),
+      email: 'sem-op-1@exemplo.invalid',
+      status: 'ativo' as const,
+      criadoEm: '2026-11-01T12:00:00.000Z',
+    },
+    {
+      id: uuidTeste(0x502),
+      email: 'sem-op-2@exemplo.invalid',
+      status: 'suspenso' as const,
+      criadoEm: '2026-11-02T12:00:00.000Z',
+    },
+  ];
+
+  test('página com e-mail e status; o ator vai para a leitura; o e-mail fica fora do log', async () => {
+    const banco = novoBanco();
+    banco.usuariosSemOperador = usuarios;
+    const { app, log } = montar(banco);
+    const resposta = await get(app, '/central/usuarios/sem-operador', SUB_ADMIN);
+    assert.equal(resposta.statusCode, 200);
+    assert.equal(resposta.headers['cache-control'], 'no-store');
+    assert.deepEqual(resposta.json(), { pagina: 1, limite: 20, total: 2, itens: usuarios });
+    assert.deepEqual(banco.atoresLeitura, [ATOR(1)]);
+    assert.ok(!log.texto.includes('exemplo.invalid') && !log.texto.includes('@'));
+  });
+
+  test('sem conceder_permissao: 403 e nada é lido; paginação fora da faixa: 400', async () => {
+    for (const sub of [SUB_SOLICITA, SUB_APROVA, SUB_NADA]) {
+      const banco = novoBanco();
+      banco.usuariosSemOperador = usuarios;
+      const { app } = montar(banco);
+      const resposta = await get(app, '/central/usuarios/sem-operador', sub);
+      assert.equal(resposta.statusCode, 403);
+      assert.ok(!resposta.body.includes('exemplo.invalid'));
+      assert.deepEqual(banco.leituras, []);
+    }
+    const { app } = montar();
+    assert.equal(
+      (await get(app, '/central/usuarios/sem-operador?limite=101', SUB_ADMIN)).statusCode,
+      400,
+    );
+  });
+
+  test('SC016 do banco (a função recusa mesmo com a pré-conferência): o mesmo 403', async () => {
+    const banco = novoBanco();
+    banco.falhaLeitura = new ErroFuncaoBanco('ler_usuarios_centrais_sem_operador', 'SC016');
+    const { app } = montar(banco);
+    const resposta = await get(app, '/central/usuarios/sem-operador', SUB_ADMIN);
+    assert.equal(resposta.statusCode, 403);
+    assert.deepEqual(corpoErro(resposta), { codigo: 'acesso_negado', mensagem: 'Acesso negado.' });
+  });
 });
 
 describe('GET /central/usuarios/:id', () => {

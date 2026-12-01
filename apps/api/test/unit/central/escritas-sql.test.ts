@@ -60,9 +60,10 @@ function erroPg(code: string): pg.DatabaseError {
   return erro;
 }
 
-const ALVO_ATIVO: [string, Resposta] = ['FROM operador_central', [{ ativo: true }]];
-const ALVO_INATIVO: [string, Resposta] = ['FROM operador_central', [{ ativo: false }]];
-const PERMISSAO_EXISTE: [string, Resposta] = ['FROM permissao_central', [{ '?column?': 1 }]];
+// Pré-checagens pelas funções da 0022: ler_operador e ler_catalogo_permissoes.
+const ALVO_ATIVO: [string, Resposta] = ['FROM ler_operador(', [{ ativo: true }]];
+const ALVO_INATIVO: [string, Resposta] = ['FROM ler_operador(', [{ ativo: false }]];
+const PERMISSAO_EXISTE: [string, Resposta] = ['FROM ler_catalogo_permissoes(', [{ '?column?': 1 }]];
 
 describe('concederPermissao', () => {
   test('sucesso: BEGIN, pré-checagens, função com o ator e o motivo, COMMIT e devolução', async () => {

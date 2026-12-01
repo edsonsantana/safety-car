@@ -82,10 +82,16 @@ after(async () => {
 });
 
 let poolMigrator: pg.Pool | undefined;
-/** Pool do migrator, só para ler a auditoria; undefined sem a senha no .env. */
-function migrator(): pg.Pool | undefined {
+/**
+ * Pool do migrator, para as CONFERÊNCIAS dos testes (auditoria, tabelas e visões). Desde a 0022,
+ * a Central lê só pelas funções ler_*, e a 0023 tira dela o SELECT direto: os testes não podem
+ * conferir o banco pelo pool da Central. Obrigatório (testar_api_central.sh exige a senha).
+ */
+function migrator(): pg.Pool {
   const senha = process.env.SAFETYCAR_MIGRATOR_PASSWORD;
-  if (senha === undefined || senha === '') return undefined;
+  if (senha === undefined || senha === '') {
+    throw new Error('SAFETYCAR_MIGRATOR_PASSWORD ausente no .env (obrigatória desde a 0022)');
+  }
   poolMigrator ??= criarPool({ ...config.banco, usuario: 'safetycar_migrator', senha });
   return poolMigrator;
 }
@@ -109,6 +115,24 @@ const bearer = async (n: number) => ({
 describe('papel e funções do banco da Central', () => {
   test('o pool da Central é o safetycar_central e já executa ator_central', async () => {
     assert.equal(await verificarPapelCentral(pools().central), 'safetycar_central');
+  });
+
+  test('as leituras ler_* conferem a permissão no banco: SC016 real, sem a mensagem', async () => {
+    const erro = await banco.listarOperadores(id(SO_SOLICITA), { pagina: 1, limite: 20 }).then(
+      () => assert.fail('quem só solicita reajuste não lê os operadores'),
+      (e: unknown) => e,
+    );
+    assert.ok(erro instanceof ErroFuncaoBanco);
+    assert.equal(erro.funcao, 'ler_operadores');
+    assert.equal(erro.sqlstate, 'SC016');
+    assert.ok(!erro.message.includes(id(SO_SOLICITA)), 'sem o UUID da mensagem do banco');
+    await assert.rejects(
+      pools().app.query('SELECT * FROM ler_reajustes($1::uuid, 20, 0, NULL, NULL, NULL)', [
+        id(ADMIN),
+      ]),
+      (e: unknown) => (e as { code?: string }).code === '42501',
+      'o app não executa as leituras da Central',
+    );
   });
 
   test('o pool do app não executa ator_central (42501)', async () => {
@@ -200,7 +224,7 @@ describe('rotas da Central com o banco real', () => {
         204,
       );
     }
-    const { rows } = await pools().central.query<{ ultimo: Date | null }>(
+    const { rows } = await migrator().query<{ ultimo: Date | null }>(
       'SELECT ultimo_acesso_em AS ultimo FROM vw_operador_central WHERE usuario_id = $1',
       [id(ADMIN)],
     );
@@ -208,23 +232,13 @@ describe('rotas da Central com o banco real', () => {
     assert.ok(!log.texto.includes(sub(ADMIN)) && !log.texto.includes(id(ADMIN)));
   });
 
-  test('o acesso entrou uma única vez na auditoria (conferido como migrator)', async (t) => {
-    const senha = process.env.SAFETYCAR_MIGRATOR_PASSWORD;
-    if (senha === undefined || senha === '') {
-      t.skip('SAFETYCAR_MIGRATOR_PASSWORD ausente no .env');
-      return;
-    }
-    const poolMigrator = criarPool({ ...config.banco, usuario: 'safetycar_migrator', senha });
-    try {
-      const { rows } = await poolMigrator.query<{ total: string }>(
-        `SELECT count(*) AS total FROM auditoria
-          WHERE acao = 'central_acesso' AND entidade_id = $1 AND papel_bd = 'safetycar_central'`,
-        [id(ADMIN)],
-      );
-      assert.equal(rows[0]?.total, '1');
-    } finally {
-      await poolMigrator.end();
-    }
+  test('o acesso entrou uma única vez na auditoria (conferido como migrator)', async () => {
+    const { rows } = await migrator().query<{ total: string }>(
+      `SELECT count(*) AS total FROM auditoria
+        WHERE acao = 'central_acesso' AND entidade_id = $1 AND papel_bd = 'safetycar_central'`,
+      [id(ADMIN)],
+    );
+    assert.equal(rows[0]?.total, '1');
   });
 });
 
@@ -278,7 +292,7 @@ describe('leituras da Central (etapa 4) com o banco real', () => {
     const { resposta, log } = await get('/central/usuarios?limite=100', ADMIN);
     assert.equal(resposta.statusCode, 200);
     assert.equal(resposta.headers['cache-control'], 'no-store');
-    const todos = resposta.json<PaginaJson<{ id: string }>>();
+    const todos = resposta.json<PaginaJson<{ id: string; email: string; status: string }>>();
     // Etapa 5: a semente ganhou o operador 08 (alvo das escritas); o 09 só vira operador nas
     // escritas, que rodam depois destas leituras. Etapa 6a: mais os operadores 10 e 11.
     // Etapa 6c: mais os operadores 12 e 13 (administrar_parametros).
@@ -301,8 +315,22 @@ describe('leituras da Central (etapa 4) com o banco real', () => {
         .map(id)
         .sort(),
     );
-    assert.ok(!resposta.body.includes('exemplo.invalid'), 'sem e-mail');
-    assert.ok(!log.texto.includes(sub(ADMIN)) && !log.texto.includes('exemplo.invalid'));
+    // 0022 (pendência 23): e-mail e status do usuário, só com conceder_permissao; nunca no log.
+    const suspenso = todos.itens.find((o) => o.id === id(SUSPENSO));
+    assert.deepEqual(
+      [suspenso?.email, suspenso?.status],
+      ['api-central-03@exemplo.invalid', 'suspenso'],
+      'o operador suspenso aparece com o status do usuário',
+    );
+    assert.ok(
+      todos.itens.every((o) => o.email.endsWith('@exemplo.invalid')),
+      'todo operador vem com e-mail',
+    );
+    assert.ok(!log.texto.includes(sub(ADMIN)), 'sub fora do log');
+    assert.ok(
+      !log.texto.includes('exemplo.invalid') && !log.texto.includes('@'),
+      'e-mail fora do log',
+    );
 
     // Páginas de 2: juntas reproduzem a lista completa, na mesma ordem, sem repetir nem pular.
     const paginas: string[] = [];
@@ -348,7 +376,12 @@ describe('leituras da Central (etapa 4) com o banco real', () => {
       assert.ok(p.revogadaEm !== null);
       assert.equal(p.revogadaPor, id(ADMIN));
     }
-    assert.ok(!/motivo|TESTE|exemplo\.invalid/i.test(resposta.body), 'sem motivos nem e-mail');
+    assert.ok(!/motivo|TESTE/i.test(resposta.body), 'sem motivos de concessão nem de revogação');
+    assert.equal(
+      resposta.json<{ email: string }>().email,
+      'api-central-07@exemplo.invalid',
+      'o detalhe traz o e-mail do usuário (0022, conceder_permissao)',
+    );
 
     const inexistente = (await get('/central/usuarios/00000000-0000-4000-8000-0000000a0aff', ADMIN))
       .resposta;
@@ -358,6 +391,33 @@ describe('leituras da Central (etapa 4) com o banco real', () => {
     const naoOperador = (await get(`/central/usuarios/${id(SEM_OPERADOR)}`, ADMIN)).resposta;
     assert.equal(naoOperador.statusCode, 404);
     assert.equal((await get('/central/usuarios/nao-e-uuid', ADMIN)).resposta.statusCode, 400);
+  });
+
+  test('GET /central/usuarios/sem-operador: centrais que ainda não são operadores', async () => {
+    const { resposta, log } = await get('/central/usuarios/sem-operador', ADMIN);
+    assert.equal(resposta.statusCode, 200);
+    assert.equal(resposta.headers['cache-control'], 'no-store');
+    const lista = resposta.json<PaginaJson<{ id: string; email: string; status: string }>>();
+    // O 04 e o 09 (o 09 só vira operador nas escritas da etapa 5, que rodam depois).
+    assert.deepEqual(
+      lista.itens.map((u) => [u.id, u.email, u.status]).sort(),
+      [
+        [id(SEM_OPERADOR), 'api-central-04@exemplo.invalid', 'ativo'],
+        [id(ALVO_CADASTRO), 'api-central-09@exemplo.invalid', 'ativo'],
+      ].sort(),
+    );
+    assert.equal(lista.total, 2);
+    assert.ok(
+      !log.texto.includes('exemplo.invalid') && !log.texto.includes('@'),
+      'e-mail fora do log',
+    );
+    for (const n of [SO_SOLICITA, SEM_PERMISSAO, REVOGADO]) {
+      const negado = (await get('/central/usuarios/sem-operador', n)).resposta;
+      assert.equal(negado.statusCode, 403, `operador ${String(n)}`);
+      assert.ok(!negado.body.includes('exemplo.invalid'));
+    }
+    const invalida = (await get('/central/usuarios/sem-operador?limite=101', ADMIN)).resposta;
+    assert.equal(invalida.statusCode, 400);
   });
 
   test('sem conceder_permissao, inclusive revogada: 403 em /usuarios e /usuarios/:id', async () => {
@@ -514,11 +574,11 @@ describe('escritas da Central (etapa 5) com o banco real', () => {
 
   /** Situação do 08 pelo papel da Central: ator, operador ativo e permissões vigentes. */
   const situacaoAlvo = async () => {
-    const { rows } = await pools().central.query<{ ativo: boolean }>(
+    const { rows } = await migrator().query<{ ativo: boolean }>(
       'SELECT ativo FROM operador_central WHERE usuario_id = $1',
       [id(ALVO)],
     );
-    const vigentes = await pools().central.query<{ codigo: string }>(
+    const vigentes = await migrator().query<{ codigo: string }>(
       `SELECT permissao_codigo AS codigo FROM vw_operador_permissao
         WHERE operador_id = $1 AND vigente ORDER BY 1`,
       [id(ALVO)],
@@ -705,12 +765,8 @@ describe('escritas da Central (etapa 5) com o banco real', () => {
     assert.equal(erro(inexistente), 'nao_encontrado');
   });
 
-  test('auditoria: um evento central_* por ação, pela Central, sem e-mail (como migrator)', async (t) => {
+  test('auditoria: um evento central_* por ação, pela Central, sem e-mail (como migrator)', async () => {
     const pool = migrator();
-    if (pool === undefined) {
-      t.skip('SAFETYCAR_MIGRATOR_PASSWORD ausente no .env');
-      return;
-    }
     interface Evento {
       ator: string | null;
       papel: string;
@@ -831,13 +887,13 @@ describe('reajuste de taxa (etapa 6a) com o banco real', () => {
 
   const totalLotes = async () =>
     Number(
-      (await pools().central.query<{ n: string }>('SELECT count(*) AS n FROM reajuste_taxa', []))
-        .rows[0]?.n,
+      (await migrator().query<{ n: string }>('SELECT count(*) AS n FROM reajuste_taxa', [])).rows[0]
+        ?.n,
     );
   /** Valores vigentes de chaveiro × bateria: [nacional, RJ]. */
   const valoresBateria = async () =>
     (
-      await pools().central.query<{ valor: string }>(
+      await migrator().query<{ valor: string }>(
         `SELECT valor FROM regra_taxa
           WHERE tipo_parceiro_codigo = 'chaveiro' AND servico_codigo = 'bateria'
             AND componente = 'base' AND fim_vigencia IS NULL
@@ -847,7 +903,7 @@ describe('reajuste de taxa (etapa 6a) com o banco real', () => {
     ).rows.map((r) => Number(r.valor));
   /** O lote 3 da semente, o único em aberto antes desta seção. */
   const loteAberto = async () => {
-    const { rows } = await pools().central.query<{ id: string }>(
+    const { rows } = await migrator().query<{ id: string }>(
       `SELECT id FROM vw_reajuste_taxa WHERE situacao = 'solicitado' ORDER BY solicitado_em LIMIT 1`,
       [],
     );
@@ -1026,7 +1082,7 @@ describe('reajuste de taxa (etapa 6a) com o banco real', () => {
     const alheio = await decidir(SO_SOLICITA, loteAuto, 'cancelamento');
     assert.equal(alheio.statusCode, 403);
     assert.equal(erro(alheio), 'acesso_negado');
-    const { rows } = await pools().central.query<{ situacao: string }>(
+    const { rows } = await migrator().query<{ situacao: string }>(
       'SELECT situacao FROM vw_reajuste_taxa WHERE id = $1',
       [loteAuto],
     );
@@ -1070,7 +1126,7 @@ describe('reajuste de taxa (etapa 6a) com o banco real', () => {
     assert.deepEqual(status, venceuAprovacao ? [200, 409] : [409, 204], String(status));
     assert.equal(erro(venceuAprovacao ? rejeitou : aprovou), 'ja_decidido');
 
-    const decisoes = await pools().central.query<{ situacao: string }>(
+    const decisoes = await migrator().query<{ situacao: string }>(
       'SELECT situacao FROM reajuste_taxa_decisao WHERE reajuste_id = $1',
       [loteAuto],
     );
@@ -1106,7 +1162,7 @@ describe('reajuste de taxa (etapa 6a) com o banco real', () => {
     // O que a resposta diz é o que está em regra_taxa: a regra nova aponta a substituída, que
     // foi encerrada (continua consultável por id e por data).
     for (const regra of aprovacao.regras) {
-      const { rows } = await pools().central.query<{
+      const { rows } = await migrator().query<{
         valor: string;
         regra_origem_id: string;
         valor_origem: string;
@@ -1159,12 +1215,8 @@ describe('reajuste de taxa (etapa 6a) com o banco real', () => {
     assert.deepEqual(await valoresBateria(), [22000, 33000]);
   });
 
-  test('auditoria: um evento por pedido e por decisão, pela Central, sem e-mail', async (t) => {
+  test('auditoria: um evento por pedido e por decisão, pela Central, sem e-mail', async () => {
     const pool = migrator();
-    if (pool === undefined) {
-      t.skip('SAFETYCAR_MIGRATOR_PASSWORD ausente no .env');
-      return;
-    }
     const eventos = async (entidadeId: string) =>
       (
         await pool.query<{ acao: string; papel: string; motivo: string | null }>(
@@ -1234,12 +1286,8 @@ describe('definição da primeira tarifa (etapa 6b) com o banco real', () => {
     chamar(n, 'POST', `/central/definicoes/${lote}/${acao}`, { motivo: MOTIVO });
   const totalLotes = async () =>
     Number(
-      (
-        await pools().central.query<{ n: string }>(
-          'SELECT count(*) AS n FROM vw_definicao_taxa',
-          [],
-        )
-      ).rows[0]?.n,
+      (await migrator().query<{ n: string }>('SELECT count(*) AS n FROM vw_definicao_taxa', []))
+        .rows[0]?.n,
     );
   /** Regras de um escopo: situação, valor, lote de origem e vigência. */
   const regrasDoEscopo = async (
@@ -1249,7 +1297,7 @@ describe('definição da primeira tarifa (etapa 6b) com o banco real', () => {
     uf: string | null,
   ) =>
     (
-      await pools().central.query<{
+      await migrator().query<{
         id: string;
         situacao: string;
         valor: string;
@@ -1532,7 +1580,7 @@ describe('definição da primeira tarifa (etapa 6b) com o banco real', () => {
 
   test('desempenho: aprovar um lote perto de 500 regras (55 itens, 469 regras)', async (t) => {
     // A API conta 9 UFs por região no pior caso: nenhuma região do banco pode passar disso.
-    const maior = await pools().central.query<{ n: number }>(
+    const maior = await migrator().query<{ n: number }>(
       'SELECT max(n)::int AS n FROM (SELECT count(*) AS n FROM regiao_uf GROUP BY regiao_codigo) x',
       [],
     );
@@ -1586,12 +1634,8 @@ describe('definição da primeira tarifa (etapa 6b) com o banco real', () => {
     assert.ok(duracaoMs < 2000, `aprovação levou ${duracaoMs.toFixed(0)} ms (> 2 s)`);
   });
 
-  test('auditoria: um evento por pedido e por decisão, pela Central, sem e-mail', async (t) => {
+  test('auditoria: um evento por pedido e por decisão, pela Central, sem e-mail', async () => {
     const pool = migrator();
-    if (pool === undefined) {
-      t.skip('SAFETYCAR_MIGRATOR_PASSWORD ausente no .env');
-      return;
-    }
     const eventos = async (entidadeId: string) =>
       (
         await pool.query<{ acao: string; papel: string; ator: string; motivo: string | null }>(
@@ -1695,7 +1739,7 @@ describe('parâmetros (etapa 6c) com o banco real', () => {
   };
   /** Total de linhas de histórico e de pedidos (para provar que uma recusa não gravou nada). */
   const totais = async () => {
-    const { rows } = await pools().central.query<{ valores: string; pedidos: string }>(
+    const { rows } = await migrator().query<{ valores: string; pedidos: string }>(
       `SELECT (SELECT count(*) FROM parametro_valor) AS valores,
               (SELECT count(*) FROM parametro_alteracao) AS pedidos`,
       [],
@@ -1954,12 +1998,8 @@ describe('parâmetros (etapa 6c) com o banco real', () => {
     assert.equal((await parametro('limite_variacao_reajuste')).valor, '20');
   });
 
-  test('auditoria: um evento por alteração direta, pedido e decisão, pela Central, sem e-mail', async (t) => {
+  test('auditoria: um evento por alteração direta, pedido e decisão, pela Central, sem e-mail', async () => {
     const pool = migrator();
-    if (pool === undefined) {
-      t.skip('SAFETYCAR_MIGRATOR_PASSWORD ausente no .env');
-      return;
-    }
     const eventos = async (entidade: string, entidadeId: string) =>
       (
         await pool.query<{

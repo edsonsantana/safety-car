@@ -117,15 +117,20 @@ const escopo = (e: EscopoReajusteEntrada) => [
 ];
 
 /**
- * Situação do lote (vw_reajuste_taxa); undefined se não existe. Só confere para responder 404 ou
- * 409; a função do banco decide de novo com o lote travado.
+ * Situação do lote (ler_reajuste, 0022); undefined se não existe. Só confere para responder 404
+ * ou 409; a função do banco decide de novo com o lote travado. O ator já tem solicitar ou
+ * aprovar reajuste (as rotas o exigem), e a função confere de novo.
  */
-async function situacaoLote(conexao: Executor, id: string): Promise<string | undefined> {
+async function situacaoLote(
+  conexao: Executor,
+  ator: string,
+  id: string,
+): Promise<string | undefined> {
   const [linha] = await executar<{ situacao: string }>(
     conexao,
-    'vw_reajuste_taxa',
-    'SELECT situacao FROM vw_reajuste_taxa WHERE id = $1::uuid',
-    [id],
+    'ler_reajuste',
+    'SELECT situacao FROM ler_reajuste($1::uuid, $2::uuid)',
+    [ator, id],
   );
   return linha?.situacao;
 }
@@ -163,15 +168,18 @@ const itemDe = (l: LinhaSimulacao): ItemSimulacao => ({
   problema: l.problema,
 });
 
-/** limite_variacao_reajuste vigente em pontos-base (vw_parametro_vigente, 0018). */
-async function limiteVariacaoBp(executor: Executor): Promise<number | null> {
+/**
+ * limite_variacao_reajuste vigente em pontos-base (ler_parametros, 0022: quem solicita ou aprova
+ * reajuste lê os parâmetros). O parâmetro é em % (20 = 20%); aqui vira pontos-base no SQL.
+ */
+async function limiteVariacaoBp(executor: Executor, ator: string): Promise<number | null> {
   const [linha] = await executar<{ limite_bp: number | null }>(
     executor,
-    'vw_parametro_vigente',
+    'ler_parametros',
     `SELECT round(valor * 100)::integer AS limite_bp
-       FROM vw_parametro_vigente
+       FROM ler_parametros($1::uuid)
       WHERE chave = 'limite_variacao_reajuste'`,
-    [],
+    [ator],
   );
   return linha?.limite_bp ?? null;
 }
@@ -185,7 +193,7 @@ function decidir(
   return emTransacao(
     executor,
     async (conexao) => {
-      const situacao = await situacaoLote(conexao, id);
+      const situacao = await situacaoLote(conexao, ator, id);
       if (situacao === undefined) return recusa('alvo_inexistente');
       if (situacao !== 'solicitado') return recusa('ja_decidido');
       await executar(conexao, funcao, `SELECT ${funcao}($1::uuid, $2::uuid, $3::text)`, [
@@ -219,11 +227,12 @@ export function criarReajustesCentral(executor: PoolCentral): ReajustesCentral {
           ],
         );
         if (criado === undefined) throw new Error('solicitar_reajuste_taxa não devolveu id');
+        // Pela função de leitura (0022), na mesma transação: o lote recém-criado.
         const [lote] = await executar<{ percentual_bp: number; limite_bp_na_criacao: number }>(
           conexao,
-          'reajuste_taxa',
-          'SELECT percentual_bp, limite_bp_na_criacao FROM reajuste_taxa WHERE id = $1::uuid',
-          [criado.id],
+          'ler_reajuste',
+          'SELECT percentual_bp, limite_bp_na_criacao FROM ler_reajuste($1::uuid, $2::uuid)',
+          [pedido.ator, criado.id],
         );
         if (lote === undefined) throw new Error('lote recém-criado não encontrado');
         return {
@@ -239,7 +248,7 @@ export function criarReajustesCentral(executor: PoolCentral): ReajustesCentral {
       return emTransacao(
         executor,
         async (conexao) => {
-          const situacao = await situacaoLote(conexao, id);
+          const situacao = await situacaoLote(conexao, ator, id);
           if (situacao === undefined) return recusa('alvo_inexistente');
           if (situacao !== 'solicitado') return recusa('ja_decidido');
           await executar(
@@ -250,7 +259,7 @@ export function criarReajustesCentral(executor: PoolCentral): ReajustesCentral {
           );
           // As regras novas (ids, origem, valor base e valor novo) já estão gravadas pelo banco
           // em regra_taxa; a leitura é a mesma do GET /central/reajustes/:id.
-          const detalhe = await criarLeiturasCentral(conexao).reajuste(id);
+          const detalhe = await criarLeiturasCentral(conexao).reajuste(ator, id);
           if (
             detalhe === undefined ||
             detalhe.inicioEfetivo === null ||
@@ -286,7 +295,10 @@ export function criarReajustesCentral(executor: PoolCentral): ReajustesCentral {
                                       $5::text[], $6::text[], $7::boolean, $8::text[], $9::boolean)`,
         [entrada.ator, entrada.percentualBp, ...escopo(entrada)],
       );
-      return { limiteVariacaoBp: await limiteVariacaoBp(executor), itens: linhas.map(itemDe) };
+      return {
+        limiteVariacaoBp: await limiteVariacaoBp(executor, entrada.ator),
+        itens: linhas.map(itemDe),
+      };
     },
 
     async simularLote(ator, id) {
@@ -296,7 +308,10 @@ export function criarReajustesCentral(executor: PoolCentral): ReajustesCentral {
         `SELECT ${COLUNAS_SIMULACAO} FROM simular_reajuste_taxa($1::uuid, $2::uuid)`,
         [ator, id],
       );
-      return { limiteVariacaoBp: await limiteVariacaoBp(executor), itens: linhas.map(itemDe) };
+      return {
+        limiteVariacaoBp: await limiteVariacaoBp(executor, ator),
+        itens: linhas.map(itemDe),
+      };
     },
   };
 }

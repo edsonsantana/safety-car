@@ -1,11 +1,11 @@
-// Parâmetros na camada de banco (etapa 6c): o valor vai como TEXTO ($n::numeric) e sai como
-// texto (::text); a comparação com o vigente é feita no SQL (::numeric), nunca em JS; as
-// pré-checagens recusam sem chamar a função; o valor gravado vem de parametro_valor; colunas
-// listadas (nunca SELECT *).
+// Parâmetros na camada de banco (etapa 6c, leituras pelas funções da 0022): o valor vai como
+// TEXTO ($n::numeric) e sai como texto (::text); a comparação com o vigente é feita no SQL
+// (::numeric), nunca em JS; as pré-checagens recusam sem chamar a função; o valor gravado vem de
+// ler_parametro_valor; colunas listadas (nunca SELECT *).
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import type pg from 'pg';
+import pg from 'pg';
 
 import { type Conexao, criarBancoCentral, type PoolCentral } from '../../../src/central/banco.ts';
 import { uuidTeste } from '../../apoio-central.ts';
@@ -18,10 +18,20 @@ const INICIO = new Date('2026-12-01T12:00:00Z');
 
 type Resposta = Record<string, unknown>[];
 
-function poolFalso(regras: [string, Resposta][] = []) {
+/** Erro do pg com o SQLSTATE, como o banco devolveria. */
+function erroPg(sqlstate: string): pg.DatabaseError {
+  const erro = new pg.DatabaseError('mensagem do banco', 0, 'error');
+  erro.code = sqlstate;
+  return erro;
+}
+
+/** Pool falso; `erros` faz a consulta que contém o trecho falhar com o SQLSTATE. */
+function poolFalso(regras: [string, Resposta][] = [], erros: [string, string][] = []) {
   const consultas: { texto: string; valores: unknown[]; via: 'pool' | 'conexao' }[] = [];
   const responder = (via: 'pool' | 'conexao') => (texto: string, valores: unknown[]) => {
     consultas.push({ texto, valores, via });
+    const erro = erros.find(([trecho]) => texto.includes(trecho));
+    if (erro !== undefined) return Promise.reject(erroPg(erro[1]));
     const regra = regras.find(([trecho]) => texto.includes(trecho));
     return Promise.resolve({ rows: regra?.[1] ?? [] } as unknown as pg.QueryResult);
   };
@@ -60,9 +70,9 @@ const GRAVADO = [
 describe('alterarParametro', () => {
   test('pré-checagem compara no SQL (::numeric); a função recebe o valor como texto', async () => {
     const { banco, consultas } = poolFalso([
-      ['FROM vw_parametro_vigente', [{ sensivel: false, igual: false }]],
+      ['WHERE chave = $2::text', [{ sensivel: false, igual: false }]],
       ['alterar_parametro(', [{ id: VALOR_ID }]],
-      ['FROM parametro_valor n', GRAVADO],
+      ['FROM ler_parametro_valor(', GRAVADO],
     ]);
     const resultado = await banco.alterarParametro(ENTRADA);
     assert.deepEqual(resultado, {
@@ -75,10 +85,13 @@ describe('alterarParametro', () => {
         valorId: VALOR_ID,
       },
     });
-    const pre = consultas.find((c) => c.texto.includes('FROM vw_parametro_vigente'));
+    const pre = consultas.find((c) => c.texto.includes('FROM ler_parametros('));
     assert.ok(pre !== undefined);
-    assert.match(pre.texto, /valor = \$2::numeric/);
-    assert.deepEqual(pre.valores, ['alerta_documento_dias', '45']);
+    assert.match(pre.texto, /valor = \$3::numeric/);
+    assert.deepEqual(pre.valores, [ATOR, 'alerta_documento_dias', '45']);
+    const gravado = consultas.find((c) => c.texto.includes('FROM ler_parametro_valor('));
+    assert.ok(gravado !== undefined);
+    assert.deepEqual(gravado.valores, [ATOR, VALOR_ID]);
     const funcao = consultas.find((c) => c.texto.includes('alterar_parametro('));
     assert.ok(funcao !== undefined);
     assert.match(funcao.texto, /\$3::numeric/);
@@ -100,7 +113,7 @@ describe('alterarParametro', () => {
   ] as const) {
     test(`${nome}: recusa sem chamar a função, com ROLLBACK`, async () => {
       const { banco, consultas } = poolFalso(
-        linha === undefined ? [] : [['FROM vw_parametro_vigente', [linha]]],
+        linha === undefined ? [] : [['WHERE chave = $2::text', [linha]]],
       );
       const resultado = await banco.alterarParametro(ENTRADA);
       assert.deepEqual(resultado, { ok: false, recusa });
@@ -113,19 +126,19 @@ describe('alterarParametro', () => {
 describe('solicitarAlteracao', () => {
   test('parâmetro comum por pedido: caminho_incorreto, sem chamar a função', async () => {
     const { banco, consultas } = poolFalso([
-      ['FROM vw_parametro_vigente', [{ sensivel: false, igual: false }]],
+      ['WHERE chave = $2::text', [{ sensivel: false, igual: false }]],
     ]);
     const resultado = await banco.solicitarAlteracao(ENTRADA);
     assert.deepEqual(resultado, { ok: false, recusa: 'caminho_incorreto' });
     assert.ok(!textos(consultas).some((t) => t.includes('solicitar_alteracao_parametro(')));
   });
 
-  test('sensível: chama a função com o valor em texto e lê o pedido pela visão', async () => {
+  test('sensível: chama a função com o valor em texto e lê o pedido por ler_parametro_alteracao', async () => {
     const { banco, consultas } = poolFalso([
-      ['WHERE chave = $1::text', [{ sensivel: true, igual: false }]],
+      ['WHERE chave = $2::text', [{ sensivel: true, igual: false }]],
       ['solicitar_alteracao_parametro(', [{ id: PEDIDO }]],
       [
-        'FROM vw_parametro_alteracao',
+        'FROM ler_parametro_alteracao(',
         [
           {
             parametro_chave: 'limite_variacao_reajuste',
@@ -154,25 +167,30 @@ describe('solicitarAlteracao', () => {
     const funcao = consultas.find((c) => c.texto.includes('solicitar_alteracao_parametro('));
     assert.ok(funcao !== undefined);
     assert.equal(funcao.valores[2], '25.5');
-    assert.ok(!textos(consultas).some((t) => /FROM parametro_alteracao\b/.test(t)), 'pela visão');
+    assert.ok(
+      !textos(consultas).some((t) => /FROM (parametro_alteracao|vw_parametro_alteracao)\b/.test(t)),
+      'pela função (0022), nunca pela tabela nem pela visão',
+    );
     semSelectAsterisco(consultas);
   });
 });
 
 describe('decisões', () => {
-  test('aprovação: compara o valor pedido com o vigente no SQL e lê o gravado de parametro_valor', async () => {
+  test('aprovação: compara o valor pedido com o vigente no SQL e lê o gravado de ler_parametro_valor', async () => {
     const { banco, consultas } = poolFalso([
-      ['FROM vw_parametro_alteracao a', [{ situacao: 'solicitado', igual: false }]],
+      ['FROM ler_parametro_alteracao(', [{ situacao: 'solicitado', igual: false }]],
       ['aprovar_alteracao_parametro(', [{ id: VALOR_ID }]],
-      ['FROM parametro_valor n', GRAVADO],
+      ['FROM ler_parametro_valor(', GRAVADO],
     ]);
     const resultado = await banco.aprovarAlteracao({ ator: ATOR, id: PEDIDO, motivo: MOTIVO });
     assert.ok(resultado.ok);
     assert.equal(resultado.valor.id, PEDIDO);
     assert.equal(resultado.valor.valorId, VALOR_ID);
-    const pre = consultas.find((c) => c.texto.includes('FROM vw_parametro_alteracao a'));
+    const pre = consultas.find((c) => c.texto.includes('FROM ler_parametro_alteracao('));
     assert.ok(pre !== undefined);
     assert.match(pre.texto, /a\.valor_novo = v\.valor/);
+    assert.match(pre.texto, /LEFT JOIN ler_parametros\(\$1::uuid\) v/);
+    assert.deepEqual(pre.valores, [ATOR, PEDIDO]);
     assert.ok(
       consultas.every((c) => c.via === 'conexao'),
       'tudo na mesma transação',
@@ -187,7 +205,7 @@ describe('decisões', () => {
   ] as const) {
     test(`aprovação, ${nome}: ${recusa}`, async () => {
       const { banco, consultas } = poolFalso(
-        linha === undefined ? [] : [['FROM vw_parametro_alteracao a', [linha]]],
+        linha === undefined ? [] : [['FROM ler_parametro_alteracao(', [linha]]],
       );
       const resultado = await banco.aprovarAlteracao({ ator: ATOR, id: PEDIDO, motivo: MOTIVO });
       assert.deepEqual(resultado, { ok: false, recusa });
@@ -198,7 +216,7 @@ describe('decisões', () => {
   test('rejeitar e cancelar: ja_decidido sem chamar a função', async () => {
     for (const metodo of ['rejeitarAlteracao', 'cancelarAlteracao'] as const) {
       const { banco, consultas } = poolFalso([
-        ['FROM vw_parametro_alteracao a', [{ situacao: 'cancelado', igual: false }]],
+        ['FROM ler_parametro_alteracao(', [{ situacao: 'cancelado', igual: false }]],
       ]);
       const resultado = await banco[metodo]({ ator: ATOR, id: PEDIDO, motivo: MOTIVO });
       assert.deepEqual(resultado, { ok: false, recusa: 'ja_decidido' }, metodo);
@@ -211,7 +229,7 @@ describe('leituras', () => {
   test('lista: numeric como texto, caminho derivado do catálogo e pedidoEmAberto booleano', async () => {
     const { banco, consultas } = poolFalso([
       [
-        'FROM vw_parametro_vigente p',
+        'pedido_em_aberto',
         [
           {
             chave: 'alerta_documento_dias',
@@ -227,7 +245,7 @@ describe('leituras', () => {
         ],
       ],
     ]);
-    const lista = await banco.listarParametros();
+    const lista = await banco.listarParametros(ATOR);
     assert.deepEqual(lista, [
       {
         chave: 'alerta_documento_dias',
@@ -244,25 +262,33 @@ describe('leituras', () => {
     ]);
     const [consulta] = consultas;
     assert.ok(consulta !== undefined);
-    assert.match(consulta.texto, /p\.valor::text/);
+    assert.match(consulta.texto, /valor::text AS valor/);
+    assert.match(consulta.texto, /FROM ler_parametros\(\$1::uuid\)/);
+    assert.deepEqual(consulta.valores, [ATOR]);
     semSelectAsterisco(consultas);
   });
 
-  test('histórico de chave desconhecida: undefined, sem ler parametro_valor', async () => {
-    const { banco, consultas } = poolFalso();
+  test('histórico de chave desconhecida: o 22023 da função vira undefined (404 na rota)', async () => {
+    const { banco, consultas } = poolFalso([], [['ler_parametro_historico(', '22023']]);
     assert.equal(
-      await banco.historicoParametro('nao_existe', { pagina: 1, limite: 20 }),
+      await banco.historicoParametro(ATOR, 'nao_existe', { pagina: 1, limite: 20 }),
       undefined,
     );
-    assert.ok(!textos(consultas).some((t) => t.includes('FROM parametro_valor')));
+    assert.equal(consultas.length, 1);
+  });
+
+  test('histórico: outro erro da função não é engolido (SC016 continua erro)', async () => {
+    const { banco } = poolFalso([], [['ler_parametro_historico(', 'SC016']]);
+    await assert.rejects(
+      banco.historicoParametro(ATOR, 'alerta_documento_dias', { pagina: 1, limite: 20 }),
+    );
   });
 
   test('histórico além do fim: itens vazios e o total da contagem', async () => {
     const { banco, consultas } = poolFalso([
-      ['SELECT chave FROM vw_parametro_vigente', [{ chave: 'alerta_documento_dias' }]],
-      ['WITH total', [{ total: 3, id: null }]],
+      ['ler_parametro_historico(', [{ total: 3, id: null }]],
     ]);
-    const historico = await banco.historicoParametro('alerta_documento_dias', {
+    const historico = await banco.historicoParametro(ATOR, 'alerta_documento_dias', {
       pagina: 2,
       limite: 5,
     });
@@ -271,11 +297,17 @@ describe('leituras', () => {
   });
 
   test('pedidos: filtros como parâmetros, colunas listadas', async () => {
-    const { banco, consultas } = poolFalso([['WITH total', [{ total: 0, id: null }]]]);
-    await banco.listarAlteracoes({ pagina: 1, limite: 20, chave: 'limite_variacao_reajuste' });
+    const { banco, consultas } = poolFalso([
+      ['ler_parametro_alteracoes(', [{ total: 0, id: null }]],
+    ]);
+    await banco.listarAlteracoes(ATOR, {
+      pagina: 1,
+      limite: 20,
+      chave: 'limite_variacao_reajuste',
+    });
     const [consulta] = consultas;
     assert.ok(consulta !== undefined);
-    assert.deepEqual(consulta.valores, [20, 0, null, 'limite_variacao_reajuste', null, null]);
+    assert.deepEqual(consulta.valores, [ATOR, 20, 0, null, 'limite_variacao_reajuste', null, null]);
     assert.ok(!consulta.texto.includes('limite_variacao_reajuste'));
     semSelectAsterisco(consultas);
   });

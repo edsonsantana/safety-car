@@ -60,6 +60,19 @@ const ERRO_INTERNO: Traducao = {
   mensagem: 'Erro interno. Tente novamente.',
 };
 
+/** Operador alvo inativo: pré-checagem da etapa 5 e SC032 (0022). */
+export const OPERADOR_INATIVO: Traducao = {
+  status: 409,
+  codigo: 'operador_inativo',
+  mensagem: 'O operador está inativo.',
+};
+/** Situação já aplicada: pré-checagens da etapa 5, SC031 e SC033 (0022). */
+export const SITUACAO_JA_APLICADA: Traducao = {
+  status: 409,
+  codigo: 'situacao_ja_aplicada',
+  mensagem: 'O usuário já está nessa situação, ou ela não pode ser alterada por aqui.',
+};
+
 /**
  * SQLSTATE → resposta HTTP. As mensagens são fixas e nunca repetem a do banco.
  * SC029 e SC030 (app escrevendo onde não pode) não deveriam vir da Central: caem no 500.
@@ -67,6 +80,11 @@ const ERRO_INTERNO: Traducao = {
  */
 export const TRADUCOES: Readonly<Record<string, Traducao>> = {
   SC016: ACESSO_NEGADO,
+  // 0022: códigos próprios para recusas que antes juntavam casos (pendências 24 a 26). As
+  // pré-checagens da etapa 5 continuam; estes valem para as corridas.
+  SC031: SITUACAO_JA_APLICADA,
+  SC032: OPERADOR_INATIVO,
+  SC033: SITUACAO_JA_APLICADA,
   SC017: {
     status: 403,
     codigo: 'acao_sobre_si_mesmo',
@@ -141,16 +159,6 @@ export const NAO_ENCONTRADO: Traducao = {
   status: 404,
   codigo: 'nao_encontrado',
   mensagem: 'Recurso não encontrado.',
-};
-export const OPERADOR_INATIVO: Traducao = {
-  status: 409,
-  codigo: 'operador_inativo',
-  mensagem: 'O operador está inativo.',
-};
-export const SITUACAO_JA_APLICADA: Traducao = {
-  status: 409,
-  codigo: 'situacao_ja_aplicada',
-  mensagem: 'O usuário já está nessa situação, ou ela não pode ser alterada por aqui.',
 };
 export const JA_E_OPERADOR: Traducao = {
   status: 409,

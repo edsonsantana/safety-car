@@ -140,6 +140,7 @@ test('as rotas da Central foram encontradas (o registro funciona)', async () => 
     'GET /central/eu',
     'GET /central/usuarios',
     'GET /central/usuarios/:id',
+    'GET /central/usuarios/sem-operador',
     'GET /central/reajustes',
     'GET /central/reajustes/:id',
     'POST /central/usuarios/:id/permissoes',

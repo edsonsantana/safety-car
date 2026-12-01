@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 
-import { exigeAlgumaPermissao } from '../acesso.ts';
+import { contexto, exigeAlgumaPermissao } from '../acesso.ts';
 import type { RecursosCentral } from '../plugin.ts';
 import { esquemaFiltroReajustes, esquemaId, naoEncontrado, validar } from './esquemas.ts';
 
@@ -11,7 +11,7 @@ export const PERMISSOES_VER_REAJUSTES = [
 ] as const;
 
 /**
- * Lotes de reajuste de taxa (vw_reajuste_taxa e vw_reajuste_taxa_regra).
+ * Lotes de reajuste de taxa (ler_reajustes, ler_reajuste e ler_reajuste_regras, 0022).
  *
  * - GET /central/reajustes: paginado, do mais recente para o mais antigo; filtros ?situacao e
  *   ?de/?ate (período [de, ate) sobre solicitado_em).
@@ -28,12 +28,12 @@ export function rotasReajustes(escopo: FastifyInstance, recursos: RecursosCentra
 
   escopo.get('/reajustes', { preHandler }, async (req) => {
     const filtro = validar(esquemaFiltroReajustes, req.query);
-    return recursos.banco.listarReajustes(filtro);
+    return recursos.banco.listarReajustes(contexto(req).ator, filtro);
   });
 
   escopo.get('/reajustes/:id', { preHandler }, async (req) => {
     const { id } = validar(esquemaId, req.params);
-    const reajuste = await recursos.banco.reajuste(id);
+    const reajuste = await recursos.banco.reajuste(contexto(req).ator, id);
     if (reajuste === undefined) throw naoEncontrado();
     return reajuste;
   });

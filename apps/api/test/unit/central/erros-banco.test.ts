@@ -45,6 +45,10 @@ describe('tabela de tradução', () => {
     SC026: 422,
     SC027: 409,
     SC028: 409,
+    // 0022 (pendências 24 a 26).
+    SC031: 409,
+    SC032: 409,
+    SC033: 409,
     '22023': 422,
     '22P02': 422,
     '23514': 422,
@@ -64,6 +68,12 @@ describe('tabela de tradução', () => {
       assert.equal(traduzir(sqlstate).status, status);
     });
   }
+
+  test('SC031 e SC033: situacao_ja_aplicada; SC032: operador_inativo (as respostas das pré-checagens)', () => {
+    assert.equal(traduzir('SC031').codigo, 'situacao_ja_aplicada');
+    assert.equal(traduzir('SC033').codigo, 'situacao_ja_aplicada');
+    assert.equal(traduzir('SC032').codigo, 'operador_inativo');
+  });
 
   test('nenhuma mensagem traduzida cita valores, UUIDs ou nomes de função', () => {
     for (const sqlstate of Object.keys(esperado)) {
@@ -113,7 +123,7 @@ describe('o erro do pg não passa da camada de banco', () => {
       [
         'ator_central:57014',
         'operador_tem_permissao:57014',
-        'vw_operador_permissao:57014',
+        'ler_permissoes_ator:57014',
         'registrar_acesso_central:57014',
       ],
     );

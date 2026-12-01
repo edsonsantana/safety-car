@@ -52,12 +52,12 @@ export function rotasDefinicoes(escopo: FastifyInstance, recursos: RecursosCentr
 
   escopo.get('/definicoes', leitura, async (req) => {
     const filtro = validar(esquemaFiltroDefinicoes, req.query);
-    return banco.listarDefinicoes(filtro);
+    return banco.listarDefinicoes(contexto(req).ator, filtro);
   });
 
   escopo.get('/definicoes/:id', leitura, async (req) => {
     const { id } = validar(esquemaId, req.params);
-    const definicao = await banco.definicao(id);
+    const definicao = await banco.definicao(contexto(req).ator, id);
     if (definicao === undefined) throw naoEncontrado();
     return definicao;
   });

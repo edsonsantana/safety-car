@@ -7,9 +7,11 @@ import { emTransacao, executar, type Executor, type PoolCentral } from './banco.
  * passarem, a função SECURITY DEFINER do banco (0014, 0016, 0020). Nada de INSERT nem UPDATE
  * direto. O ator vem sempre do contexto da requisição (ator_central do sub do token).
  *
- * As pré-checagens só servem para responder com a mensagem certa (404, 409) nos casos em que o
- * SQLSTATE da função é ambíguo ou falta (pendências 24 a 26, em docs/BANCO_DE_DADOS.md). Quem
- * garante a regra é a função: numa corrida, vale o erro que ela levantar.
+ * As pré-checagens leem pelas funções ler_operador e ler_catalogo_permissoes (0022), que exigem
+ * conceder_permissao, a mesma permissão destas escritas. Elas escolhem a mensagem certa (404,
+ * 409) antes da função. Desde a 0022 a função também tem códigos próprios (SC031 a SC033,
+ * pendências 24 a 26), que a API traduz para as mesmas respostas; quem garante a regra é a
+ * função: numa corrida, vale o erro que ela levantar.
  *
  * O motivo é texto livre e vai para o histórico e para a auditoria (pelas próprias funções). Não
  * pode ter dado pessoal, e nunca é logado: só o nome da função e o SQLSTATE vão para o log.
@@ -65,23 +67,31 @@ const ok = <T>(valor: T): Resultado<T> => ({ ok: true, valor });
 const recusa = (motivo: Recusa): { ok: false; recusa: Recusa } => ({ ok: false, recusa: motivo });
 const confirmar = (resultado: Resultado<unknown>) => resultado.ok;
 
-/** Situação do operador (operador_central); undefined se o id não é operador. */
-async function operador(conexao: Executor, id: string): Promise<{ ativo: boolean } | undefined> {
+/**
+ * Situação do operador (ler_operador, 0022); undefined se o id não é operador. Pede o ator: a
+ * função confere conceder_permissao, que todas as escritas desta etapa já exigem.
+ */
+async function operador(
+  conexao: Executor,
+  ator: string,
+  id: string,
+): Promise<{ ativo: boolean } | undefined> {
   const [linha] = await executar<{ ativo: boolean }>(
     conexao,
-    'operador_central',
-    'SELECT ativo FROM operador_central WHERE usuario_id = $1::uuid',
-    [id],
+    'ler_operador',
+    'SELECT ativo FROM ler_operador($1::uuid, $2::uuid)',
+    [ator, id],
   );
   return linha;
 }
 
-async function permissaoExiste(conexao: Executor, codigo: string): Promise<boolean> {
+/** A permissão existe no catálogo? (ler_catalogo_permissoes, 0022; o código vai como parâmetro.) */
+async function permissaoExiste(conexao: Executor, ator: string, codigo: string): Promise<boolean> {
   const linhas = await executar(
     conexao,
-    'permissao_central',
-    'SELECT 1 FROM permissao_central WHERE codigo = $1::text',
-    [codigo],
+    'ler_catalogo_permissoes',
+    'SELECT 1 FROM ler_catalogo_permissoes($1::uuid) WHERE codigo = $2::text',
+    [ator, codigo],
   );
   return linhas.length > 0;
 }
@@ -99,11 +109,13 @@ export function criarEscritasCentral(executor: PoolCentral): EscritasCentral {
       return emTransacao(
         executor,
         async (conexao) => {
-          const situacao = await operador(conexao, alvo);
+          const situacao = await operador(conexao, ator, alvo);
           if (situacao === undefined) return recusa('alvo_inexistente');
-          // Alvo inativo: o trigger levantaria SC016, o mesmo código de "ator sem permissão".
+          // Alvo inativo: o trigger recusa com SC032 desde a 0022 (antes, SC016, o mesmo de
+          // "ator sem permissão"). A pré-checagem continua e dá a mesma resposta (409).
           if (!situacao.ativo) return recusa('operador_inativo');
-          if (!(await permissaoExiste(conexao, codigo))) return recusa('permissao_inexistente');
+          if (!(await permissaoExiste(conexao, ator, codigo)))
+            return recusa('permissao_inexistente');
           const linhas = await executar<{ id: string | null }>(
             conexao,
             'conceder_permissao',
@@ -121,8 +133,10 @@ export function criarEscritasCentral(executor: PoolCentral): EscritasCentral {
         executor,
         async (conexao) => {
           // Operador inativo também pode ter a permissão revogada (só reduz poder).
-          if ((await operador(conexao, alvo)) === undefined) return recusa('alvo_inexistente');
-          if (!(await permissaoExiste(conexao, codigo))) return recusa('permissao_inexistente');
+          if ((await operador(conexao, ator, alvo)) === undefined)
+            return recusa('alvo_inexistente');
+          if (!(await permissaoExiste(conexao, ator, codigo)))
+            return recusa('permissao_inexistente');
           const linhas = await executar<{ id: string | null }>(
             conexao,
             'revogar_permissao',
@@ -139,10 +153,11 @@ export function criarEscritasCentral(executor: PoolCentral): EscritasCentral {
       return emTransacao(
         executor,
         async (conexao) => {
-          const situacao = await operador(conexao, alvo);
+          const situacao = await operador(conexao, ator, alvo);
           if (situacao === undefined) return recusa('alvo_inexistente');
-          // A função não recusa a repetição (gravaria o evento de novo): a API recusa antes.
-          // Sobre si mesmo, a decisão fica com a função (SC017), que vem antes de tudo nela.
+          // Repetição: desde a 0022 a função recusa com SC031 (antes gravava o evento de novo).
+          // A API ainda pré-checa e dá a mesma resposta (409 situacao_ja_aplicada). Sobre si
+          // mesmo, a decisão fica com a função (SC017), que vem antes de tudo nela.
           if (alvo !== ator && situacao.ativo === ativo) return recusa('situacao_ja_aplicada');
           await executar(
             conexao,
@@ -160,8 +175,11 @@ export function criarEscritasCentral(executor: PoolCentral): EscritasCentral {
       return emTransacao(
         executor,
         async (conexao) => {
-          // Só operadores: a Central não lê `usuario` e não enxerga os demais (pendência 23).
-          if ((await operador(conexao, usuario)) === undefined) return recusa('alvo_inexistente');
+          // Só operadores (a rota atende só eles). A Central enxerga e-mail e status pelas
+          // funções ler_* (0022, pendência 23), mas o alvo continua precisando ser operador.
+          // Status igual: SC033 da função (0022), traduzido para 409 situacao_ja_aplicada.
+          if ((await operador(conexao, ator, usuario)) === undefined)
+            return recusa('alvo_inexistente');
           await executar(
             conexao,
             'definir_status_usuario_central',
@@ -178,7 +196,8 @@ export function criarEscritasCentral(executor: PoolCentral): EscritasCentral {
       return emTransacao(
         executor,
         async (conexao) => {
-          if ((await operador(conexao, usuario)) !== undefined) return recusa('ja_e_operador');
+          if ((await operador(conexao, ator, usuario)) !== undefined)
+            return recusa('ja_e_operador');
           await executar(
             conexao,
             'cadastrar_operador',
