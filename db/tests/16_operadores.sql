@@ -81,7 +81,7 @@ SELECT pg_temp.confere(NOT operador_tem_permissao(pg_temp.u('C'), 'aprovar_reaju
 SELECT pg_temp.espera_erro($$SELECT conceder_permissao(pg_temp.u('A'), pg_temp.u('B'), 'aprovar_reajuste_taxa', '[TESTE] de novo')$$,
   'SC018', 'concessão repetida enquanto vigente é recusada');
 SELECT pg_temp.espera_erro($$SELECT conceder_permissao(pg_temp.u('A'), pg_temp.u('T'), 'aprovar_reajuste_taxa', '[TESTE]')$$,
-  'SC016', 'concessão a quem não é operador é recusada');
+  'SC032', 'concessão a quem não é operador é recusada (SC032 desde a 0022; antes SC016)');
 SELECT pg_temp.espera_erro($$
   INSERT INTO permissao_concessao (operador_id, permissao_codigo, concedida_por, motivo, origem)
   VALUES (pg_temp.u('A'), 'aprovar_reajuste_taxa', pg_temp.u('A'), '[TESTE] direto', 'operador')$$,
@@ -145,11 +145,12 @@ SELECT pg_temp.aceita($$SELECT revogar_permissao(pg_temp.u('C'), pg_temp.u('C'),
 
 -- ---------- Ator: restaurado ao fim de cada função (chamada aninhada) ----------
 SET LOCAL safetycar.ator_usuario_id = '00000000-0000-4000-8000-0000000c0a03';   -- ator "de fora" = C
-SELECT definir_operador_ativo(pg_temp.u('A'), pg_temp.u('C'), true, '[TESTE] chamada interna');
+-- Desativa C (desde a 0022, repetir a situação dá SC031); a chamada aninhada abaixo o reativa.
+SELECT definir_operador_ativo(pg_temp.u('A'), pg_temp.u('C'), false, '[TESTE] chamada interna');
 SELECT pg_temp.confere(current_setting('safetycar.ator_usuario_id', true) = pg_temp.u('C')::text,
   'depois da função, o ator da transação volta a ser o de fora (C), não fica vazio nem vira A');
 SELECT pg_temp.confere(
-  EXISTS (SELECT 1 FROM auditoria WHERE acao = 'central_ativar_operador' AND entidade_id = pg_temp.u('C')
+  EXISTS (SELECT 1 FROM auditoria WHERE acao = 'central_desativar_operador' AND entidade_id = pg_temp.u('C')
              AND ator_usuario_id = pg_temp.u('A') AND depois ->> 'motivo' = '[TESTE] chamada interna'),
   'dentro da função, a auditoria registra o ator da função (A)');
 

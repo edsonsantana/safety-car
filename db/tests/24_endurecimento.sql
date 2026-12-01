@@ -86,7 +86,7 @@ SELECT pg_temp.espera_erro($$SELECT definir_status_usuario_central(pg_temp.u('A'
 SELECT pg_temp.espera_erro($$SELECT definir_status_usuario_central(pg_temp.u('A'), gen_random_uuid(), 'suspenso', '[TESTE]')$$,
   '22023', 'usuário inexistente');
 SELECT pg_temp.espera_erro($$SELECT definir_status_usuario_central(pg_temp.u('A'), pg_temp.id('D'), 'ativo', '[TESTE]')$$,
-  '22023', 'status igual: nada a alterar');
+  'SC033', 'status igual: nada a alterar (SC033 desde a 0022; antes 22023)');
 SELECT pg_temp.aceita($$SELECT definir_status_usuario_central(pg_temp.u('A'), pg_temp.id('D'), 'suspenso', '[TESTE] afastamento')$$,
   'A suspende D');
 SELECT pg_temp.aceita($$SELECT definir_status_usuario_central(pg_temp.u('A'), pg_temp.id('D'), 'bloqueado', '[TESTE] bloqueio')$$,
