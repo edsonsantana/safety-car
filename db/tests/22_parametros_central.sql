@@ -8,8 +8,11 @@ INSERT INTO usuario (id, keycloak_sub, email, perfil, status) VALUES
 SELECT conceder_permissao_inicial('00000000-0000-4000-8000-0000000d2b01', '[TESTE] administrador');
 SELECT cadastrar_operador('00000000-0000-4000-8000-0000000d2b01', o::uuid, '[TESTE] equipe')
   FROM unnest(ARRAY['00000000-0000-4000-8000-0000000d2b02', '00000000-0000-4000-8000-0000000d2b03']) o;
-SELECT conceder_permissao('00000000-0000-4000-8000-0000000d2b01', o::uuid, 'administrar_parametros', '[TESTE] parâmetros')
-  FROM unnest(ARRAY['00000000-0000-4000-8000-0000000d2b02', '00000000-0000-4000-8000-0000000d2b03']) o;
+-- M: administrar_parametros e aprovar_alteracao_parametro; N: só aprovar_alteracao_parametro (0024).
+SELECT conceder_permissao('00000000-0000-4000-8000-0000000d2b01', o::uuid, p, '[TESTE] parâmetros')
+  FROM (VALUES ('00000000-0000-4000-8000-0000000d2b02', 'administrar_parametros'),
+               ('00000000-0000-4000-8000-0000000d2b02', 'aprovar_alteracao_parametro'),
+               ('00000000-0000-4000-8000-0000000d2b03', 'aprovar_alteracao_parametro')) AS t(o, p);
 
 -- @como_central
 
@@ -35,10 +38,10 @@ INSERT INTO v (k, id)
 SELECT 'P', solicitar_alteracao_parametro('00000000-0000-4000-8000-0000000d2b02', 'limite_variacao_reajuste', 22, '[TESTE] ajuste');
 SELECT pg_temp.espera_erro($$
   SELECT aprovar_alteracao_parametro('00000000-0000-4000-8000-0000000d2b02', (SELECT id FROM v WHERE k = 'P'), '[TESTE]')$$,
-  'SC017', 'Central: M não aprova o próprio pedido');
+  'SC017', 'Central: M não aprova o próprio pedido, mesmo com aprovar_alteracao_parametro');
 SELECT pg_temp.aceita($$
   SELECT aprovar_alteracao_parametro('00000000-0000-4000-8000-0000000d2b03', (SELECT id FROM v WHERE k = 'P'), '[TESTE] de acordo')$$,
-  'Central: N aprova');
+  'Central: N, só com aprovar_alteracao_parametro, aprova');
 -- O valor mais recente de cada histórico (ler_parametros filtra por now(), o início desta
 -- transação, e ainda mostraria os valores antigos).
 SELECT pg_temp.confere(

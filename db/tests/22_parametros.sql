@@ -1,5 +1,6 @@
 -- 22 — Parâmetros de negócio (0018), como safetycar_migrator.
--- Usuários FICTÍCIOS: A administrador; M e N com administrar_parametros; X operador sem permissão.
+-- Usuários FICTÍCIOS: A administrador; M e N com administrar_parametros e, desde a 0024,
+-- aprovar_alteracao_parametro (pedem e decidem, nunca o próprio pedido); X operador sem permissão.
 -- O arquivo roda numa só transação: now() é o início dela, e cada troca de valor começa em
 -- clock_timestamp(). Por isso as consultas depois das trocas passam o instante explícito.
 
@@ -57,8 +58,8 @@ SELECT pg_temp.espera_erro($$SELECT parametro_vigente('teste_sem_valor')$$,
 -- ---------- Equipe ----------
 SELECT conceder_permissao_inicial(pg_temp.u('A'), '[TESTE] administrador');
 SELECT cadastrar_operador(pg_temp.u('A'), pg_temp.u(o), '[TESTE] equipe') FROM unnest(ARRAY['M','N','X']) o;
-SELECT conceder_permissao(pg_temp.u('A'), pg_temp.u(o), 'administrar_parametros', '[TESTE] parâmetros')
-  FROM unnest(ARRAY['M','N']) o;
+SELECT conceder_permissao(pg_temp.u('A'), pg_temp.u(o), p, '[TESTE] parâmetros')
+  FROM unnest(ARRAY['M','N']) o, unnest(ARRAY['administrar_parametros','aprovar_alteracao_parametro']) p;
 
 -- ---------- Parâmetro comum: alteração direta ----------
 SELECT pg_temp.espera_erro($$SELECT alterar_parametro(pg_temp.u('X'), 'alerta_documento_dias', 45, '[TESTE]')$$,
@@ -119,17 +120,17 @@ SELECT pg_temp.espera_erro($$SELECT solicitar_alteracao_parametro(pg_temp.u('N')
   'SC024', 'outro pedido para o mesmo parâmetro, com P1 em aberto');
 
 SELECT pg_temp.espera_erro($$SELECT aprovar_alteracao_parametro(pg_temp.u('M'), pg_temp.id('P1'), '[TESTE]')$$,
-  'SC017', 'quem pediu não aprova');
+  'SC017', 'quem pediu não aprova, mesmo com aprovar_alteracao_parametro');
 SELECT pg_temp.espera_erro($$SELECT rejeitar_alteracao_parametro(pg_temp.u('M'), pg_temp.id('P1'), '[TESTE]')$$,
   'SC017', 'quem pediu não rejeita (cancela)');
 SELECT pg_temp.espera_erro($$SELECT aprovar_alteracao_parametro(pg_temp.u('X'), pg_temp.id('P1'), '[TESTE]')$$,
-  'SC016', 'sem administrar_parametros não aprova');
+  'SC016', 'sem aprovar_alteracao_parametro não aprova');
 SELECT pg_temp.espera_erro($$SELECT aprovar_alteracao_parametro(pg_temp.u('N'), gen_random_uuid(), '[TESTE]')$$,
   '22023', 'pedido inexistente');
-SELECT revogar_permissao(pg_temp.u('A'), pg_temp.u('N'), 'administrar_parametros', '[TESTE] troca');
+SELECT revogar_permissao(pg_temp.u('A'), pg_temp.u('N'), 'aprovar_alteracao_parametro', '[TESTE] troca');
 SELECT pg_temp.espera_erro($$SELECT aprovar_alteracao_parametro(pg_temp.u('N'), pg_temp.id('P1'), '[TESTE]')$$,
   'SC016', 'permissão revogada não aprova');
-SELECT conceder_permissao(pg_temp.u('A'), pg_temp.u('N'), 'administrar_parametros', '[TESTE] retorno');
+SELECT conceder_permissao(pg_temp.u('A'), pg_temp.u('N'), 'aprovar_alteracao_parametro', '[TESTE] retorno');
 SELECT definir_operador_ativo(pg_temp.u('A'), pg_temp.u('N'), false, '[TESTE] afastamento');
 SELECT pg_temp.espera_erro($$SELECT aprovar_alteracao_parametro(pg_temp.u('N'), pg_temp.id('P1'), '[TESTE]')$$,
   'SC016', 'operador inativo não aprova');

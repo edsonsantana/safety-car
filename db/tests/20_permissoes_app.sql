@@ -3,7 +3,7 @@
 SELECT pg_temp.confere(current_user = 'safetycar_app', 'teste conectado como safetycar_app');
 
 SELECT pg_temp.confere(
-  (SELECT count(*) = 5 FROM permissao_central) AND (SELECT count(*) = 3 FROM permissao_central WHERE sensivel),
+  (SELECT count(*) = 6 FROM permissao_central) AND (SELECT count(*) = 4 FROM permissao_central WHERE sensivel),
   'app lê o catálogo de permissões, com a marca de sensível');
 
 SELECT pg_temp.espera_erro($$SELECT count(*) FROM vw_operador_permissao$$,

@@ -47,8 +47,8 @@ SELECT pg_temp.confere(
     WHERE vigente AND codigo = 'conceder_permissao') = 2,
   'Central lê o histórico de concessões por ler_operador_permissoes');
 SELECT pg_temp.confere(
-  (SELECT count(*) = 5 FROM ler_catalogo_permissoes('00000000-0000-4000-8000-0000000c0f01'))
-  AND (SELECT count(*) = 3 FROM ler_catalogo_permissoes('00000000-0000-4000-8000-0000000c0f01') WHERE sensivel),
+  (SELECT count(*) = 6 FROM ler_catalogo_permissoes('00000000-0000-4000-8000-0000000c0f01'))
+  AND (SELECT count(*) = 4 FROM ler_catalogo_permissoes('00000000-0000-4000-8000-0000000c0f01') WHERE sensivel),
   'Central lê o catálogo por ler_catalogo_permissoes, com a marca de sensível');
 SELECT pg_temp.espera_erro($$SELECT count(*) FROM vw_operador_central$$,
   '42501', 'Central não lê vw_operador_central direto (0023)');

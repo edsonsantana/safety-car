@@ -422,10 +422,13 @@ else
 fi
 
 # ---------------------------------------------------------------------------------------------
-# 0018: parâmetros. S1 e S2 pedem; P1 e P2 decidem (todos com administrar_parametros).
+# 0018: parâmetros. S1 e S2 pedem (administrar_parametros); P1 e P2 decidem
+# (aprovar_alteracao_parametro, desde a 0024).
 sql >/dev/null <<SQL
 SELECT conceder_permissao('$U1', o::uuid, 'administrar_parametros', '[TESTE] conc: parâmetros')
-  FROM unnest(ARRAY['$S1','$S2','$P1','$P2']) o;
+  FROM unnest(ARRAY['$S1','$S2']) o;
+SELECT conceder_permissao('$U1', o::uuid, 'aprovar_alteracao_parametro', '[TESTE] conc: decisão de parâmetros')
+  FROM unnest(ARRAY['$P1','$P2']) o;
 SQL
 LIMITE="(SELECT valor FROM vw_parametro_vigente WHERE chave = 'limite_variacao_reajuste')"
 

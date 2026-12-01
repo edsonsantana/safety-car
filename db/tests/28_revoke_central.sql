@@ -3,7 +3,8 @@
 --   - as 24 relações da 0023: SELECT recusado (42501) e privilégio efetivo falso (tabela e
 --     qualquer coluna, inclusive por PUBLIC e herança);
 --   - usuario continua sem SELECT;
---   - as 18 funções ler_* continuam funcionando, e as funções de ação também.
+--   - as 18 funções ler_* da 0022 e ler_regioes (0024) continuam funcionando, e as funções
+--     de ação também.
 -- Dados fictícios: e-mails @exemplo.invalid e uuids 00000000-…; ROLLBACK no fim.
 --
 -- id (…0000000f3a0N)  situação
@@ -90,7 +91,7 @@ SELECT pg_temp.confere(current_setting('teste.p') <> '', 'ação: M pede a alter
 SELECT pg_temp.aceita($$SELECT registrar_acesso_central('00000000-0000-4000-8000-0000000f3a01')$$,
   'ação: registrar o acesso');
 
--- ---------- As 18 leituras continuam funcionando ----------
+-- ---------- As 19 leituras continuam funcionando (18 da 0022 e ler_regioes, 0024) ----------
 SELECT pg_temp.aceita(c, 'leitura funciona: ' || split_part(c, '(', 1))
   FROM unnest(ARRAY[
     $$SELECT * FROM ler_permissoes_ator('00000000-0000-4000-8000-0000000f3a02')$$,
@@ -110,7 +111,8 @@ SELECT pg_temp.aceita(c, 'leitura funciona: ' || split_part(c, '(', 1))
     $$SELECT * FROM ler_parametro_historico('00000000-0000-4000-8000-0000000f3a04', 'alerta_documento_dias', 20, 0)$$,
     $$SELECT * FROM ler_parametro_alteracoes('00000000-0000-4000-8000-0000000f3a04', 20, 0, NULL, NULL, NULL, NULL)$$,
     format($f$SELECT * FROM ler_parametro_alteracao('00000000-0000-4000-8000-0000000f3a04', %L)$f$, current_setting('teste.p')),
-    format($f$SELECT * FROM ler_parametro_valor('00000000-0000-4000-8000-0000000f3a04', %L)$f$, current_setting('teste.v'))
+    format($f$SELECT * FROM ler_parametro_valor('00000000-0000-4000-8000-0000000f3a04', %L)$f$, current_setting('teste.v')),
+    $$SELECT * FROM ler_regioes('00000000-0000-4000-8000-0000000f3a02')$$
   ]) AS c;
 SELECT pg_temp.confere(
   (SELECT count(*) = 1 AND bool_and(valor_base = 10000 AND valor_novo = 10500)

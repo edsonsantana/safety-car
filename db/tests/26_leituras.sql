@@ -1,4 +1,4 @@
--- 26 — Funções de leitura da Central (0022), como safetycar_migrator: catálogo e privilégios.
+-- 26 — Funções de leitura da Central (0022 e ler_regioes, 0024), como safetycar_migrator: catálogo e privilégios.
 -- Cada ler_* é SECURITY DEFINER, STABLE, com search_path fixo e dono safetycar_migrator, e só o
 -- safetycar_central a executa (nem PUBLIC nem o app). As auxiliares são só do dono.
 -- O comportamento (permitido, negado, nulo, inexistente) está em 26_leituras_central.sql;
@@ -23,17 +23,18 @@ INSERT INTO leituras VALUES
   ('ler_parametro_historico(uuid, text, integer, integer)'),
   ('ler_parametro_alteracoes(uuid, integer, integer, text, text, timestamptz, timestamptz)'),
   ('ler_parametro_alteracao(uuid, uuid)'),
-  ('ler_parametro_valor(uuid, uuid)');
+  ('ler_parametro_valor(uuid, uuid)'),
+  ('ler_regioes(uuid)');                   -- 0024
 
 SELECT pg_temp.confere(
   (SELECT count(*) FROM pg_proc p
-    WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'ler\_%') = 18
+    WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'ler\_%') = 19
   AND NOT EXISTS (SELECT 1 FROM pg_proc p
                    WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'ler\_%'
                      AND p.oid NOT IN (SELECT assinatura FROM leituras)),
-  'há exatamente as 18 funções ler_* da 0022');
+  'há exatamente as 19 funções ler_* (18 da 0022 e ler_regioes da 0024)');
 
--- Uma verificação por função e por propriedade (18 × 7).
+-- Uma verificação por função e por propriedade (19 × 7).
 SELECT pg_temp.confere(p.prosecdef, format('%s é SECURITY DEFINER', l.assinatura))
   FROM leituras l JOIN pg_proc p ON p.oid = l.assinatura ORDER BY l.assinatura::text;
 SELECT pg_temp.confere('search_path=public, pg_temp' = ANY (p.proconfig),

@@ -23,12 +23,12 @@ $f$;
 -- ---------- Catálogo ----------
 SELECT pg_temp.confere(
   (SELECT array_agg(codigo ORDER BY codigo) FROM permissao_central)
-    = '{administrar_parametros,analisar_cadastros,aprovar_reajuste_taxa,conceder_permissao,solicitar_reajuste_taxa}',
-  'catálogo com as 5 permissões (conceder_permissao = administrar permissões; aprovar_reajuste_taxa = aprovar tarifa)');
+    = '{administrar_parametros,analisar_cadastros,aprovar_alteracao_parametro,aprovar_reajuste_taxa,conceder_permissao,solicitar_reajuste_taxa}',
+  'catálogo com as 6 permissões (conceder_permissao = administrar permissões; aprovar_reajuste_taxa = aprovar tarifa; aprovar_alteracao_parametro desde a 0024)');
 SELECT pg_temp.confere(
   (SELECT array_agg(codigo ORDER BY codigo) FROM permissao_central WHERE sensivel)
-    = '{administrar_parametros,aprovar_reajuste_taxa,conceder_permissao}',
-  'sensíveis: administrar permissões, aprovar reajuste e administrar parâmetros');
+    = '{administrar_parametros,aprovar_alteracao_parametro,aprovar_reajuste_taxa,conceder_permissao}',
+  'sensíveis: administrar permissões, aprovar reajuste, administrar parâmetros e aprovar alteração de parâmetro');
 SELECT pg_temp.confere(
   (SELECT nome = 'Administrar permissões' FROM permissao_central WHERE codigo = 'conceder_permissao'),
   'conceder_permissao mantém o código e ganha o rótulo do desenho');
