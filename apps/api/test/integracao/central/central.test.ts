@@ -28,8 +28,9 @@ import {
 const BANCO_ESPERADO = 'safetycar_api_teste';
 
 // Mesmos valores da semente (apps/api/test/integracao/central/semente.sql).
-const id = (n: number) => `00000000-0000-4000-8000-0000000a0a0${String(n)}`;
-const sub = (n: number) => `00000000-0000-4000-8000-0000000a0b0${String(n)}`;
+// Dois dígitos desde a 6a (operadores 10 e 11): 1 → …0a0a01, 10 → …0a0a10.
+const id = (n: number) => `00000000-0000-4000-8000-0000000a0a${String(n).padStart(2, '0')}`;
+const sub = (n: number) => `00000000-0000-4000-8000-0000000a0b${String(n).padStart(2, '0')}`;
 const ADMIN = 1;
 const SEM_PERMISSAO = 2;
 const SUSPENSO = 3;
@@ -41,6 +42,10 @@ const REVOGADO = 7;
 const ALVO = 8;
 /** Central ativo sem cadastro de operador: alvo do cadastro (etapa 5, irreversível). */
 const ALVO_CADASTRO = 9;
+/** Segundo aprovador de reajuste (6a). */
+const APROVA_2 = 10;
+/** Pede e aprova reajuste (6a): prova a recusa de autoaprovação. */
+const PEDE_E_APROVA = 11;
 /** Sub que não existe na semente. */
 const SUB_DESCONHECIDO = '00000000-0000-4000-8000-0000000a0bff';
 
@@ -270,18 +275,30 @@ describe('leituras da Central (etapa 4) com o banco real', () => {
     assert.equal(resposta.headers['cache-control'], 'no-store');
     const todos = resposta.json<PaginaJson<{ id: string }>>();
     // Etapa 5: a semente ganhou o operador 08 (alvo das escritas); o 09 só vira operador nas
-    // escritas, que rodam depois destas leituras.
-    assert.equal(todos.total, 7, 'operadores 01, 02, 03, 05, 06, 07 e 08');
+    // escritas, que rodam depois destas leituras. Etapa 6a: mais os operadores 10 e 11.
+    assert.equal(todos.total, 9, 'operadores 01, 02, 03, 05, 06, 07, 08, 10 e 11');
     assert.deepEqual(
       todos.itens.map((o) => o.id).sort(),
-      [ADMIN, SEM_PERMISSAO, SUSPENSO, SO_SOLICITA, SO_APROVA, REVOGADO, ALVO].map(id).sort(),
+      [
+        ADMIN,
+        SEM_PERMISSAO,
+        SUSPENSO,
+        SO_SOLICITA,
+        SO_APROVA,
+        REVOGADO,
+        ALVO,
+        APROVA_2,
+        PEDE_E_APROVA,
+      ]
+        .map(id)
+        .sort(),
     );
     assert.ok(!resposta.body.includes('exemplo.invalid'), 'sem e-mail');
     assert.ok(!log.texto.includes(sub(ADMIN)) && !log.texto.includes('exemplo.invalid'));
 
     // Páginas de 2: juntas reproduzem a lista completa, na mesma ordem, sem repetir nem pular.
     const paginas: string[] = [];
-    for (let pagina = 1; pagina <= 4; pagina += 1) {
+    for (let pagina = 1; pagina <= 5; pagina += 1) {
       const parte = (await get(`/central/usuarios?limite=2&pagina=${String(pagina)}`, ADMIN))
         .resposta;
       paginas.push(...parte.json<PaginaJson<{ id: string }>>().itens.map((o) => o.id));
@@ -292,10 +309,10 @@ describe('leituras da Central (etapa 4) com o banco real', () => {
     );
 
     // Além do fim (inclusive no teto de 10000): itens vazios, mas o total verdadeiro.
-    for (const pagina of [5, 10000]) {
+    for (const pagina of [6, 10000]) {
       const alem = (await get(`/central/usuarios?limite=2&pagina=${String(pagina)}`, ADMIN))
         .resposta;
-      assert.deepEqual(alem.json(), { pagina, limite: 2, total: 7, itens: [] });
+      assert.deepEqual(alem.json(), { pagina, limite: 2, total: 9, itens: [] });
     }
     for (const query of ['limite=101', 'pagina=10001', 'pagina=0']) {
       const invalida = (await get(`/central/usuarios?${query}`, ADMIN)).resposta;
@@ -738,6 +755,430 @@ describe('escritas da Central (etapa 5) com o banco real', () => {
         [acao, id(ADMIN), id(ADMIN)],
       );
       assert.equal(sobreAdmin.rowCount, 0, acao);
+    }
+    const comEmail = await pool.query<{ total: string }>(
+      `SELECT count(*) AS total FROM auditoria a WHERE to_jsonb(a)::text ILIKE '%exemplo.invalid%'`,
+      [],
+    );
+    assert.equal(comEmail.rows[0]?.total, '0');
+  });
+});
+
+// Reajuste de taxa (etapa 6a). Roda DEPOIS das leituras e das escritas da etapa 5, sobre as
+// regras fictícias de chaveiro × bateria (nacional 200,00 e RJ 300,00). Não decide o lote 3 da
+// semente (em aberto, chaveiro × pneu): ele serve para provar a recusa de lote sobreposto.
+describe('reajuste de taxa (etapa 6a) com o banco real', () => {
+  const MOTIVO = '[TESTE] motivo fictício do reajuste';
+  const EXCECAO = '[TESTE] exceção fictícia ao limite';
+  const ESCOPO_BATERIA = {
+    tiposParceiro: ['chaveiro'],
+    servicos: ['bateria'],
+    incluiNacional: true,
+    componentes: ['base'],
+    incluiPontosBase: false,
+  };
+  /** Lotes criados aqui, conferidos na auditoria no fim. */
+  const lotes: { id: string; decisao: 'aprovado' | 'rejeitado' | 'cancelado' | null }[] = [];
+
+  type Metodo = 'POST' | 'GET';
+  const chamar = async (
+    n: number,
+    metodo: Metodo,
+    url: string,
+    corpo?: unknown,
+    opcoes: { idadeOtp?: number; app?: FastifyInstance } = {},
+  ) => {
+    const montado = opcoes.app === undefined ? montar() : undefined;
+    const app = opcoes.app ?? montado?.app;
+    assert.ok(app !== undefined);
+    const authTime = Math.floor(Date.now() / 1000) - (opcoes.idadeOtp ?? 5);
+    const token = await tokenCentral(chaves, sub(n), { auth_time: authTime });
+    const resposta = await app.inject({
+      method: metodo,
+      url,
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(metodo === 'POST' ? { 'content-type': 'application/json' } : {}),
+      },
+      ...(metodo === 'POST' ? { payload: JSON.stringify(corpo ?? {}) } : {}),
+    });
+    if (montado !== undefined) {
+      for (const texto of [MOTIVO, EXCECAO, 'exemplo.invalid']) {
+        assert.ok(!montado.log.texto.includes(texto), `${texto} no log (${url})`);
+      }
+    }
+    assert.equal(resposta.headers['cache-control'], 'no-store');
+    return resposta;
+  };
+  const erro = (resposta: { body: string }) => corpoErro(resposta).codigo;
+  const pedir = (n: number, percentualBp: number, extra: Record<string, unknown> = {}) =>
+    chamar(n, 'POST', '/central/reajustes', {
+      ...ESCOPO_BATERIA,
+      percentualBp,
+      motivo: MOTIVO,
+      ...extra,
+    });
+  const decidir = (n: number, id: string, acao: 'aprovacao' | 'rejeicao' | 'cancelamento') =>
+    chamar(n, 'POST', `/central/reajustes/${id}/${acao}`, { motivo: MOTIVO });
+
+  const totalLotes = async () =>
+    Number(
+      (await pools().central.query<{ n: string }>('SELECT count(*) AS n FROM reajuste_taxa', []))
+        .rows[0]?.n,
+    );
+  /** Valores vigentes de chaveiro × bateria: [nacional, RJ]. */
+  const valoresBateria = async () =>
+    (
+      await pools().central.query<{ valor: string }>(
+        `SELECT valor FROM regra_taxa
+          WHERE tipo_parceiro_codigo = 'chaveiro' AND servico_codigo = 'bateria'
+            AND componente = 'base' AND fim_vigencia IS NULL
+          ORDER BY uf NULLS FIRST`,
+        [],
+      )
+    ).rows.map((r) => Number(r.valor));
+  /** O lote 3 da semente, o único em aberto antes desta seção. */
+  const loteAberto = async () => {
+    const { rows } = await pools().central.query<{ id: string }>(
+      `SELECT id FROM vw_reajuste_taxa WHERE situacao = 'solicitado' ORDER BY solicitado_em LIMIT 1`,
+      [],
+    );
+    assert.ok(rows[0] !== undefined, 'o lote 3 da semente está em aberto');
+    return rows[0].id;
+  };
+
+  test('permissão de cada rota: 403 uniforme, nada gravado', async () => {
+    const lote3 = await loteAberto();
+    const antes = await totalLotes();
+    const casos: [number, Metodo, string, unknown][] = [
+      [
+        ADMIN,
+        'POST',
+        '/central/reajustes',
+        { ...ESCOPO_BATERIA, percentualBp: 500, motivo: MOTIVO },
+      ],
+      [ADMIN, 'POST', '/central/reajustes/simulacao', { ...ESCOPO_BATERIA, percentualBp: 500 }],
+      [
+        SO_APROVA,
+        'POST',
+        '/central/reajustes',
+        { ...ESCOPO_BATERIA, percentualBp: 500, motivo: MOTIVO },
+      ],
+      [SO_SOLICITA, 'POST', `/central/reajustes/${lote3}/aprovacao`, { motivo: MOTIVO }],
+      [SO_SOLICITA, 'POST', `/central/reajustes/${lote3}/rejeicao`, { motivo: MOTIVO }],
+      [SEM_PERMISSAO, 'POST', `/central/reajustes/${lote3}/cancelamento`, { motivo: MOTIVO }],
+      [SEM_PERMISSAO, 'GET', `/central/reajustes/${lote3}/simulacao`, undefined],
+      [
+        REVOGADO,
+        'POST',
+        '/central/reajustes',
+        { ...ESCOPO_BATERIA, percentualBp: 500, motivo: MOTIVO },
+      ],
+    ];
+    for (const [n, metodo, url, corpo] of casos) {
+      const resposta = await chamar(n, metodo, url, corpo);
+      assert.equal(resposta.statusCode, 403, `operador ${String(n)} em ${metodo} ${url}`);
+      assert.equal(erro(resposta), 'acesso_negado');
+    }
+    assert.equal(await totalLotes(), antes);
+    assert.equal(await loteAberto(), lote3, 'o lote 3 continua em aberto');
+  });
+
+  test('OTP vencido: 401 nas escritas; as simulações continuam liberadas', async () => {
+    const lote3 = await loteAberto();
+    const antes = await totalLotes();
+    for (const [n, url, corpo] of [
+      [SO_SOLICITA, '/central/reajustes', { ...ESCOPO_BATERIA, percentualBp: 500, motivo: MOTIVO }],
+      [SO_APROVA, `/central/reajustes/${lote3}/aprovacao`, { motivo: MOTIVO }],
+      [SO_APROVA, `/central/reajustes/${lote3}/rejeicao`, { motivo: MOTIVO }],
+      [SO_SOLICITA, `/central/reajustes/${lote3}/cancelamento`, { motivo: MOTIVO }],
+    ] as const) {
+      const resposta = await chamar(n, 'POST', url, corpo, { idadeOtp: 601 });
+      assert.equal(resposta.statusCode, 401, url);
+      assert.equal(erro(resposta), 'otp_recente_exigido');
+      assert.match(String(resposta.headers['www-authenticate']), /max_age=600/);
+    }
+    const simulacao = await chamar(
+      SO_SOLICITA,
+      'POST',
+      '/central/reajustes/simulacao',
+      { ...ESCOPO_BATERIA, percentualBp: 500 },
+      { idadeOtp: 601 },
+    );
+    assert.equal(simulacao.statusCode, 200);
+    assert.equal(await totalLotes(), antes);
+  });
+
+  test('simulações: valores atual e novo, limite vigente; nada gravado', async () => {
+    const antes = await totalLotes();
+    const porCorpo = await chamar(SO_APROVA, 'POST', '/central/reajustes/simulacao', {
+      ...ESCOPO_BATERIA,
+      percentualBp: 1000,
+    });
+    assert.equal(porCorpo.statusCode, 200);
+    const simulacao = porCorpo.json<{
+      limiteVariacaoBp: number;
+      itens: {
+        uf: string | null;
+        valorAtual: number;
+        valorNovo: number;
+        problema: string | null;
+      }[];
+    }>();
+    assert.equal(simulacao.limiteVariacaoBp, 2000);
+    assert.deepEqual(
+      simulacao.itens.map((i) => [i.uf, i.valorAtual, i.valorNovo, i.problema]),
+      [
+        [null, 20000, 22000, null],
+        ['RJ', 30000, 33000, null],
+      ],
+    );
+
+    // Lote 3 (-3% em chaveiro × pneu, que o lote 1 levou a 110,00 e 132,00).
+    const lote3 = await loteAberto();
+    const porLote = await chamar(SO_SOLICITA, 'GET', `/central/reajustes/${lote3}/simulacao`);
+    assert.equal(porLote.statusCode, 200);
+    assert.deepEqual(
+      porLote
+        .json<{ itens: { uf: string | null; valorAtual: number; valorNovo: number }[] }>()
+        .itens.map((i) => [i.uf, i.valorAtual, i.valorNovo]),
+      [
+        [null, 11000, 10670],
+        ['SP', 13200, 12804],
+      ],
+    );
+    const inexistente = await chamar(
+      SO_SOLICITA,
+      'GET',
+      '/central/reajustes/00000000-0000-4000-8000-0000000a0aff/simulacao',
+    );
+    assert.equal(inexistente.statusCode, 404);
+    assert.equal(await totalLotes(), antes);
+    assert.deepEqual(await valoresBateria(), [20000, 30000]);
+  });
+
+  test('pedido: recusas do banco (lote sobreposto, a definir, escopo vazio, UF inválida)', async () => {
+    const antes = await totalLotes();
+    const casos: [Record<string, unknown>, number, string][] = [
+      [{ servicos: ['pneu'] }, 409, 'pedido_em_aberto'], // o lote 3 cobre chaveiro × pneu
+      [{ tiposParceiro: ['mecanica'], servicos: ['pneu'] }, 409, 'valor_a_definir'], // carga 0012
+      [{ servicos: ['guincho_leve'] }, 422, 'escopo_vazio'],
+      [{ ufs: ['ZZ'], incluiNacional: false }, 422, 'dados_invalidos'],
+    ];
+    for (const [extra, status, codigo] of casos) {
+      const resposta = await pedir(SO_SOLICITA, 500, extra);
+      assert.equal(resposta.statusCode, status, JSON.stringify(extra));
+      assert.equal(erro(resposta), codigo, JSON.stringify(extra));
+    }
+    assert.equal(await totalLotes(), antes);
+  });
+
+  test('limite de variação: acima de 20% sem exceção 422; com exceção 201; sobreposto 409', async () => {
+    const semExcecao = await pedir(SO_SOLICITA, 2500);
+    assert.equal(semExcecao.statusCode, 422);
+    assert.equal(erro(semExcecao), 'motivo_excecao_exigido');
+
+    const comExcecao = await pedir(SO_SOLICITA, 2500, { motivoExcecao: EXCECAO });
+    assert.equal(comExcecao.statusCode, 201);
+    const criado = comExcecao.json<{
+      id: string;
+      percentualBp: number;
+      limiteBpNaCriacao: number;
+      acimaDoLimite: boolean;
+    }>();
+    assert.deepEqual(
+      { ...criado, id: undefined },
+      { id: undefined, percentualBp: 2500, limiteBpNaCriacao: 2000, acimaDoLimite: true },
+    );
+    lotes.push({ id: criado.id, decisao: 'cancelado' });
+
+    const sobreposto = await pedir(SO_SOLICITA, 500);
+    assert.equal(sobreposto.statusCode, 409);
+    assert.equal(erro(sobreposto), 'pedido_em_aberto');
+
+    // O próprio solicitante cancela (só com solicitar_reajuste_taxa); repetir dá 409.
+    assert.equal((await decidir(SO_SOLICITA, criado.id, 'cancelamento')).statusCode, 204);
+    const deNovo = await decidir(SO_SOLICITA, criado.id, 'cancelamento');
+    assert.equal(deNovo.statusCode, 409);
+    assert.equal(erro(deNovo), 'ja_decidido');
+    assert.deepEqual(await valoresBateria(), [20000, 30000]);
+  });
+
+  let loteAuto = '';
+  test('autoaprovação: quem pediu não aprova nem rejeita (403), mesmo tendo aprovar', async () => {
+    const pedido = await pedir(PEDE_E_APROVA, 1000);
+    assert.equal(pedido.statusCode, 201);
+    loteAuto = pedido.json<{ id: string }>().id;
+    for (const acao of ['aprovacao', 'rejeicao'] as const) {
+      const resposta = await decidir(PEDE_E_APROVA, loteAuto, acao);
+      assert.equal(resposta.statusCode, 403, acao);
+      assert.equal(erro(resposta), 'acao_sobre_si_mesmo');
+    }
+    // Quem só pede e não é o solicitante também não cancela o lote de outro (SC016).
+    const alheio = await decidir(SO_SOLICITA, loteAuto, 'cancelamento');
+    assert.equal(alheio.statusCode, 403);
+    assert.equal(erro(alheio), 'acesso_negado');
+    const { rows } = await pools().central.query<{ situacao: string }>(
+      'SELECT situacao FROM vw_reajuste_taxa WHERE id = $1',
+      [loteAuto],
+    );
+    assert.equal(rows[0]?.situacao, 'solicitado');
+    assert.deepEqual(await valoresBateria(), [20000, 30000]);
+  });
+
+  let aprovacao:
+    | {
+        regras: {
+          regraId: string;
+          regraOrigemId: string;
+          uf: string | null;
+          valorBase: number;
+          valorNovo: number;
+        }[];
+        regrasAfetadas: number;
+      }
+    | undefined;
+  test('concorrência: aprovação e rejeição do MESMO lote ao mesmo tempo; uma decisão só', async () => {
+    assert.ok(loteAuto !== '');
+    const { app } = montar();
+    const [aprovou, rejeitou] = await Promise.all([
+      chamar(
+        SO_APROVA,
+        'POST',
+        `/central/reajustes/${loteAuto}/aprovacao`,
+        { motivo: MOTIVO },
+        { app },
+      ),
+      chamar(
+        APROVA_2,
+        'POST',
+        `/central/reajustes/${loteAuto}/rejeicao`,
+        { motivo: MOTIVO },
+        { app },
+      ),
+    ]);
+    const status = [aprovou.statusCode, rejeitou.statusCode];
+    const venceuAprovacao = aprovou.statusCode === 200;
+    assert.deepEqual(status, venceuAprovacao ? [200, 409] : [409, 204], String(status));
+    assert.equal(erro(venceuAprovacao ? rejeitou : aprovou), 'ja_decidido');
+
+    const decisoes = await pools().central.query<{ situacao: string }>(
+      'SELECT situacao FROM reajuste_taxa_decisao WHERE reajuste_id = $1',
+      [loteAuto],
+    );
+    assert.deepEqual(
+      decisoes.rows.map((d) => d.situacao),
+      [venceuAprovacao ? 'aprovado' : 'rejeitado'],
+    );
+    lotes.push({ id: loteAuto, decisao: venceuAprovacao ? 'aprovado' : 'rejeitado' });
+    assert.deepEqual(await valoresBateria(), venceuAprovacao ? [22000, 33000] : [20000, 30000]);
+    if (venceuAprovacao) aprovacao = aprovou.json();
+  });
+
+  test('aprovação grava e devolve as regras afetadas: ids, origem, valor base e novo', async () => {
+    if (aprovacao === undefined) {
+      // A rejeição venceu a corrida: um lote novo, aprovado sem concorrência.
+      const pedido = await pedir(SO_SOLICITA, 1000);
+      assert.equal(pedido.statusCode, 201);
+      const id = pedido.json<{ id: string }>().id;
+      const resposta = await decidir(SO_APROVA, id, 'aprovacao');
+      assert.equal(resposta.statusCode, 200);
+      aprovacao = resposta.json();
+      lotes.push({ id, decisao: 'aprovado' });
+    }
+    assert.ok(aprovacao !== undefined);
+    assert.equal(aprovacao.regrasAfetadas, 2);
+    assert.deepEqual(
+      aprovacao.regras.map((r) => [r.uf, r.valorBase, r.valorNovo]),
+      [
+        [null, 20000, 22000],
+        ['RJ', 30000, 33000],
+      ],
+    );
+    // O que a resposta diz é o que está em regra_taxa: a regra nova aponta a substituída, que
+    // foi encerrada (continua consultável por id e por data).
+    for (const regra of aprovacao.regras) {
+      const { rows } = await pools().central.query<{
+        valor: string;
+        regra_origem_id: string;
+        valor_origem: string;
+        origem_encerrada: boolean;
+      }>(
+        `SELECT n.valor, n.regra_origem_id, o.valor AS valor_origem,
+                (o.fim_vigencia IS NOT NULL) AS origem_encerrada
+           FROM regra_taxa n JOIN regra_taxa o ON o.id = n.regra_origem_id
+          WHERE n.id = $1`,
+        [regra.regraId],
+      );
+      assert.deepEqual(rows[0], {
+        valor: String(regra.valorNovo),
+        regra_origem_id: regra.regraOrigemId,
+        valor_origem: String(regra.valorBase),
+        origem_encerrada: true,
+      });
+    }
+    assert.deepEqual(await valoresBateria(), [22000, 33000]);
+  });
+
+  test('repetição e lote inexistente: 409 ja_decidido e 404, nas três decisões', async () => {
+    const decidido = lotes.find((l) => l.decisao === 'aprovado');
+    assert.ok(decidido !== undefined);
+    for (const [n, acao] of [
+      [APROVA_2, 'aprovacao'],
+      [APROVA_2, 'rejeicao'],
+      [SO_APROVA, 'cancelamento'],
+    ] as const) {
+      const repetida = await decidir(n, decidido.id, acao);
+      assert.equal(repetida.statusCode, 409, acao);
+      assert.equal(erro(repetida), 'ja_decidido');
+      const inexistente = await decidir(n, '00000000-0000-4000-8000-0000000a0aff', acao);
+      assert.equal(inexistente.statusCode, 404, acao);
+    }
+  });
+
+  test('rejeição por outro aprovador e cancelamento por aprovador: valores intactos', async () => {
+    const rejeitar = await pedir(SO_SOLICITA, -300);
+    assert.equal(rejeitar.statusCode, 201);
+    const idRejeitado = rejeitar.json<{ id: string }>().id;
+    assert.equal((await decidir(APROVA_2, idRejeitado, 'rejeicao')).statusCode, 204);
+    lotes.push({ id: idRejeitado, decisao: 'rejeitado' });
+
+    const cancelar = await pedir(SO_SOLICITA, -300);
+    assert.equal(cancelar.statusCode, 201);
+    const idCancelado = cancelar.json<{ id: string }>().id;
+    assert.equal((await decidir(SO_APROVA, idCancelado, 'cancelamento')).statusCode, 204);
+    lotes.push({ id: idCancelado, decisao: 'cancelado' });
+    assert.deepEqual(await valoresBateria(), [22000, 33000]);
+  });
+
+  test('auditoria: um evento por pedido e por decisão, pela Central, sem e-mail', async (t) => {
+    const pool = migrator();
+    if (pool === undefined) {
+      t.skip('SAFETYCAR_MIGRATOR_PASSWORD ausente no .env');
+      return;
+    }
+    const eventos = async (entidadeId: string) =>
+      (
+        await pool.query<{ acao: string; papel: string; motivo: string | null }>(
+          `SELECT acao, papel_bd AS papel, depois ->> 'motivo' AS motivo
+             FROM auditoria
+            WHERE entidade = 'reajuste_taxa' AND entidade_id = $1 AND acao LIKE 'central\\_%'
+            ORDER BY criado_em, id`,
+          [entidadeId],
+        )
+      ).rows;
+    assert.ok(lotes.length >= 4, 'os lotes desta seção foram registrados');
+    for (const lote of lotes) {
+      const linhas = await eventos(lote.id);
+      assert.deepEqual(
+        linhas.map((l) => l.acao),
+        ['central_reajuste_solicitado', `central_reajuste_${String(lote.decisao)}`],
+        lote.id,
+      );
+      for (const linha of linhas) {
+        assert.equal(linha.papel, 'safetycar_central');
+        assert.equal(linha.motivo, MOTIVO);
+      }
     }
     const comEmail = await pool.query<{ total: string }>(
       `SELECT count(*) AS total FROM auditoria a WHERE to_jsonb(a)::text ILIKE '%exemplo.invalid%'`,

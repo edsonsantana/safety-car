@@ -187,6 +187,58 @@ describe('limites nas rotas', () => {
     assert.equal(banco.escritas.length, 21);
   });
 
+  test('simulação (POST só de leitura) consome o limite de leitura, não o de escrita', async () => {
+    const sub = uuidTeste(0xf6);
+    const banco = new BancoCentralFalso(
+      new Map([
+        [
+          sub,
+          {
+            ator: uuidTeste(0xf7),
+            permissoes: [{ codigo: 'solicitar_reajuste_taxa', sensivel: false }],
+          },
+        ],
+      ]),
+    );
+    const montado = montarAppCentral({
+      chaves,
+      banco,
+      limites: criarLimites(Date.now, {
+        leituraPorMinuto: 30,
+        escritaPorMinuto: 2,
+        falhasPorMinuto: 10,
+      }),
+    });
+    apps.push(montado.app);
+    const headers = {
+      authorization: `Bearer ${await tokenCentral(chaves, sub)}`,
+      'content-type': 'application/json',
+    };
+    const simular = () =>
+      montado.app.inject({
+        method: 'POST',
+        url: '/central/reajustes/simulacao',
+        headers,
+        payload: JSON.stringify({
+          percentualBp: 1000,
+          incluiNacional: true,
+          componentes: ['base'],
+          incluiPontosBase: false,
+        }),
+      });
+    // 25 simulações: bem acima das 2 escritas por minuto deste teste.
+    for (let i = 0; i < 25; i += 1) assert.equal((await simular()).statusCode, 200, String(i));
+    // As escritas continuam intactas: as duas passam, a terceira recebe 429.
+    const sessao = () => montado.app.inject({ method: 'POST', url: '/central/sessao', headers });
+    assert.deepEqual(
+      [(await sessao()).statusCode, (await sessao()).statusCode, (await sessao()).statusCode],
+      [204, 204, 429],
+    );
+    // E a simulação para no limite de LEITURA (30): mais 5 passam, a 31ª recebe 429.
+    for (let i = 0; i < 5; i += 1) assert.equal((await simular()).statusCode, 200);
+    assert.equal((await simular()).statusCode, 429);
+  });
+
   test('falhas (401/403) por IP: atingido o limite, nem o token válido passa', async () => {
     const app = montar({ leituraPorMinuto: 10, escritaPorMinuto: 10, falhasPorMinuto: 2 });
     assert.equal((await app.inject({ method: 'GET', url: '/central/eu' })).statusCode, 401);

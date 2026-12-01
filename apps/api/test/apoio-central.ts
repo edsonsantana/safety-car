@@ -22,6 +22,13 @@ import type {
 } from '../src/central/leituras.ts';
 import type { EntradaPermissao, Recusa, Resultado } from '../src/central/escritas.ts';
 import type { Limites } from '../src/central/limite.ts';
+import type {
+  DecisaoEntrada,
+  PedidoCriado,
+  PedidoReajuste,
+  Simulacao,
+  SimulacaoEntrada,
+} from '../src/central/reajuste.ts';
 import { bancoOk, LogCapturado, verificadorRecusaTudo } from './apoio.ts';
 
 export const ISSUER = 'http://localhost:8180/realms/safetycar-dev';
@@ -120,6 +127,7 @@ export function montarAppCentral(opcoes: OpcoesMontagem) {
 /** Ids que o banco falso devolve nas escritas. */
 export const ID_CONCESSAO_FALSA = uuidTeste(0xc0c);
 export const ID_REVOGACAO_FALSA = uuidTeste(0xc0d);
+export const ID_REAJUSTE_FALSO = uuidTeste(0xc0e);
 
 export const corpoErro = (resposta: { body: string }) =>
   (JSON.parse(resposta.body) as { erro: { codigo: string; mensagem: string } }).erro;
@@ -302,6 +310,54 @@ export class BancoCentralFalso implements BancoCentral {
   cadastrarOperador(entrada: { ator: string; usuario: string; motivo: string }) {
     return this.#escrever('cadastrarOperador', entrada, undefined);
   }
+
+  /** Se definido, solicitarReajuste e as simulações falham com este erro. */
+  falhaReajuste: Error | undefined;
+
+  solicitarReajuste(pedido: PedidoReajuste): Promise<PedidoCriado> {
+    this.escritas.push({ nome: 'solicitarReajuste', entrada: { ...pedido } });
+    if (this.falhaReajuste !== undefined) return Promise.reject(this.falhaReajuste);
+    return Promise.resolve({
+      id: ID_REAJUSTE_FALSO,
+      percentualBp: pedido.percentualBp,
+      limiteBpNaCriacao: 2000,
+      acimaDoLimite: Math.abs(pedido.percentualBp) > 2000,
+    });
+  }
+
+  aprovarReajuste(entrada: DecisaoEntrada) {
+    return this.#escrever('aprovarReajuste', entrada, {
+      id: entrada.id,
+      regrasAfetadas: 1,
+      inicioEfetivo: '2026-11-30T12:00:00.000Z',
+      regras: [],
+    });
+  }
+
+  rejeitarReajuste(entrada: DecisaoEntrada) {
+    return this.#escrever('rejeitarReajuste', entrada, undefined);
+  }
+
+  cancelarReajuste(entrada: DecisaoEntrada) {
+    return this.#escrever('cancelarReajuste', entrada, undefined);
+  }
+
+  simularReajuste(entrada: SimulacaoEntrada): Promise<Simulacao> {
+    this.leituras.push('simularReajuste');
+    this.simulacoes.push({ ...entrada });
+    if (this.falhaReajuste !== undefined) return Promise.reject(this.falhaReajuste);
+    return Promise.resolve({ limiteVariacaoBp: 2000, itens: [] });
+  }
+
+  simularLote(ator: string, id: string): Promise<Simulacao> {
+    this.leituras.push('simularLote');
+    this.simulacoes.push({ ator, id });
+    if (this.falhaReajuste !== undefined) return Promise.reject(this.falhaReajuste);
+    return Promise.resolve({ limiteVariacaoBp: 2000, itens: [] });
+  }
+
+  /** Entradas das simulações (não são escritas). */
+  readonly simulacoes: Record<string, unknown>[] = [];
 
   encerrar() {
     return Promise.resolve();

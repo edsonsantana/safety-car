@@ -108,6 +108,82 @@ export function naoEncontrado(): ErroApi {
   return new ErroApi(404, 'nao_encontrado', 'Recurso não encontrado.');
 }
 
+// ---------------------------------------------------------------------------------------------
+// Reajuste de taxa (etapa 6a)
+// ---------------------------------------------------------------------------------------------
+
+/** Texto livre opcional e curto (índice de referência): trim, 1 a `maximo` code points. */
+const textoCurto = (maximo: number) =>
+  z
+    .string()
+    .transform((texto) => texto.trim())
+    .refine((texto) => {
+      // eslint-disable-next-line @typescript-eslint/no-misused-spread
+      const tamanho = [...texto].length;
+      return tamanho >= 1 && tamanho <= maximo;
+    })
+    .refine((texto) => texto.isWellFormed() && !CONTROLE.test(texto) && !texto.includes('\n'));
+
+/** Lista sem repetição, com 1 a `maximo` itens. */
+const listaUnica = <T extends z.ZodType<string>>(item: T, maximo: number) =>
+  z
+    .array(item)
+    .min(1)
+    .max(maximo)
+    .refine((lista) => new Set(lista).size === lista.length);
+
+/** Componentes de regra_taxa (CHECK da 0010). */
+export const COMPONENTES_TAXA = [
+  'base',
+  'por_km',
+  'minimo',
+  'cancelamento',
+  'nao_comparecimento',
+  'comissao_plataforma',
+] as const;
+
+/**
+ * Percentual do reajuste em pontos-base INTEIROS (1000 = 10%), de -5000 a 5000, diferente de 0
+ * (teto absoluto de ±50% da 0015). Número com fração, como 10.5, é recusado: nunca há float no
+ * caminho até o banco. O limite de variação (parâmetro) é conferido pelo banco, não aqui.
+ */
+const percentualBp = z
+  .number()
+  .int()
+  .min(-5000)
+  .max(5000)
+  .refine((bp) => bp !== 0);
+
+/**
+ * Escopo do reajuste. Lista ausente = sem filtro (todos os tipos, serviços ou UFs estaduais),
+ * como nas funções do banco; lista presente não pode ser vazia nem repetir itens.
+ */
+const escopoReajuste = {
+  percentualBp,
+  tiposParceiro: listaUnica(codigoPermissao, 20).optional(),
+  servicos: listaUnica(codigoPermissao, 50).optional(),
+  ufs: listaUnica(z.string().regex(/^[A-Z]{2}$/), 27).optional(),
+  regioes: listaUnica(codigoPermissao, 5).optional(),
+  incluiNacional: z.boolean(),
+  componentes: listaUnica(z.enum(COMPONENTES_TAXA), COMPONENTES_TAXA.length),
+  incluiPontosBase: z.boolean(),
+};
+
+/** Corpo da simulação: POST /central/reajustes/simulacao. */
+export const esquemaSimulacaoReajuste = z.strictObject(escopoReajuste);
+
+/** Corpo do pedido: POST /central/reajustes. */
+export const esquemaPedidoReajuste = z.strictObject({
+  ...escopoReajuste,
+  motivo,
+  /** Obrigatório (pelo banco, SC025) só acima do limite de variação copiado no pedido. */
+  motivoExcecao: motivo.optional(),
+  indiceReferencia: textoCurto(100).optional(),
+});
+
+/** Corpo das decisões (aprovação, rejeição, cancelamento): só o motivo. */
+export const esquemaDecisao = esquemaMotivo;
+
 /** Corpo de escrita fora de application/json. */
 export function tipoNaoSuportado(): ErroApi {
   return new ErroApi(415, 'tipo_nao_suportado', 'Envie o corpo como application/json.');

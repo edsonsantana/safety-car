@@ -14,10 +14,25 @@ export interface ContextoCentral {
   authTime: number;
 }
 
+/** Qual limite por ator a rota consome: o de leitura (120/min) ou o de escrita (20/min). */
+export type LimiteCentral = 'leitura' | 'escrita';
+
 declare module 'fastify' {
   interface FastifyRequest {
     central: ContextoCentral | null;
   }
+  interface FastifyContextConfig {
+    /**
+     * Limite da rota da Central. Sem ele: GET consome o de leitura e os demais métodos o de
+     * escrita. As simulações (POST só de leitura) declaram 'leitura'.
+     */
+    limiteCentral?: LimiteCentral;
+  }
+}
+
+/** Limite que a requisição consome: o declarado na rota ou, sem ele, o do método. */
+export function limiteDaRota(req: FastifyRequest): LimiteCentral {
+  return req.routeOptions.config.limiteCentral ?? (req.method === 'GET' ? 'leitura' : 'escrita');
 }
 
 /** Tolerância para auth_time um pouco no futuro (relógios do Keycloak e da API). */
@@ -83,7 +98,7 @@ export interface OpcoesSessao {
  *  1. token válido do client da Central (401);
  *  2. acr exatamente igual ao nível 2 configurado e auth_time presente (401 RFC 9470);
  *  3. ator pelo sub (ator_central); sem ator = o 403 uniforme;
- *  4. limite por ator: leitura (GET) ou escrita (429).
+ *  4. limite por ator: leitura ou escrita, conforme limiteDaRota (429).
  */
 export function exigeSessaoCentral(opcoes: OpcoesSessao) {
   const autenticar = exigeAutenticacao(opcoes.verificador);
@@ -96,8 +111,7 @@ export function exigeSessaoCentral(opcoes: OpcoesSessao) {
     const ator = await opcoes.banco.atorPorSub(identidade.sub);
     if (ator === undefined) throw acessoNegado();
 
-    const limite = req.method === 'GET' ? opcoes.limites.leitura : opcoes.limites.escrita;
-    const espera = limite.consumir(ator);
+    const espera = opcoes.limites[limiteDaRota(req)].consumir(ator);
     if (espera > 0) throw limiteExcedido(espera);
 
     req.central = { ator, authTime: identidade.authTime };

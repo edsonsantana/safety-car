@@ -27,11 +27,15 @@ const SO_SESSAO = new Set([
 ]);
 
 /**
- * Escritas que NÃO exigem OTP recente. Toda outra rota que não seja GET é ação sensível (★):
- * sem permissão, 403; com a permissão e auth_time antigo, 401 otp_recente_exigido.
+ * Rotas que não são GET e NÃO exigem OTP recente. Toda outra rota que não seja GET é ação
+ * sensível (★): sem permissão, 403; com a permissão e auth_time antigo, 401 otp_recente_exigido.
  * Acrescentar uma rota aqui também é decisão de revisão.
+ * - POST /central/sessao: registra o último acesso; só sessão.
+ * - POST /central/reajustes/simulacao: só leitura (função STABLE), POST por levar corpo. Exige
+ *   solicitar_reajuste_taxa ou aprovar_reajuste_taxa (403 sem elas) e consome o limite de
+ *   leitura, não o de escrita (etapa 6a).
  */
-const ESCRITA_SEM_OTP = new Set(['POST /central/sessao']);
+const ESCRITA_SEM_OTP = new Set(['POST /central/sessao', 'POST /central/reajustes/simulacao']);
 
 const SUB_SEM_PERMISSAO = uuidTeste(0x5a1);
 const SUB_TODAS = uuidTeste(0x5a2);
@@ -119,6 +123,12 @@ test('as rotas da Central foram encontradas (o registro funciona)', async () => 
     'POST /central/usuarios/:id/ativacao',
     'PUT /central/usuarios/:id/status',
     'POST /central/usuarios/:id/operador',
+    'POST /central/reajustes',
+    'POST /central/reajustes/simulacao',
+    'GET /central/reajustes/:id/simulacao',
+    'POST /central/reajustes/:id/aprovacao',
+    'POST /central/reajustes/:id/rejeicao',
+    'POST /central/reajustes/:id/cancelamento',
   ]) {
     assert.ok(chaves.has(esperada), `rota não encontrada: ${esperada}`);
   }
@@ -153,6 +163,20 @@ test('toda escrita ★ falha sem permissão (403) e sem OTP recente (401), sem e
   assert.deepEqual(banco.escritas, [], 'nenhuma escrita chegou ao banco');
 });
 
+test('as exceções de OTP que não são só sessão continuam exigindo permissão', async () => {
+  const { app, rotas } = await montarComRotas();
+  const excecoes = rotas.filter(
+    (r) => ESCRITA_SEM_OTP.has(`${r.metodo} ${r.url}`) && !SO_SESSAO.has(`${r.metodo} ${r.url}`),
+  );
+  assert.ok(excecoes.length >= 1, 'a simulação foi encontrada');
+  for (const rota of excecoes) {
+    const chave = `${rota.metodo} ${rota.url}`;
+    assert.equal((await chamar(app, rota, SUB_SEM_PERMISSAO)).statusCode, 403, chave);
+    // Com a permissão e OTP vencido, não é 401: a exceção vale.
+    assert.notEqual((await chamar(app, rota, SUB_TODAS, 601)).statusCode, 401, chave);
+  }
+});
+
 test('toda rota /central/* exige a sessão: sem token, 401', async () => {
   const { app, rotas } = await montarComRotas();
   for (const rota of rotas) {
@@ -173,7 +197,14 @@ test('toda rota fora de SO_SESSAO exige permissão: operador sem nenhuma recebe 
     }
   }
   // Nenhuma leitura protegida chegou ao banco com o operador sem permissão.
-  for (const leitura of ['listarOperadores', 'operador', 'listarReajustes', 'reajuste']) {
+  for (const leitura of [
+    'listarOperadores',
+    'operador',
+    'listarReajustes',
+    'reajuste',
+    'simularReajuste',
+    'simularLote',
+  ]) {
     assert.ok(!banco.leituras.includes(leitura), `${leitura} foi consultada sem permissão`);
   }
   assert.deepEqual(banco.escritas, [], 'nenhuma escrita com o operador sem permissão');

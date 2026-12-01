@@ -1,17 +1,13 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 
 import { contexto, exigeOtpRecente, exigePermissao } from '../acesso.ts';
 import {
-  erroApiDe,
-  ErroFuncaoBanco,
   JA_E_OPERADOR,
   NAO_ENCONTRADO,
   OPERADOR_INATIVO,
   PERMISSAO_INVALIDA,
   SITUACAO_JA_APLICADA,
-  type Traducao,
 } from '../erros.ts';
-import type { Recusa, Resultado } from '../escritas.ts';
 import type { RecursosCentral } from '../plugin.ts';
 import {
   corpoJson,
@@ -22,47 +18,13 @@ import {
   esquemaStatus,
   validar,
 } from './esquemas.ts';
+import { comSobrescritas, valorOuRecusa } from './respostas.ts';
 
 /** Permissão exigida em todas as escritas de usuários e permissões. */
 export const PERMISSAO_ESCRITA_USUARIOS = 'conceder_permissao';
 
 /** Tamanho máximo do corpo das escritas da Central (motivo de até 500 caracteres escapados). */
 export const LIMITE_CORPO_ESCRITA = 8 * 1024;
-
-type Sobrescritas = Readonly<Partial<Record<string, Traducao>>>;
-
-/**
- * SQLSTATE que, nesta rota, tem um sentido só: troca a resposta genérica da tabela por uma
- * específica. O log continua só com a função e o SQLSTATE.
- */
-async function comSobrescritas<T>(
-  req: FastifyRequest,
-  promessa: Promise<T>,
-  sobrescritas: Sobrescritas,
-): Promise<T> {
-  try {
-    return await promessa;
-  } catch (erro) {
-    const traducao = erro instanceof ErroFuncaoBanco ? sobrescritas[erro.sqlstate] : undefined;
-    if (erro instanceof ErroFuncaoBanco && traducao !== undefined) {
-      req.log.info({ funcao: erro.funcao, sqlstate: erro.sqlstate }, 'banco da Central recusou');
-      throw erroApiDe(traducao);
-    }
-    throw erro;
-  }
-}
-
-/** Resultado da escrita → valor, ou a resposta da recusa (nesta rota). */
-function valorOuRecusa<T>(
-  resultado: Resultado<T>,
-  respostas: Readonly<Partial<Record<Recusa, Traducao>>>,
-): T {
-  if (resultado.ok) return resultado.valor;
-  const traducao = respostas[resultado.recusa];
-  // Recusa não prevista nesta rota é defeito de montagem: 500.
-  if (traducao === undefined) throw new Error(`recusa sem resposta: ${resultado.recusa}`);
-  throw erroApiDe(traducao);
-}
 
 /**
  * Escritas de permissões e operadores (todas ★), com conceder_permissao.

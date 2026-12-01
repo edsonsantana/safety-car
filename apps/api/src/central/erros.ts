@@ -79,6 +79,7 @@ export const TRADUCOES: Readonly<Record<string, Traducao>> = {
     mensagem: 'A permissão já está concedida ou já foi revogada.',
   },
   SC020: { status: 409, codigo: 'ja_decidido', mensagem: 'O pedido já foi decidido.' },
+  // (JA_DECIDIDO, abaixo, é a mesma resposta, usada pelas pré-checagens.)
   SC021: { status: 409, codigo: 'regra_futura', mensagem: 'Há regra futura agendada no escopo.' },
   SC023: {
     status: 409,
@@ -157,6 +158,14 @@ export const JA_E_OPERADOR: Traducao = {
   mensagem: 'O usuário já é operador da Central.',
 };
 export const PERMISSAO_INVALIDA: Traducao = DADOS_INVALIDOS;
+/** Lote ou pedido já decidido: a mesma resposta do SC020. */
+export const JA_DECIDIDO: Traducao = traduzirFixo('SC020');
+
+function traduzirFixo(sqlstate: string): Traducao {
+  const traducao = TRADUCOES[sqlstate];
+  if (traducao === undefined) throw new Error(`sem tradução para ${sqlstate}`);
+  return traducao;
+}
 
 export function traduzir(sqlstate: string): Traducao {
   return TRADUCOES[sqlstate] ?? ERRO_INTERNO;

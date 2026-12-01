@@ -21,7 +21,9 @@ export type Recusa =
   | 'operador_inativo'
   | 'permissao_inexistente'
   | 'situacao_ja_aplicada'
-  | 'ja_e_operador';
+  | 'ja_e_operador'
+  /** Lote ou pedido que já tem decisão (aprovado, rejeitado ou cancelado). */
+  | 'ja_decidido';
 
 export type Resultado<T = undefined> = { ok: true; valor: T } | { ok: false; recusa: Recusa };
 
