@@ -13,6 +13,13 @@ import { construirApp } from '../src/app.ts';
 import { criarVerificadorKeycloak, type VerificadorToken } from '../src/autenticacao.ts';
 import type { BancoCentral, PermissaoVigente } from '../src/central/banco.ts';
 import type {
+  DefinicaoDetalhe,
+  FiltroDefinicoes,
+  ItemDefinicao,
+  PedidoDefinicao,
+  SimulacaoDefinicao,
+} from '../src/central/definicao.ts';
+import type {
   FiltroReajustes,
   OperadorDetalhe,
   Pagina,
@@ -128,6 +135,7 @@ export function montarAppCentral(opcoes: OpcoesMontagem) {
 export const ID_CONCESSAO_FALSA = uuidTeste(0xc0c);
 export const ID_REVOGACAO_FALSA = uuidTeste(0xc0d);
 export const ID_REAJUSTE_FALSO = uuidTeste(0xc0e);
+export const ID_DEFINICAO_FALSA = uuidTeste(0xc0f);
 
 export const corpoErro = (resposta: { body: string }) =>
   (JSON.parse(resposta.body) as { erro: { codigo: string; mensagem: string } }).erro;
@@ -354,6 +362,70 @@ export class BancoCentralFalso implements BancoCentral {
     this.simulacoes.push({ ator, id });
     if (this.falhaReajuste !== undefined) return Promise.reject(this.falhaReajuste);
     return Promise.resolve({ limiteVariacaoBp: 2000, itens: [] });
+  }
+
+  // --- Definição da primeira tarifa (etapa 6b) ---
+
+  /** Lotes de definição para as leituras (lista e detalhe). */
+  definicoesCadastradas: DefinicaoDetalhe[] = [];
+  /** Se definido, solicitarDefinicao e as simulações de definição falham com este erro. */
+  falhaDefinicao: Error | undefined;
+
+  solicitarDefinicao(pedido: PedidoDefinicao) {
+    this.escritas.push({ nome: 'solicitarDefinicao', entrada: { ...pedido } });
+    if (this.falhaDefinicao !== undefined) return Promise.reject(this.falhaDefinicao);
+    return Promise.resolve({
+      id: ID_DEFINICAO_FALSA,
+      situacao: 'solicitado' as const,
+      itens: pedido.itens.length,
+    });
+  }
+
+  aprovarDefinicao(entrada: DecisaoEntrada) {
+    return this.#escrever('aprovarDefinicao', entrada, {
+      id: entrada.id,
+      regrasAfetadas: 1,
+      inicioEfetivo: '2026-12-01T12:00:00.000Z',
+      regras: [],
+    });
+  }
+
+  rejeitarDefinicao(entrada: DecisaoEntrada) {
+    return this.#escrever('rejeitarDefinicao', entrada, undefined);
+  }
+
+  cancelarDefinicao(entrada: DecisaoEntrada) {
+    return this.#escrever('cancelarDefinicao', entrada, undefined);
+  }
+
+  simularDefinicao(entrada: { ator: string; itens: ItemDefinicao[] }): Promise<SimulacaoDefinicao> {
+    this.leituras.push('simularDefinicao');
+    this.simulacoes.push({ ...entrada });
+    if (this.falhaDefinicao !== undefined) return Promise.reject(this.falhaDefinicao);
+    return Promise.resolve({ itens: [] });
+  }
+
+  simularLoteDefinicao(ator: string, id: string): Promise<SimulacaoDefinicao> {
+    this.leituras.push('simularLoteDefinicao');
+    this.simulacoes.push({ ator, id });
+    if (this.falhaDefinicao !== undefined) return Promise.reject(this.falhaDefinicao);
+    return Promise.resolve({ itens: [] });
+  }
+
+  listarDefinicoes(filtro: FiltroDefinicoes) {
+    return this.#ler('listarDefinicoes', () => {
+      const filtrados = this.definicoesCadastradas
+        .filter((d) => filtro.situacao === undefined || d.situacao === filtro.situacao)
+        .sort((a, b) => b.solicitadoEm.localeCompare(a.solicitadoEm) || b.id.localeCompare(a.id));
+      return paginar(
+        filtrados.map((d) => resumo(d, ['motivo', 'motivoDecisao', 'itensGravados', 'regras'])),
+        filtro,
+      );
+    });
+  }
+
+  definicao(id: string) {
+    return this.#ler('definicao', () => this.definicoesCadastradas.find((d) => d.id === id));
   }
 
   /** Entradas das simulações (não são escritas). */

@@ -14,6 +14,7 @@ import {
   criarPoolCentral,
   verificarPapelCentral,
 } from '../../../src/central/banco.ts';
+import { UFS_POR_REGIAO_PIOR_CASO } from '../../../src/central/definicao.ts';
 import { ErroFuncaoBanco } from '../../../src/central/erros.ts';
 import { carregarConfig, type Config } from '../../../src/config.ts';
 import { serializarErro } from '../../../src/log.ts';
@@ -1180,6 +1181,443 @@ describe('reajuste de taxa (etapa 6a) com o banco real', () => {
         assert.equal(linha.motivo, MOTIVO);
       }
     }
+    const comEmail = await pool.query<{ total: string }>(
+      `SELECT count(*) AS total FROM auditoria a WHERE to_jsonb(a)::text ILIKE '%exemplo.invalid%'`,
+      [],
+    );
+    assert.equal(comEmail.rows[0]?.total, '0');
+  });
+});
+
+describe('definição da primeira tarifa (etapa 6b) com o banco real', () => {
+  const MOTIVO = '[TESTE] motivo fictício da definição';
+  /** Lotes criados por esta seção, com a decisão esperada; conferidos na auditoria no fim. */
+  const lotes: { id: string; decisao: 'aprovada' | 'rejeitada' | 'cancelada' }[] = [];
+
+  type Metodo = 'POST' | 'GET';
+  const chamar = async (
+    n: number,
+    metodo: Metodo,
+    url: string,
+    corpo?: unknown,
+    opcoes: { idadeOtp?: number } = {},
+  ) => {
+    const { app, log } = montar();
+    const authTime = Math.floor(Date.now() / 1000) - (opcoes.idadeOtp ?? 5);
+    const token = await tokenCentral(chaves, sub(n), { auth_time: authTime });
+    const resposta = await app.inject({
+      method: metodo,
+      url,
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(metodo === 'POST' ? { 'content-type': 'application/json' } : {}),
+      },
+      ...(metodo === 'POST' ? { payload: JSON.stringify(corpo ?? {}) } : {}),
+    });
+    for (const texto of [MOTIVO, '[TESTE]', 'exemplo.invalid']) {
+      assert.ok(!log.texto.includes(texto), `${texto} no log (${url})`);
+    }
+    assert.equal(resposta.headers['cache-control'], 'no-store');
+    return resposta;
+  };
+  const erro = (resposta: { body: string }) => corpoErro(resposta).codigo;
+  const pedir = (n: number, itens: unknown[]) =>
+    chamar(n, 'POST', '/central/definicoes', { itens, motivo: MOTIVO });
+  const decidir = (n: number, lote: string, acao: 'aprovacao' | 'rejeicao' | 'cancelamento') =>
+    chamar(n, 'POST', `/central/definicoes/${lote}/${acao}`, { motivo: MOTIVO });
+  const totalLotes = async () =>
+    Number(
+      (
+        await pools().central.query<{ n: string }>(
+          'SELECT count(*) AS n FROM vw_definicao_taxa',
+          [],
+        )
+      ).rows[0]?.n,
+    );
+  /** Regras de um escopo: situação, valor, lote de origem e vigência. */
+  const regrasDoEscopo = async (
+    tipo: string,
+    servico: string,
+    componente: string,
+    uf: string | null,
+  ) =>
+    (
+      await pools().central.query<{
+        id: string;
+        situacao: string;
+        valor: string;
+        definicao_id: string | null;
+        inicio_vigencia: Date;
+        fim_vigencia: Date | null;
+      }>(
+        `SELECT id, situacao, valor, definicao_id, inicio_vigencia, fim_vigencia FROM regra_taxa
+          WHERE tipo_parceiro_codigo = $1 AND servico_codigo = $2 AND componente = $3
+            AND uf IS NOT DISTINCT FROM $4::text ORDER BY inicio_vigencia, id`,
+        [tipo, servico, componente, uf],
+      )
+    ).rows;
+
+  interface LoteJson {
+    id: string;
+    situacao: string;
+    itens: number;
+    regrasAfetadas: number | null;
+  }
+
+  test('permissão de cada rota: 403 uniforme, nada gravado', async () => {
+    const antes = await totalLotes();
+    const item = {
+      tipoParceiro: 'mecanica',
+      servico: 'bateria',
+      componente: 'base',
+      valor: 100,
+      uf: 'RJ',
+    };
+    const casos: [number, Metodo, string, unknown][] = [
+      [SO_APROVA, 'POST', '/central/definicoes', { itens: [item], motivo: MOTIVO }],
+      [SEM_PERMISSAO, 'POST', '/central/definicoes/simulacao', { itens: [item] }],
+      [REVOGADO, 'POST', '/central/definicoes', { itens: [item], motivo: MOTIVO }],
+      [ADMIN, 'GET', '/central/definicoes', undefined],
+      [SO_SOLICITA, 'POST', `/central/definicoes/${id(1)}/aprovacao`, { motivo: MOTIVO }],
+      [SO_SOLICITA, 'POST', `/central/definicoes/${id(1)}/rejeicao`, { motivo: MOTIVO }],
+      [ADMIN, 'POST', `/central/definicoes/${id(1)}/cancelamento`, { motivo: MOTIVO }],
+    ];
+    for (const [n, metodo, url, corpo] of casos) {
+      const resposta = await chamar(n, metodo, url, corpo);
+      assert.equal(resposta.statusCode, 403, `${String(n)} ${metodo} ${url}`);
+      assert.equal(erro(resposta), 'acesso_negado');
+    }
+    assert.equal(await totalLotes(), antes);
+  });
+
+  test('leituras: os quatro lotes da semente, do mais recente ao mais antigo, e o detalhe', async () => {
+    const lista = await chamar(SO_SOLICITA, 'GET', '/central/definicoes', undefined, {
+      idadeOtp: 86_400,
+    });
+    assert.equal(lista.statusCode, 200);
+    const corpo = lista.json<{ total: number; itens: LoteJson[] }>();
+    assert.equal(corpo.total, 4);
+    assert.deepEqual(
+      corpo.itens.map((l) => [l.situacao, l.itens, l.regrasAfetadas]),
+      [
+        ['solicitado', 3, null],
+        ['cancelado', 1, null],
+        ['rejeitado', 1, null],
+        ['aprovado', 1, 1],
+      ],
+    );
+    assert.ok(!/"motivo|"itensGravados"|"regras"/.test(lista.body), 'a lista não traz detalhes');
+
+    const aprovados = await chamar(SO_APROVA, 'GET', '/central/definicoes?situacao=aprovado');
+    const aprovado = aprovados.json<{ itens: LoteJson[] }>().itens.at(0);
+    assert.ok(aprovado !== undefined);
+    const detalhe = await chamar(SO_APROVA, 'GET', `/central/definicoes/${aprovado.id}`);
+    assert.equal(detalhe.statusCode, 200);
+    const d = detalhe.json<{
+      motivo: string;
+      motivoDecisao: string;
+      solicitadoPor: string;
+      decididoPor: string;
+      itensGravados: { uf: string | null; valor: number }[];
+      regras: { uf: string | null; valor: number; regraOrigemId: string | null }[];
+    }>();
+    assert.equal(d.motivo, '[TESTE] definição aprovada');
+    assert.equal(d.motivoDecisao, '[TESTE] aprovada');
+    assert.equal(d.solicitadoPor, id(SO_SOLICITA));
+    assert.equal(d.decididoPor, id(SO_APROVA));
+    assert.deepEqual(
+      d.itensGravados.map((i) => [i.uf, i.valor]),
+      [['PR', 8000]],
+    );
+    // PR não tinha regra própria: a regra foi CRIADA (sem regra de origem).
+    assert.deepEqual(
+      d.regras.map((r) => [r.uf, r.valor, r.regraOrigemId]),
+      [['PR', 8000, null]],
+    );
+
+    const aberto = corpo.itens.at(0);
+    assert.ok(aberto !== undefined);
+    const regiao = await chamar(SO_SOLICITA, 'GET', `/central/definicoes/${aberto.id}`);
+    const r = regiao.json<{ itensGravados: { uf: string; regiao: string }[]; regras: unknown[] }>();
+    assert.deepEqual(
+      r.itensGravados.map((i) => [i.uf, i.regiao]),
+      [
+        ['PR', 'sul'],
+        ['RS', 'sul'],
+        ['SC', 'sul'],
+      ],
+    );
+    assert.deepEqual(r.regras, []);
+    const inexistente = await chamar(SO_SOLICITA, 'GET', `/central/definicoes/${id(1)}`);
+    assert.equal(inexistente.statusCode, 404);
+  });
+
+  test('simulações (sem OTP recente): criar, definir e já definida; lote inexistente é 404', async () => {
+    const base = { tipoParceiro: 'mecanica', servico: 'combustivel' };
+    const itens = [
+      { ...base, componente: 'base', valor: 9000, uf: 'PR' },
+      { ...base, componente: 'base', valor: 7000, nacional: true },
+      { ...base, componente: 'minimo', valor: 1, uf: 'RS' },
+    ];
+    const resposta = await chamar(
+      SO_APROVA,
+      'POST',
+      '/central/definicoes/simulacao',
+      { itens },
+      { idadeOtp: 86_400 },
+    );
+    assert.equal(resposta.statusCode, 200);
+    const simulados = resposta.json<{
+      itens: {
+        uf: string | null;
+        componente: string;
+        acao: string;
+        problema: string | null;
+        situacaoAtual: string | null;
+        valorNovo: number;
+      }[];
+    }>().itens;
+    assert.deepEqual(
+      simulados.map((s) => [s.uf, s.componente, s.acao, s.problema, s.situacaoAtual, s.valorNovo]),
+      [
+        [null, 'base', 'definir', null, 'a_definir', 7000],
+        ['PR', 'base', 'definir', 'ja_definida', 'definido', 9000],
+        ['RS', 'minimo', 'criar', null, null, 1],
+      ],
+    );
+
+    const lista = await chamar(SO_SOLICITA, 'GET', '/central/definicoes?situacao=solicitado');
+    const aberto = lista.json<{ itens: LoteJson[] }>().itens.at(-1);
+    assert.ok(aberto !== undefined);
+    const lote = await chamar(SO_SOLICITA, 'GET', `/central/definicoes/${aberto.id}/simulacao`);
+    assert.equal(lote.statusCode, 200);
+    assert.equal(lote.json<{ itens: unknown[] }>().itens.length, 3);
+    const inexistente = await chamar(SO_SOLICITA, 'GET', `/central/definicoes/${id(1)}/simulacao`);
+    assert.equal(inexistente.statusCode, 404);
+  });
+
+  test('pedir e aprovar: regra criada (RJ) e regra "a definir" substituída (nacional)', async () => {
+    const bateria = { tipoParceiro: 'mecanica', servico: 'bateria' };
+    const pedido = await pedir(SO_SOLICITA, [
+      { ...bateria, componente: 'base', valor: 12345, uf: 'RJ' },
+      { ...bateria, componente: 'minimo', valor: 5000, nacional: true },
+    ]);
+    assert.equal(pedido.statusCode, 201);
+    const criado = pedido.json<{ id: string; situacao: string; itens: number }>();
+    assert.equal(criado.situacao, 'solicitado');
+    assert.equal(criado.itens, 2);
+    const aDefinir = (await regrasDoEscopo('mecanica', 'bateria', 'minimo', null)).at(-1);
+    assert.ok(aDefinir !== undefined);
+    assert.equal(aDefinir.situacao, 'a_definir');
+
+    // Quem tem as duas permissões e pede não decide o próprio lote (SC017, sempre).
+    const proprio = await pedir(PEDE_E_APROVA, [
+      { ...bateria, componente: 'minimo', valor: 1, uf: 'ES' },
+    ]);
+    assert.equal(proprio.statusCode, 201);
+    const loteProprio = proprio.json<{ id: string }>().id;
+    for (const acao of ['aprovacao', 'rejeicao'] as const) {
+      const resposta = await decidir(PEDE_E_APROVA, loteProprio, acao);
+      assert.equal(resposta.statusCode, 403, acao);
+      assert.equal(erro(resposta), 'acao_sobre_si_mesmo');
+    }
+    assert.equal((await decidir(PEDE_E_APROVA, loteProprio, 'cancelamento')).statusCode, 204);
+    lotes.push({ id: loteProprio, decisao: 'cancelada' });
+
+    const aprovacao = await decidir(SO_APROVA, criado.id, 'aprovacao');
+    assert.equal(aprovacao.statusCode, 200);
+    const aprovado = aprovacao.json<{
+      regrasAfetadas: number;
+      inicioEfetivo: string;
+      regras: {
+        uf: string | null;
+        componente: string;
+        valor: number;
+        regraOrigemId: string | null;
+      }[];
+    }>();
+    assert.equal(aprovado.regrasAfetadas, 2);
+    lotes.push({ id: criado.id, decisao: 'aprovada' });
+    assert.deepEqual(
+      aprovado.regras.map((r) => [r.uf, r.componente, r.valor, r.regraOrigemId]),
+      [
+        [null, 'minimo', 5000, aDefinir.id],
+        ['RJ', 'base', 12345, null],
+      ],
+    );
+    // A regra "a definir" foi encerrada no instante em que a definida começou.
+    const nacional = await regrasDoEscopo('mecanica', 'bateria', 'minimo', null);
+    const anterior = nacional.find((r) => r.id === aDefinir.id);
+    const nova = nacional.find((r) => r.definicao_id === criado.id);
+    assert.ok(anterior !== undefined && nova !== undefined);
+    assert.equal(anterior.fim_vigencia?.toISOString(), aprovado.inicioEfetivo);
+    assert.equal(nova.inicio_vigencia.toISOString(), aprovado.inicioEfetivo);
+    assert.equal(nova.situacao, 'definido');
+
+    const deNovo = await decidir(APROVA_2, criado.id, 'aprovacao');
+    assert.equal(deNovo.statusCode, 409);
+    assert.equal(erro(deNovo), 'ja_decidido');
+  });
+
+  test('recusas do banco: já definida (SC028), lote aberto (SC024) e itens inválidos (422)', async () => {
+    const antes = await totalLotes();
+    const jaDefinida = await pedir(SO_SOLICITA, [
+      { tipoParceiro: 'mecanica', servico: 'bateria', componente: 'base', valor: 1, uf: 'RJ' },
+    ]);
+    assert.equal(jaDefinida.statusCode, 409);
+    assert.equal(erro(jaDefinida), 'regra_ja_definida');
+    // SC está no lote D4 da semente, em aberto (região sul, nao_comparecimento).
+    const emAberto = await pedir(SO_SOLICITA, [
+      {
+        tipoParceiro: 'mecanica',
+        servico: 'combustivel',
+        componente: 'nao_comparecimento',
+        valor: 1,
+        uf: 'SC',
+      },
+    ]);
+    assert.equal(emAberto.statusCode, 409);
+    assert.equal(erro(emAberto), 'pedido_em_aberto');
+    const leve = { tipoParceiro: 'guincho', servico: 'guincho_leve', componente: 'base' };
+    for (const itens of [
+      // Combinação fora da carga (combinação nova só por migração).
+      [{ tipoParceiro: 'guincho', servico: 'pneu', componente: 'base', valor: 1, uf: 'ES' }],
+      // A região sul inclui PR, repetido no segundo item: escopo duplicado.
+      [
+        { ...leve, valor: 1, regiao: 'sul' },
+        { ...leve, valor: 2, uf: 'PR' },
+      ],
+      // Região que não existe no banco.
+      [{ ...leve, valor: 1, regiao: 'oeste' }],
+    ]) {
+      const resposta = await pedir(SO_SOLICITA, itens);
+      assert.equal(resposta.statusCode, 422, JSON.stringify(itens));
+      assert.equal(erro(resposta), 'dados_invalidos');
+    }
+    assert.equal(await totalLotes(), antes, 'nenhum lote gravado');
+  });
+
+  test('rejeitar e cancelar; quem só solicita não cancela lote alheio', async () => {
+    const leve = { tipoParceiro: 'guincho', servico: 'guincho_leve', uf: 'ES', valor: 1 };
+    const pedido = await pedir(PEDE_E_APROVA, [{ ...leve, componente: 'base' }]);
+    assert.equal(pedido.statusCode, 201);
+    const lote = pedido.json<{ id: string }>().id;
+    // 05 tem solicitar_reajuste_taxa (passa pela API), mas não pediu o lote nem aprova: SC016.
+    const alheio = await decidir(SO_SOLICITA, lote, 'cancelamento');
+    assert.equal(alheio.statusCode, 403);
+    assert.equal(erro(alheio), 'acesso_negado');
+    assert.equal((await decidir(APROVA_2, lote, 'rejeicao')).statusCode, 204);
+    lotes.push({ id: lote, decisao: 'rejeitada' });
+    const deNovo = await decidir(APROVA_2, lote, 'rejeicao');
+    assert.equal(deNovo.statusCode, 409);
+    assert.equal(erro(deNovo), 'ja_decidido');
+
+    const outro = await pedir(SO_SOLICITA, [{ ...leve, componente: 'minimo' }]);
+    assert.equal(outro.statusCode, 201);
+    const outroId = outro.json<{ id: string }>().id;
+    assert.equal((await decidir(SO_SOLICITA, outroId, 'cancelamento')).statusCode, 204);
+    lotes.push({ id: outroId, decisao: 'cancelada' });
+    const cancelado = await chamar(SO_SOLICITA, 'GET', `/central/definicoes/${outroId}`);
+    assert.equal(cancelado.json<{ situacao: string }>().situacao, 'cancelado');
+    const inexistente = await decidir(SO_APROVA, id(1), 'rejeicao');
+    assert.equal(inexistente.statusCode, 404);
+  });
+
+  test('desempenho: aprovar um lote perto de 500 regras (55 itens, 469 regras)', async (t) => {
+    // A API conta 9 UFs por região no pior caso: nenhuma região do banco pode passar disso.
+    const maior = await pools().central.query<{ n: number }>(
+      'SELECT max(n)::int AS n FROM (SELECT count(*) AS n FROM regiao_uf GROUP BY regiao_codigo) x',
+      [],
+    );
+    assert.equal(maior.rows[0]?.n, UFS_POR_REGIAO_PIOR_CASO);
+
+    const combinacoes = [
+      ['guincho', 'guincho_leve'],
+      ['guincho', 'guincho_pesado'],
+      ['mecanica', 'mecanica_movel'],
+      ['mecanica', 'bateria'],
+      ['mecanica', 'pneu'],
+      ['mecanica', 'combustivel'],
+      ['chaveiro', 'chaveiro'],
+    ] as const;
+    const componentes = [
+      ['base', 10000],
+      ['por_km', 300],
+      ['minimo', 5000],
+      ['cancelamento', 2000],
+      ['nao_comparecimento', 1500],
+      ['comissao_plataforma', 1500],
+    ] as const;
+    const todos = combinacoes.flatMap(([tipoParceiro, servico]) =>
+      componentes.map(([componente, valor]) => ({
+        tipoParceiro,
+        servico,
+        componente,
+        valor,
+        ...(componente === 'cancelamento' ? { unidade: 'centavos' } : {}),
+      })),
+    );
+    // 42 no Nordeste (9 UFs = 378 regras) e 13 no Norte (7 UFs = 91): 55 itens e 469 regras;
+    // no pior caso da API, 55 × 9 = 495, dentro do teto de 500.
+    const itens = [
+      ...todos.map((item) => ({ ...item, regiao: 'nordeste' })),
+      ...todos.slice(0, 13).map((item) => ({ ...item, regiao: 'norte' })),
+    ];
+    const pedido = await pedir(SO_SOLICITA, itens);
+    assert.equal(pedido.statusCode, 201, pedido.body);
+    const criado = pedido.json<{ id: string; itens: number }>();
+    assert.equal(criado.itens, 469);
+
+    const inicio = performance.now();
+    const aprovacao = await decidir(SO_APROVA, criado.id, 'aprovacao');
+    const duracaoMs = performance.now() - inicio;
+    assert.equal(aprovacao.statusCode, 200, aprovacao.body);
+    assert.equal(aprovacao.json<{ regrasAfetadas: number }>().regrasAfetadas, 469);
+    lotes.push({ id: criado.id, decisao: 'aprovada' });
+    // Medida citada no relatório da etapa 6b; o teto foi escolhido para ficar abaixo de ~2 s.
+    t.diagnostic(`aprovação de 469 regras: ${duracaoMs.toFixed(0)} ms`);
+    assert.ok(duracaoMs < 2000, `aprovação levou ${duracaoMs.toFixed(0)} ms (> 2 s)`);
+  });
+
+  test('auditoria: um evento por pedido e por decisão, pela Central, sem e-mail', async (t) => {
+    const pool = migrator();
+    if (pool === undefined) {
+      t.skip('SAFETYCAR_MIGRATOR_PASSWORD ausente no .env');
+      return;
+    }
+    const eventos = async (entidadeId: string) =>
+      (
+        await pool.query<{ acao: string; papel: string; ator: string; motivo: string | null }>(
+          `SELECT acao, papel_bd AS papel, ator_usuario_id AS ator, depois ->> 'motivo' AS motivo
+             FROM auditoria
+            WHERE entidade = 'definicao_taxa' AND entidade_id = $1 AND acao LIKE 'central\\_%'
+            ORDER BY criado_em, id`,
+          [entidadeId],
+        )
+      ).rows;
+    assert.equal(lotes.length, 5, 'os lotes desta seção foram registrados');
+    for (const lote of lotes) {
+      const linhas = await eventos(lote.id);
+      // Nomes da 0017 (linhas 464, 536, 565 e 593): central_definicao_taxa_<ação no feminino>.
+      assert.deepEqual(
+        linhas.map((l) => l.acao),
+        ['central_definicao_taxa_solicitada', `central_definicao_taxa_${lote.decisao}`],
+        lote.id,
+      );
+      for (const linha of linhas) {
+        assert.equal(linha.papel, 'safetycar_central');
+        assert.equal(linha.motivo, MOTIVO);
+        // O ator é um operador da semente (ids de dois dígitos).
+        assert.match(linha.ator, /^00000000-0000-4000-8000-0000000a0a\d{2}$/);
+      }
+    }
+    // As recusas (403, 409, 422) não gravaram evento: só os lotes acima têm central_definicao_*.
+    const lotesComEvento = await pool.query<{ total: string }>(
+      `SELECT count(DISTINCT entidade_id) AS total FROM auditoria
+        WHERE acao LIKE 'central\\_definicao\\_taxa\\_%' AND papel_bd = 'safetycar_central'`,
+      [],
+    );
+    assert.equal(lotesComEvento.rows[0]?.total, String(lotes.length));
     const comEmail = await pool.query<{ total: string }>(
       `SELECT count(*) AS total FROM auditoria a WHERE to_jsonb(a)::text ILIKE '%exemplo.invalid%'`,
       [],

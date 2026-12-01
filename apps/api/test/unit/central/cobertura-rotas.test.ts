@@ -6,6 +6,8 @@ import { after, before, test } from 'node:test';
 
 import type { FastifyInstance } from 'fastify';
 
+import { criarLimites } from '../../../src/central/limite.ts';
+
 import {
   BancoCentralFalso,
   type Chaves,
@@ -34,8 +36,19 @@ const SO_SESSAO = new Set([
  * - POST /central/reajustes/simulacao: só leitura (função STABLE), POST por levar corpo. Exige
  *   solicitar_reajuste_taxa ou aprovar_reajuste_taxa (403 sem elas) e consome o limite de
  *   leitura, não o de escrita (etapa 6a).
+ * - POST /central/definicoes/simulacao: idem, para a definição da primeira tarifa (etapa 6b).
  */
-const ESCRITA_SEM_OTP = new Set(['POST /central/sessao', 'POST /central/reajustes/simulacao']);
+const ESCRITA_SEM_OTP = new Set([
+  'POST /central/sessao',
+  'POST /central/reajustes/simulacao',
+  'POST /central/definicoes/simulacao',
+]);
+
+/**
+ * Únicas rotas com corpo de até 32 KiB (lote de definição, etapa 6b). Todas as outras ficam no
+ * limite de 8 KiB do módulo. Acrescentar uma rota aqui também é decisão de revisão.
+ */
+const CORPO_32_KIB = new Set(['POST /central/definicoes', 'POST /central/definicoes/simulacao']);
 
 const SUB_SEM_PERMISSAO = uuidTeste(0x5a1);
 const SUB_TODAS = uuidTeste(0x5a2);
@@ -52,6 +65,8 @@ after(async () => {
 interface RotaRegistrada {
   metodo: string;
   url: string;
+  /** config.limiteCentral declarado na rota, se houver. */
+  limiteCentral: unknown;
 }
 
 /** App da Central com o registro de todas as rotas que o Fastify montar. */
@@ -74,13 +89,23 @@ async function montarComRotas() {
       ],
     ]),
   );
-  const { app } = montarAppCentral({ chaves, banco });
+  // Limites folgados: este teste faz dezenas de chamadas negadas (401/403) seguidas, e o limite
+  // por IP (30 por minuto) as transformaria em 429. Os limites têm testes próprios.
+  const limites = criarLimites(Date.now, {
+    leituraPorMinuto: 10_000,
+    escritaPorMinuto: 10_000,
+    falhasPorMinuto: 10_000,
+  });
+  const { app } = montarAppCentral({ chaves, banco, limites });
   apps.push(app);
   const rotas: RotaRegistrada[] = [];
   // Antes do ready: o hook vale para as rotas que o plugin da Central registrar ao carregar.
   app.addHook('onRoute', (opcoes) => {
     const metodos = Array.isArray(opcoes.method) ? opcoes.method : [opcoes.method];
-    for (const metodo of metodos) rotas.push({ metodo, url: opcoes.url });
+    const config = opcoes.config as { limiteCentral?: unknown } | undefined;
+    for (const metodo of metodos) {
+      rotas.push({ metodo, url: opcoes.url, limiteCentral: config?.limiteCentral });
+    }
   });
   await app.ready();
   const daCentral = rotas.filter((r) => r.url.startsWith('/central/') && r.metodo !== 'HEAD');
@@ -129,6 +154,14 @@ test('as rotas da Central foram encontradas (o registro funciona)', async () => 
     'POST /central/reajustes/:id/aprovacao',
     'POST /central/reajustes/:id/rejeicao',
     'POST /central/reajustes/:id/cancelamento',
+    'GET /central/definicoes',
+    'GET /central/definicoes/:id',
+    'POST /central/definicoes',
+    'POST /central/definicoes/simulacao',
+    'GET /central/definicoes/:id/simulacao',
+    'POST /central/definicoes/:id/aprovacao',
+    'POST /central/definicoes/:id/rejeicao',
+    'POST /central/definicoes/:id/cancelamento',
   ]) {
     assert.ok(chaves.has(esperada), `rota não encontrada: ${esperada}`);
   }
@@ -137,6 +170,77 @@ test('as rotas da Central foram encontradas (o registro funciona)', async () => 
   }
   for (const semOtp of ESCRITA_SEM_OTP) {
     assert.ok(chaves.has(semOtp), `ESCRITA_SEM_OTP cita uma rota que não existe: ${semOtp}`);
+  }
+  for (const grande of CORPO_32_KIB) {
+    assert.ok(chaves.has(grande), `CORPO_32_KIB cita uma rota que não existe: ${grande}`);
+  }
+});
+
+test('fora do GET, só rotas de ESCRITA_SEM_OTP podem declarar limiteCentral "leitura"', async () => {
+  const { rotas } = await montarComRotas();
+  const declaradas = rotas.filter((r) => r.metodo !== 'GET' && r.limiteCentral === 'leitura');
+  assert.ok(declaradas.length >= 2, 'as simulações declaram o limite de leitura');
+  for (const rota of declaradas) {
+    const chave = `${rota.metodo} ${rota.url}`;
+    assert.ok(
+      ESCRITA_SEM_OTP.has(chave),
+      `${chave} declara o limite de leitura sem estar em ESCRITA_SEM_OTP (escaparia das 20 escritas por minuto)`,
+    );
+  }
+  // O valor só pode ser um dos dois limites que existem.
+  for (const rota of rotas) {
+    assert.ok(
+      rota.limiteCentral === undefined ||
+        rota.limiteCentral === 'leitura' ||
+        rota.limiteCentral === 'escrita',
+      `${rota.metodo} ${rota.url}: limiteCentral desconhecido`,
+    );
+  }
+});
+
+/** Corpo JSON de `bytes` bytes (ASCII), válido como JSON. */
+const corpoDe = (bytes: number) => {
+  const envelope = '{"preenchimento":""}';
+  return `{"preenchimento":"${'a'.repeat(bytes - envelope.length)}"}`;
+};
+
+test('corpo de 20 KiB: passa só nas rotas de CORPO_32_KIB; nas outras, 413', async () => {
+  const { app, rotas } = await montarComRotas();
+  const comCorpo = rotas.filter((r) => r.metodo !== 'GET');
+  const corpo = corpoDe(20 * 1024);
+  assert.equal(Buffer.byteLength(corpo), 20 * 1024);
+  for (const rota of comCorpo) {
+    const chave = `${rota.metodo} ${rota.url}`;
+    const resposta = await app.inject({
+      method: rota.metodo as 'POST' | 'PUT',
+      url: concreto(rota.url),
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${await tokenCentral(chaves, SUB_TODAS)}`,
+      },
+      payload: corpo,
+    });
+    if (CORPO_32_KIB.has(chave)) {
+      assert.notEqual(resposta.statusCode, 413, `${chave} deveria aceitar 20 KiB`);
+      // Chegou ao handler: o corpo de preenchimento não é um lote válido.
+      assert.equal(resposta.statusCode, 400, chave);
+    } else {
+      assert.equal(resposta.statusCode, 413, `${chave} deveria recusar 20 KiB`);
+    }
+  }
+});
+
+test('acima de 32 KiB, 413 também nas rotas de CORPO_32_KIB', async () => {
+  const { app } = await montarComRotas();
+  for (const chave of CORPO_32_KIB) {
+    const [metodo, url] = chave.split(' ') as ['POST', string];
+    const resposta = await app.inject({
+      method: metodo,
+      url,
+      headers: { 'content-type': 'application/json' },
+      payload: corpoDe(32 * 1024 + 1),
+    });
+    assert.equal(resposta.statusCode, 413, chave);
   }
 });
 

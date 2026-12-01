@@ -21,6 +21,13 @@
 -- As escritas de reajuste (6a) rodam depois das da etapa 5, sobre chaveiro × bateria; o lote 3
 -- (em aberto, chaveiro × pneu) não é decidido por elas.
 --
+-- Definições da primeira tarifa (etapa 6b), pelas funções da 0017, em mecanica × combustivel no
+-- Sul (combinação da carga 0012, com as regras nacionais "a definir"). Em ordem: D1 aprovado por
+-- 06 (PR, base), D2 rejeitado por 06 (PR, minimo), D3 cancelado por 05 (PR, por_km) e D4 em
+-- aberto (região sul, nao_comparecimento: 3 itens). As escritas de definição da integração usam
+-- mecanica × bateria (RJ), guincho × guincho_leve (ES) e, no teste de desempenho, só UFs do
+-- Nordeste e do Norte: nenhuma colide com estes lotes nem com os reajustes.
+--
 -- Reajustes (etapa 4, leituras), sobre duas regras fictícias de chaveiro × pneu (nacional e SP),
 -- fora da carga inicial da 0012, como no teste 18 do banco. Criados pelas funções da Central, na
 -- ordem: 1) +10% aprovado por 06; 2) +5% cancelado por 05; 3) -3% em aberto.
@@ -98,3 +105,23 @@ SELECT cancelar_reajuste_taxa('00000000-0000-4000-8000-0000000a0a05',
 -- 3) -3%, em aberto.
 SELECT solicitar_reajuste_taxa('00000000-0000-4000-8000-0000000a0a05', -3, '{chaveiro}', '{pneu}', NULL, NULL,
                                true, '{base}', false, '[TESTE] lote em aberto');
+
+-- Etapa 6b: lotes de definição da primeira tarifa (ver o cabeçalho).
+SELECT aprovar_definicao_taxa('00000000-0000-4000-8000-0000000a0a06',
+         solicitar_definicao_taxa('00000000-0000-4000-8000-0000000a0a05',
+           '[{"tipo_parceiro":"mecanica","servico":"combustivel","componente":"base","valor":8000,"uf":"PR"}]',
+           '[TESTE] definição aprovada'),
+         '[TESTE] aprovada');
+SELECT rejeitar_definicao_taxa('00000000-0000-4000-8000-0000000a0a06',
+         solicitar_definicao_taxa('00000000-0000-4000-8000-0000000a0a05',
+           '[{"tipo_parceiro":"mecanica","servico":"combustivel","componente":"minimo","valor":3000,"uf":"PR"}]',
+           '[TESTE] definição rejeitada'),
+         '[TESTE] rejeitada');
+SELECT cancelar_definicao_taxa('00000000-0000-4000-8000-0000000a0a05',
+         solicitar_definicao_taxa('00000000-0000-4000-8000-0000000a0a05',
+           '[{"tipo_parceiro":"mecanica","servico":"combustivel","componente":"por_km","valor":250,"uf":"PR"}]',
+           '[TESTE] definição cancelada'),
+         '[TESTE] cancelada');
+SELECT solicitar_definicao_taxa('00000000-0000-4000-8000-0000000a0a05',
+         '[{"tipo_parceiro":"mecanica","servico":"combustivel","componente":"nao_comparecimento","valor":1500,"regiao":"sul"}]',
+         '[TESTE] definição em aberto');

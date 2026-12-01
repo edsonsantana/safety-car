@@ -2,6 +2,7 @@ import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
 import { ErroApi } from '../../erros.ts';
+import { MAXIMO_ITENS_DEFINICAO, MAXIMO_REGRAS_DEFINICAO, regrasNoPiorCaso } from '../definicao.ts';
 import { SITUACOES_REAJUSTE } from '../leituras.ts';
 
 /** Limites da paginação das leituras da Central. */
@@ -183,6 +184,97 @@ export const esquemaPedidoReajuste = z.strictObject({
 
 /** Corpo das decisões (aprovação, rejeição, cancelamento): só o motivo. */
 export const esquemaDecisao = esquemaMotivo;
+
+// ---------------------------------------------------------------------------------------------
+// Definição da primeira tarifa (etapa 6b)
+// ---------------------------------------------------------------------------------------------
+
+/** Unidades de regra_taxa (CHECK da 0010). */
+export const UNIDADES_TAXA = ['centavos', 'centavos_por_km', 'pontos_base'] as const;
+
+/** Unidade que cada componente aceita; o cancelamento exige a unidade explícita (0017). */
+const UNIDADES_DO_COMPONENTE: Readonly<
+  Record<(typeof COMPONENTES_TAXA)[number], readonly string[]>
+> = {
+  base: ['centavos'],
+  minimo: ['centavos'],
+  nao_comparecimento: ['centavos'],
+  por_km: ['centavos_por_km'],
+  cancelamento: ['centavos', 'pontos_base'],
+  comissao_plataforma: ['pontos_base'],
+};
+
+/** Unidade efetiva do item: a informada ou a única que o componente aceita. */
+const unidadeEfetiva = (item: {
+  componente: (typeof COMPONENTES_TAXA)[number];
+  unidade?: string | undefined;
+}) => {
+  const aceitas = UNIDADES_DO_COMPONENTE[item.componente];
+  return item.unidade ?? (aceitas.length === 1 ? aceitas[0] : undefined);
+};
+
+/**
+ * Valor do item: inteiro SEGURO de 0 a 10^12, na unidade (centavos, centavos/km ou pontos-base).
+ * Número com fração (10.5), negativo, acima do teto ou fora do inteiro seguro (1e400 vira
+ * Infinity no JSON.parse) é recusado: o banco só recebe inteiros, sem float.
+ */
+const valorTaxa = z
+  .number()
+  .int()
+  .min(0)
+  .max(1_000_000_000_000)
+  .refine((valor) => Number.isSafeInteger(valor));
+
+/**
+ * Item da definição: exatamente um alvo (uf, regiao ou nacional: true), unidade compatível com o
+ * componente e pontos-base até 10000. A UF e a região são conferidas só no formato: quem diz se
+ * existem é o banco (a API não copia as tabelas de UF e de região).
+ */
+const itemDefinicao = z
+  .strictObject({
+    tipoParceiro: codigoPermissao,
+    servico: codigoPermissao,
+    componente: z.enum(COMPONENTES_TAXA),
+    unidade: z.enum(UNIDADES_TAXA).optional(),
+    valor: valorTaxa,
+    uf: z
+      .string()
+      .regex(/^[A-Z]{2}$/)
+      .optional(),
+    regiao: codigoPermissao.optional(),
+    nacional: z.literal(true).optional(),
+  })
+  .refine(
+    (item) =>
+      Number(item.uf !== undefined) +
+        Number(item.regiao !== undefined) +
+        Number(item.nacional !== undefined) ===
+      1,
+  )
+  .refine((item) => {
+    const unidade = unidadeEfetiva(item);
+    return unidade !== undefined && UNIDADES_DO_COMPONENTE[item.componente].includes(unidade);
+  })
+  .refine((item) => unidadeEfetiva(item) !== 'pontos_base' || item.valor <= 10_000);
+
+/**
+ * Itens do lote: de 1 a 100 e, no pior caso (região = 9 UFs), até 500 regras. Mesmos tetos na
+ * solicitação e na simulação.
+ */
+const itensDefinicao = z
+  .array(itemDefinicao)
+  .min(1)
+  .max(MAXIMO_ITENS_DEFINICAO)
+  .refine((itens) => regrasNoPiorCaso(itens) <= MAXIMO_REGRAS_DEFINICAO);
+
+/** Corpo da simulação: POST /central/definicoes/simulacao. */
+export const esquemaSimulacaoDefinicao = z.strictObject({ itens: itensDefinicao });
+
+/** Corpo do pedido: POST /central/definicoes. */
+export const esquemaPedidoDefinicao = z.strictObject({ itens: itensDefinicao, motivo });
+
+/** Filtros da lista de definições: os mesmos da lista de reajustes. */
+export const esquemaFiltroDefinicoes = esquemaFiltroReajustes;
 
 /** Corpo de escrita fora de application/json. */
 export function tipoNaoSuportado(): ErroApi {

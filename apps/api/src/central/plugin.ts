@@ -6,6 +6,7 @@ import { exigeSessaoCentral, limiteExcedido } from './acesso.ts';
 import type { BancoCentral } from './banco.ts';
 import { erroApiDe, ErroFuncaoBanco, traduzir } from './erros.ts';
 import { criarLimites, criarPseudonimo, type Limites } from './limite.ts';
+import { rotasDefinicoes } from './rotas/definicoes.ts';
 import { rotaEu } from './rotas/eu.ts';
 import { rotasEscritasReajustes } from './rotas/escritas-reajustes.ts';
 import { LIMITE_CORPO_ESCRITA, rotasEscritasUsuarios } from './rotas/escritas-usuarios.ts';
@@ -121,6 +122,7 @@ export function registrarCentral(app: FastifyInstance, opcoes: OpcoesCentral): v
       rotasEscritasUsuarios(escopo, recursos);
       rotasReajustes(escopo, recursos);
       rotasEscritasReajustes(escopo, recursos);
+      rotasDefinicoes(escopo, recursos);
       pronto();
     },
     { prefix: '/central' },
