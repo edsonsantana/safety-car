@@ -13,6 +13,13 @@ import { construirApp } from '../src/app.ts';
 import { criarVerificadorKeycloak, type VerificadorToken } from '../src/autenticacao.ts';
 import type { BancoCentral, PermissaoVigente } from '../src/central/banco.ts';
 import type {
+  AlteracaoDetalhe,
+  EntradaValor,
+  FiltroAlteracoes,
+  ParametroVigente,
+  VersaoParametro,
+} from '../src/central/parametros.ts';
+import type {
   DefinicaoDetalhe,
   FiltroDefinicoes,
   ItemDefinicao,
@@ -136,6 +143,8 @@ export const ID_CONCESSAO_FALSA = uuidTeste(0xc0c);
 export const ID_REVOGACAO_FALSA = uuidTeste(0xc0d);
 export const ID_REAJUSTE_FALSO = uuidTeste(0xc0e);
 export const ID_DEFINICAO_FALSA = uuidTeste(0xc0f);
+export const ID_ALTERACAO_FALSA = uuidTeste(0xc10);
+export const ID_VALOR_FALSO = uuidTeste(0xc11);
 
 export const corpoErro = (resposta: { body: string }) =>
   (JSON.parse(resposta.body) as { erro: { codigo: string; mensagem: string } }).erro;
@@ -426,6 +435,81 @@ export class BancoCentralFalso implements BancoCentral {
 
   definicao(id: string) {
     return this.#ler('definicao', () => this.definicoesCadastradas.find((d) => d.id === id));
+  }
+
+  // --- Parâmetros (etapa 6c) ---
+
+  /** Parâmetros para a lista (GET /central/parametros). */
+  parametros: ParametroVigente[] = [];
+  /** Histórico por chave; chave ausente = parâmetro desconhecido (404). */
+  historicos = new Map<string, VersaoParametro[]>();
+  /** Pedidos de alteração para as leituras. */
+  alteracoesCadastradas: AlteracaoDetalhe[] = [];
+
+  listarParametros() {
+    return this.#ler('listarParametros', () => this.parametros);
+  }
+
+  historicoParametro(chave: string, paginacao: Paginacao) {
+    return this.#ler('historicoParametro', () => {
+      const versoes = this.historicos.get(chave);
+      return versoes === undefined ? undefined : paginar(versoes, paginacao);
+    });
+  }
+
+  listarAlteracoes(filtro: FiltroAlteracoes) {
+    return this.#ler('listarAlteracoes', () =>
+      paginar(
+        this.alteracoesCadastradas
+          .filter((a) => filtro.situacao === undefined || a.situacao === filtro.situacao)
+          .filter((a) => filtro.chave === undefined || a.chave === filtro.chave)
+          .map((a) => resumo(a, ['motivo', 'referenciaAlinhamento', 'motivoDecisao'])),
+        filtro,
+      ),
+    );
+  }
+
+  alteracao(id: string) {
+    return this.#ler('alteracao', () => this.alteracoesCadastradas.find((a) => a.id === id));
+  }
+
+  alterarParametro(entrada: EntradaValor) {
+    return this.#escrever('alterarParametro', entrada, {
+      chave: entrada.chave,
+      valor: entrada.valor,
+      valorAnterior: '30',
+      inicioVigencia: '2026-12-01T12:00:00.000Z',
+      valorId: ID_VALOR_FALSO,
+    });
+  }
+
+  solicitarAlteracao(entrada: EntradaValor) {
+    return this.#escrever('solicitarAlteracao', entrada, {
+      id: ID_ALTERACAO_FALSA,
+      chave: entrada.chave,
+      valorNovo: entrada.valor,
+      valorNaCriacao: '20',
+      situacao: 'solicitado' as const,
+    });
+  }
+
+  aprovarAlteracao(entrada: DecisaoEntrada) {
+    return this.#escrever('aprovarAlteracao', entrada, {
+      id: entrada.id,
+      chave: 'limite_variacao_reajuste',
+      valor: '25',
+      valorAnterior: '20',
+      inicioVigencia: '2026-12-01T12:00:00.000Z',
+      valorId: ID_VALOR_FALSO,
+    });
+  }
+
+  rejeitarAlteracao(entrada: DecisaoEntrada) {
+    return this.#escrever('rejeitarAlteracao', entrada, undefined);
+  }
+
+  cancelarAlteracao(entrada: DecisaoEntrada) {
+    return this.#escrever('cancelarAlteracao', entrada, undefined);
   }
 
   /** Entradas das simulações (não são escritas). */

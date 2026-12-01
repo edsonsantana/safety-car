@@ -276,6 +276,65 @@ export const esquemaPedidoDefinicao = z.strictObject({ itens: itensDefinicao, mo
 /** Filtros da lista de definições: os mesmos da lista de reajustes. */
 export const esquemaFiltroDefinicoes = esquemaFiltroReajustes;
 
+// ---------------------------------------------------------------------------------------------
+// Parâmetros (etapa 6c)
+// ---------------------------------------------------------------------------------------------
+
+/** Chave de parâmetro, no formato do CHECK de parametro (0018). */
+const chaveParametro = z.string().regex(/^[a-z][a-z0-9_]{0,62}$/);
+
+/** :chave da rota. Chave no formato, mas desconhecida, vira 404 depois da permissão. */
+export const esquemaChave = z.strictObject({ chave: chaveParametro });
+
+/** Valor de parâmetro em texto decimal: sinal opcional, até 9 dígitos e até 6 casas. */
+export const VALOR_PARAMETRO_TEXTO = /^-?\d{1,9}(\.\d{1,6})?$/;
+
+/**
+ * Valor do parâmetro: TEXTO decimal ("20", "20.5", "-1") ou número JSON INTEIRO seguro (20).
+ * Número JSON com fração (20.5) é recusado: nunca há float no caminho até o banco, que recebe o
+ * texto como $n::numeric. "1e2" em texto é recusado pelo formato; já o NÚMERO 1e2 do JSON chega
+ * aqui como 100 (o JSON.parse o converte) e é aceito como o inteiro 100.
+ * Tipo, mínimo, máximo e casas decimais são do catálogo: quem decide é o banco (SC026).
+ */
+const valorParametro = z
+  .union([
+    z.string().regex(VALOR_PARAMETRO_TEXTO),
+    z
+      .number()
+      .int()
+      .refine((valor) => Number.isSafeInteger(valor)),
+  ])
+  .transform((valor) => (typeof valor === 'number' ? String(valor) : valor));
+
+/** Referência ao documento de alinhamento: texto curto, sem quebra de linha. */
+const referenciaAlinhamento = textoCurto(200);
+
+/** Corpo do PUT /central/parametros/:chave (parâmetro comum). */
+export const esquemaAlteracaoDireta = z.strictObject({
+  valor: valorParametro,
+  motivo,
+  referenciaAlinhamento: referenciaAlinhamento.optional(),
+});
+
+/** Corpo do POST /central/parametro-alteracoes (parâmetro sensível). */
+export const esquemaPedidoParametro = z.strictObject({
+  chave: chaveParametro,
+  valor: valorParametro,
+  motivo,
+  referenciaAlinhamento: referenciaAlinhamento.optional(),
+});
+
+/** ?pagina, ?limite, ?situacao, ?chave e o período [de, ate) sobre solicitado_em. */
+export const esquemaFiltroAlteracoes = z
+  .strictObject({
+    ...paginacao,
+    situacao: z.enum(SITUACOES_REAJUSTE).optional(),
+    chave: chaveParametro.optional(),
+    de: instante.optional(),
+    ate: instante.optional(),
+  })
+  .refine((f) => f.de === undefined || f.ate === undefined || Date.parse(f.de) < Date.parse(f.ate));
+
 /** Corpo de escrita fora de application/json. */
 export function tipoNaoSuportado(): ErroApi {
   return new ErroApi(415, 'tipo_nao_suportado', 'Envie o corpo como application/json.');

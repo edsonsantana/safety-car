@@ -162,6 +162,15 @@ test('as rotas da Central foram encontradas (o registro funciona)', async () => 
     'POST /central/definicoes/:id/aprovacao',
     'POST /central/definicoes/:id/rejeicao',
     'POST /central/definicoes/:id/cancelamento',
+    'GET /central/parametros',
+    'GET /central/parametros/:chave/historico',
+    'GET /central/parametro-alteracoes',
+    'GET /central/parametro-alteracoes/:id',
+    'PUT /central/parametros/:chave',
+    'POST /central/parametro-alteracoes',
+    'POST /central/parametro-alteracoes/:id/aprovacao',
+    'POST /central/parametro-alteracoes/:id/rejeicao',
+    'POST /central/parametro-alteracoes/:id/cancelamento',
   ]) {
     assert.ok(chaves.has(esperada), `rota não encontrada: ${esperada}`);
   }
@@ -196,6 +205,31 @@ test('fora do GET, só rotas de ESCRITA_SEM_OTP podem declarar limiteCentral "le
       `${rota.metodo} ${rota.url}: limiteCentral desconhecido`,
     );
   }
+});
+
+test('parâmetros (6c): todas as escritas são ★; nenhuma rota declara limiteCentral', async () => {
+  const { rotas } = await montarComRotas();
+  const deParametros = rotas.filter(
+    (r) =>
+      r.url.startsWith('/central/parametros') || r.url.startsWith('/central/parametro-alteracoes'),
+  );
+  assert.equal(deParametros.length, 9, 'as 9 rotas de parâmetros');
+  for (const rota of deParametros) {
+    const chave = `${rota.metodo} ${rota.url}`;
+    assert.equal(rota.limiteCentral, undefined, `${chave} não deve declarar limiteCentral`);
+    assert.ok(!ESCRITA_SEM_OTP.has(chave), `${chave} não pode ficar sem OTP`);
+    assert.ok(!CORPO_32_KIB.has(chave), `${chave} fica nos 8 KiB`);
+  }
+  // A 6c não mexe nas listas de exceção: continuam as mesmas rotas da 6b.
+  assert.deepEqual([...ESCRITA_SEM_OTP].sort(), [
+    'POST /central/definicoes/simulacao',
+    'POST /central/reajustes/simulacao',
+    'POST /central/sessao',
+  ]);
+  assert.deepEqual([...CORPO_32_KIB].sort(), [
+    'POST /central/definicoes',
+    'POST /central/definicoes/simulacao',
+  ]);
 });
 
 /** Corpo JSON de `bytes` bytes (ASCII), válido como JSON. */

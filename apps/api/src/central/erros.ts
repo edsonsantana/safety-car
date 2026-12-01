@@ -160,6 +160,10 @@ export const JA_E_OPERADOR: Traducao = {
 export const PERMISSAO_INVALIDA: Traducao = DADOS_INVALIDOS;
 /** Lote ou pedido já decidido: a mesma resposta do SC020. */
 export const JA_DECIDIDO: Traducao = traduzirFixo('SC020');
+/** Parâmetro sensível pelo caminho direto, ou comum por pedido: a mesma resposta do SC027. */
+export const CAMINHO_INCORRETO: Traducao = traduzirFixo('SC027');
+/** Valor igual ao vigente (pré-checagem da 6c): a mesma resposta do SC022. */
+export const NADA_A_ALTERAR: Traducao = traduzirFixo('SC022');
 
 function traduzirFixo(sqlstate: string): Traducao {
   const traducao = TRADUCOES[sqlstate];

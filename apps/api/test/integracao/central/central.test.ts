@@ -47,6 +47,10 @@ const ALVO_CADASTRO = 9;
 const APROVA_2 = 10;
 /** Pede e aprova reajuste (6a): prova a recusa de autoaprovação. */
 const PEDE_E_APROVA = 11;
+/** Só administrar_parametros: pede alteração de parâmetro e tenta decidir o próprio pedido (6c). */
+const PARAMETROS_PEDE = 12;
+/** Só administrar_parametros: aprova (6c). */
+const PARAMETROS_APROVA = 13;
 /** Sub que não existe na semente. */
 const SUB_DESCONHECIDO = '00000000-0000-4000-8000-0000000a0bff';
 
@@ -277,7 +281,8 @@ describe('leituras da Central (etapa 4) com o banco real', () => {
     const todos = resposta.json<PaginaJson<{ id: string }>>();
     // Etapa 5: a semente ganhou o operador 08 (alvo das escritas); o 09 só vira operador nas
     // escritas, que rodam depois destas leituras. Etapa 6a: mais os operadores 10 e 11.
-    assert.equal(todos.total, 9, 'operadores 01, 02, 03, 05, 06, 07, 08, 10 e 11');
+    // Etapa 6c: mais os operadores 12 e 13 (administrar_parametros).
+    assert.equal(todos.total, 11, 'operadores 01, 02, 03, 05, 06, 07, 08, 10, 11, 12 e 13');
     assert.deepEqual(
       todos.itens.map((o) => o.id).sort(),
       [
@@ -290,6 +295,8 @@ describe('leituras da Central (etapa 4) com o banco real', () => {
         ALVO,
         APROVA_2,
         PEDE_E_APROVA,
+        PARAMETROS_PEDE,
+        PARAMETROS_APROVA,
       ]
         .map(id)
         .sort(),
@@ -299,7 +306,7 @@ describe('leituras da Central (etapa 4) com o banco real', () => {
 
     // Páginas de 2: juntas reproduzem a lista completa, na mesma ordem, sem repetir nem pular.
     const paginas: string[] = [];
-    for (let pagina = 1; pagina <= 5; pagina += 1) {
+    for (let pagina = 1; pagina <= 6; pagina += 1) {
       const parte = (await get(`/central/usuarios?limite=2&pagina=${String(pagina)}`, ADMIN))
         .resposta;
       paginas.push(...parte.json<PaginaJson<{ id: string }>>().itens.map((o) => o.id));
@@ -310,10 +317,10 @@ describe('leituras da Central (etapa 4) com o banco real', () => {
     );
 
     // Além do fim (inclusive no teto de 10000): itens vazios, mas o total verdadeiro.
-    for (const pagina of [6, 10000]) {
+    for (const pagina of [7, 10000]) {
       const alem = (await get(`/central/usuarios?limite=2&pagina=${String(pagina)}`, ADMIN))
         .resposta;
-      assert.deepEqual(alem.json(), { pagina, limite: 2, total: 9, itens: [] });
+      assert.deepEqual(alem.json(), { pagina, limite: 2, total: 11, itens: [] });
     }
     for (const query of ['limite=101', 'pagina=10001', 'pagina=0']) {
       const invalida = (await get(`/central/usuarios?${query}`, ADMIN)).resposta;
@@ -1618,6 +1625,388 @@ describe('definição da primeira tarifa (etapa 6b) com o banco real', () => {
       [],
     );
     assert.equal(lotesComEvento.rows[0]?.total, String(lotes.length));
+    const comEmail = await pool.query<{ total: string }>(
+      `SELECT count(*) AS total FROM auditoria a WHERE to_jsonb(a)::text ILIKE '%exemplo.invalid%'`,
+      [],
+    );
+    assert.equal(comEmail.rows[0]?.total, '0');
+  });
+});
+
+describe('parâmetros (etapa 6c) com o banco real', () => {
+  const MOTIVO = '[TESTE] motivo fictício do parâmetro';
+  const REFERENCIA = '[TESTE] referência do alinhamento';
+  /** Alterações diretas (id do valor gravado) e pedidos desta seção, para a auditoria. */
+  const diretas: string[] = [];
+  const pedidos: { id: string; situacao: 'aprovado' | 'rejeitado' | 'cancelado' }[] = [];
+
+  type Metodo = 'POST' | 'GET' | 'PUT';
+  const chamar = async (
+    n: number,
+    metodo: Metodo,
+    url: string,
+    corpo?: unknown,
+    bruto?: string,
+  ) => {
+    const { app, log } = montar();
+    const token = await tokenCentral(chaves, sub(n));
+    const resposta = await app.inject({
+      method: metodo,
+      url,
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(metodo === 'GET' ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(metodo === 'GET' ? {} : { payload: bruto ?? JSON.stringify(corpo ?? {}) }),
+    });
+    for (const texto of [MOTIVO, REFERENCIA, '[TESTE]', 'exemplo.invalid']) {
+      assert.ok(!log.texto.includes(texto), `${texto} no log (${url})`);
+    }
+    assert.equal(resposta.headers['cache-control'], 'no-store');
+    return resposta;
+  };
+  const erro = (resposta: { body: string }) => corpoErro(resposta).codigo;
+  const alterar = (n: number, chave: string, valor: unknown) =>
+    chamar(n, 'PUT', `/central/parametros/${chave}`, {
+      valor,
+      motivo: MOTIVO,
+      referenciaAlinhamento: REFERENCIA,
+    });
+  const pedir = (n: number, chave: string, valor: unknown) =>
+    chamar(n, 'POST', '/central/parametro-alteracoes', { chave, valor, motivo: MOTIVO });
+  const decidir = (n: number, id: string, acao: 'aprovacao' | 'rejeicao' | 'cancelamento') =>
+    chamar(n, 'POST', `/central/parametro-alteracoes/${id}/${acao}`, { motivo: MOTIVO });
+
+  interface ParametroJson {
+    chave: string;
+    tipo: string;
+    minimo: string;
+    maximo: string;
+    sensivel: boolean;
+    caminho: string;
+    valor: string | null;
+    pedidoEmAberto: boolean;
+  }
+  const parametro = async (chave: string) => {
+    const resposta = await chamar(PARAMETROS_PEDE, 'GET', '/central/parametros');
+    const item = resposta.json<{ itens: ParametroJson[] }>().itens.find((p) => p.chave === chave);
+    assert.ok(item !== undefined, chave);
+    return item;
+  };
+  /** Total de linhas de histórico e de pedidos (para provar que uma recusa não gravou nada). */
+  const totais = async () => {
+    const { rows } = await pools().central.query<{ valores: string; pedidos: string }>(
+      `SELECT (SELECT count(*) FROM parametro_valor) AS valores,
+              (SELECT count(*) FROM parametro_alteracao) AS pedidos`,
+      [],
+    );
+    return rows[0];
+  };
+
+  test('permissões: lista para parâmetros, solicitar ou aprovar reajuste; o resto, só parâmetros', async () => {
+    const antes = await totais();
+    for (const n of [PARAMETROS_PEDE, SO_SOLICITA, SO_APROVA]) {
+      assert.equal((await chamar(n, 'GET', '/central/parametros')).statusCode, 200, String(n));
+    }
+    for (const n of [ADMIN, SEM_PERMISSAO]) {
+      assert.equal((await chamar(n, 'GET', '/central/parametros')).statusCode, 403, String(n));
+    }
+    const casos: [Metodo, string, unknown][] = [
+      ['GET', '/central/parametros/alerta_documento_dias/historico', undefined],
+      ['GET', '/central/parametro-alteracoes', undefined],
+      ['GET', `/central/parametro-alteracoes/${id(1)}`, undefined],
+      ['PUT', '/central/parametros/alerta_documento_dias', { valor: '50', motivo: MOTIVO }],
+      [
+        'POST',
+        '/central/parametro-alteracoes',
+        { chave: 'limite_variacao_reajuste', valor: '25', motivo: MOTIVO },
+      ],
+      ['POST', `/central/parametro-alteracoes/${id(1)}/aprovacao`, { motivo: MOTIVO }],
+      ['POST', `/central/parametro-alteracoes/${id(1)}/rejeicao`, { motivo: MOTIVO }],
+      ['POST', `/central/parametro-alteracoes/${id(1)}/cancelamento`, { motivo: MOTIVO }],
+    ];
+    for (const n of [SO_SOLICITA, SO_APROVA, ADMIN]) {
+      for (const [metodo, url, corpo] of casos) {
+        const resposta = await chamar(n, metodo, url, corpo);
+        assert.equal(resposta.statusCode, 403, `${String(n)} ${metodo} ${url}`);
+        assert.equal(erro(resposta), 'acesso_negado');
+      }
+    }
+    assert.deepEqual(await totais(), antes, 'nada gravado');
+  });
+
+  test('leituras: catálogo com valores em texto, histórico com motivo e pedidos da semente', async () => {
+    const lista = await chamar(SO_SOLICITA, 'GET', '/central/parametros');
+    const itens = lista.json<{ itens: ParametroJson[] }>().itens;
+    assert.deepEqual(
+      itens.map((p) => [p.chave, p.tipo, p.minimo, p.maximo, p.caminho, p.valor, p.pedidoEmAberto]),
+      [
+        ['alerta_documento_dias', 'dias', '1', '180', 'direto', '45', false],
+        ['limite_variacao_reajuste', 'percentual', '1', '50', 'pedido', '20', false],
+      ],
+    );
+    assert.ok(!/"pedidoId"|"alteracaoId"/.test(lista.body), 'sem o id do pedido na lista');
+
+    const historico = await chamar(
+      PARAMETROS_APROVA,
+      'GET',
+      '/central/parametros/alerta_documento_dias/historico',
+    );
+    assert.equal(historico.statusCode, 200);
+    const versoes = historico.json<{
+      total: number;
+      itens: {
+        valor: string;
+        origem: string;
+        motivo: string;
+        referenciaAlinhamento: string | null;
+        alteradoPor: string | null;
+        inicioVigencia: string;
+        fimVigencia: string | null;
+      }[];
+    }>();
+    assert.equal(versoes.total, 2);
+    const [atual, carga] = versoes.itens;
+    assert.ok(atual !== undefined && carga !== undefined);
+    assert.deepEqual(
+      [atual.valor, atual.origem, atual.motivo, atual.referenciaAlinhamento, atual.alteradoPor],
+      [
+        '45',
+        'central_direta',
+        '[TESTE] alerta mais cedo',
+        '[TESTE] referência fictícia',
+        id(PARAMETROS_PEDE),
+      ],
+    );
+    assert.equal(atual.fimVigencia, null);
+    assert.deepEqual([carga.valor, carga.origem, carga.alteradoPor], ['30', 'migracao', null]);
+    assert.equal(carga.fimVigencia, atual.inicioVigencia, 'a carga terminou quando o 45 começou');
+
+    const lista2 = await chamar(PARAMETROS_PEDE, 'GET', '/central/parametro-alteracoes');
+    const pedidosSemente = lista2.json<{
+      total: number;
+      itens: { id: string; situacao: string; valorNovo: string; valorNaCriacao: string | null }[];
+    }>();
+    assert.equal(pedidosSemente.total, 2);
+    assert.deepEqual(
+      pedidosSemente.itens.map((p) => [p.situacao, p.valorNovo, p.valorNaCriacao]),
+      [
+        ['cancelado', '15', '20'],
+        ['rejeitado', '30', '20'],
+      ],
+    );
+    const rejeitado = pedidosSemente.itens.at(1);
+    assert.ok(rejeitado !== undefined);
+    const detalhe = await chamar(
+      PARAMETROS_PEDE,
+      'GET',
+      `/central/parametro-alteracoes/${rejeitado.id}`,
+    );
+    const d = detalhe.json<{ motivo: string; motivoDecisao: string; decididoPor: string }>();
+    assert.equal(d.motivo, '[TESTE] pedido rejeitado');
+    assert.equal(d.motivoDecisao, '[TESTE] rejeitado');
+    assert.equal(d.decididoPor, id(PARAMETROS_APROVA));
+    const filtrado = await chamar(
+      PARAMETROS_PEDE,
+      'GET',
+      '/central/parametro-alteracoes?situacao=rejeitado&chave=limite_variacao_reajuste',
+    );
+    assert.equal(filtrado.json<{ total: number }>().total, 1);
+
+    const desconhecida = await chamar(
+      PARAMETROS_PEDE,
+      'GET',
+      '/central/parametros/nao_existe/historico',
+    );
+    assert.equal(desconhecida.statusCode, 404);
+    const formato = await chamar(
+      PARAMETROS_PEDE,
+      'GET',
+      '/central/parametros/Nao-Existe/historico',
+    );
+    assert.equal(formato.statusCode, 400);
+    const semPedido = await chamar(
+      PARAMETROS_PEDE,
+      'GET',
+      `/central/parametro-alteracoes/${id(1)}`,
+    );
+    assert.equal(semPedido.statusCode, 404);
+  });
+
+  test('alteração direta (parâmetro comum): valor gravado, numeric comparado no banco, recusas', async () => {
+    const antes = await totais();
+    const resposta = await alterar(PARAMETROS_PEDE, 'alerta_documento_dias', '60');
+    assert.equal(resposta.statusCode, 200);
+    const gravado = resposta.json<{ valor: string; valorAnterior: string; valorId: string }>();
+    assert.deepEqual([gravado.valor, gravado.valorAnterior], ['60', '45']);
+    diretas.push(gravado.valorId);
+    assert.equal((await parametro('alerta_documento_dias')).valor, '60');
+
+    // "60.0" é o mesmo numeric que 60: comparado no SQL, não em JS.
+    const igual = await alterar(PARAMETROS_PEDE, 'alerta_documento_dias', '60.0');
+    assert.equal(igual.statusCode, 422);
+    assert.equal(erro(igual), 'nada_a_alterar');
+    for (const valor of ['181', '0', '1.5', '-1']) {
+      const fora = await alterar(PARAMETROS_PEDE, 'alerta_documento_dias', valor);
+      assert.equal(fora.statusCode, 422, valor);
+      assert.equal(erro(fora), 'valor_fora_da_faixa');
+    }
+    const sensivel = await alterar(PARAMETROS_PEDE, 'limite_variacao_reajuste', '25');
+    assert.equal(sensivel.statusCode, 409);
+    assert.equal(erro(sensivel), 'caminho_incorreto');
+    const desconhecida = await alterar(PARAMETROS_PEDE, 'nao_existe', '1');
+    assert.equal(desconhecida.statusCode, 404);
+    const fracao = await chamar(
+      PARAMETROS_PEDE,
+      'PUT',
+      '/central/parametros/alerta_documento_dias',
+      undefined,
+      `{"valor":60.5,"motivo":"${MOTIVO}"}`,
+    );
+    assert.equal(fracao.statusCode, 400, 'número JSON com fração é float');
+    assert.deepEqual(await totais(), { ...antes, valores: String(Number(antes?.valores) + 1) });
+
+    // O número 1e2 do JSON vira 100 no JSON.parse: é aceito como o inteiro 100.
+    const notacao = await chamar(
+      PARAMETROS_APROVA,
+      'PUT',
+      '/central/parametros/alerta_documento_dias',
+      undefined,
+      `{"valor":1e2,"motivo":"${MOTIVO}"}`,
+    );
+    assert.equal(notacao.statusCode, 200);
+    const cem = notacao.json<{ valor: string; valorId: string }>();
+    assert.equal(cem.valor, '100');
+    diretas.push(cem.valorId);
+  });
+
+  test('pedido (parâmetro sensível): quem pede não decide; aprovado por outro, vale na hora', async () => {
+    const pedido = await pedir(PARAMETROS_PEDE, 'limite_variacao_reajuste', '25.5');
+    assert.equal(pedido.statusCode, 201);
+    const criado = pedido.json<{ id: string; valorNovo: string; valorNaCriacao: string }>();
+    assert.deepEqual([criado.valorNovo, criado.valorNaCriacao], ['25.5', '20']);
+    assert.equal((await parametro('limite_variacao_reajuste')).pedidoEmAberto, true);
+
+    // Autoaprovação sempre recusada (SC017), sem exceção.
+    for (const acao of ['aprovacao', 'rejeicao'] as const) {
+      const proprio = await decidir(PARAMETROS_PEDE, criado.id, acao);
+      assert.equal(proprio.statusCode, 403, acao);
+      assert.equal(erro(proprio), 'acao_sobre_si_mesmo');
+    }
+    const segundo = await pedir(PARAMETROS_APROVA, 'limite_variacao_reajuste', '30');
+    assert.equal(segundo.statusCode, 409);
+    assert.equal(erro(segundo), 'pedido_em_aberto');
+    const comum = await pedir(PARAMETROS_APROVA, 'alerta_documento_dias', '90');
+    assert.equal(comum.statusCode, 409);
+    assert.equal(erro(comum), 'caminho_incorreto');
+
+    const aprovacao = await decidir(PARAMETROS_APROVA, criado.id, 'aprovacao');
+    assert.equal(aprovacao.statusCode, 200);
+    const aprovado = aprovacao.json<{
+      valor: string;
+      valorAnterior: string;
+      inicioVigencia: string;
+    }>();
+    assert.deepEqual([aprovado.valor, aprovado.valorAnterior], ['25.5', '20']);
+    pedidos.push({ id: criado.id, situacao: 'aprovado' });
+    const depois = await parametro('limite_variacao_reajuste');
+    assert.deepEqual([depois.valor, depois.pedidoEmAberto], ['25.5', false]);
+    const deNovo = await decidir(PARAMETROS_APROVA, criado.id, 'aprovacao');
+    assert.equal(deNovo.statusCode, 409);
+    assert.equal(erro(deNovo), 'ja_decidido');
+  });
+
+  test('pedido: valor igual (numeric) e fora da faixa recusados sem gravar', async () => {
+    const antes = await totais();
+    const igual = await pedir(PARAMETROS_PEDE, 'limite_variacao_reajuste', '25.50');
+    assert.equal(igual.statusCode, 422);
+    assert.equal(erro(igual), 'nada_a_alterar');
+    for (const valor of ['51', '0.5', '20.555']) {
+      const fora = await pedir(PARAMETROS_PEDE, 'limite_variacao_reajuste', valor);
+      assert.equal(fora.statusCode, 422, valor);
+      assert.equal(erro(fora), 'valor_fora_da_faixa');
+    }
+    assert.deepEqual(await totais(), antes);
+  });
+
+  test('rejeitar e cancelar; e o limite volta a 20 por um pedido aprovado', async () => {
+    const rejeitar = (await pedir(PARAMETROS_APROVA, 'limite_variacao_reajuste', '22')).json<{
+      id: string;
+    }>().id;
+    assert.equal((await decidir(PARAMETROS_PEDE, rejeitar, 'rejeicao')).statusCode, 204);
+    pedidos.push({ id: rejeitar, situacao: 'rejeitado' });
+    const deNovo = await decidir(PARAMETROS_PEDE, rejeitar, 'rejeicao');
+    assert.equal(deNovo.statusCode, 409);
+    assert.equal(erro(deNovo), 'ja_decidido');
+
+    const cancelar = (await pedir(PARAMETROS_APROVA, 'limite_variacao_reajuste', '22')).json<{
+      id: string;
+    }>().id;
+    assert.equal((await decidir(PARAMETROS_APROVA, cancelar, 'cancelamento')).statusCode, 204);
+    pedidos.push({ id: cancelar, situacao: 'cancelado' });
+    assert.equal((await decidir(PARAMETROS_PEDE, id(1), 'cancelamento')).statusCode, 404);
+
+    const volta = (await pedir(PARAMETROS_PEDE, 'limite_variacao_reajuste', 20)).json<{
+      id: string;
+    }>().id;
+    assert.equal((await decidir(PARAMETROS_APROVA, volta, 'aprovacao')).statusCode, 200);
+    pedidos.push({ id: volta, situacao: 'aprovado' });
+    assert.equal((await parametro('limite_variacao_reajuste')).valor, '20');
+  });
+
+  test('auditoria: um evento por alteração direta, pedido e decisão, pela Central, sem e-mail', async (t) => {
+    const pool = migrator();
+    if (pool === undefined) {
+      t.skip('SAFETYCAR_MIGRATOR_PASSWORD ausente no .env');
+      return;
+    }
+    const eventos = async (entidade: string, entidadeId: string) =>
+      (
+        await pool.query<{
+          acao: string;
+          papel: string;
+          motivo: string | null;
+          situacao: string | null;
+        }>(
+          `SELECT acao, papel_bd AS papel, depois ->> 'motivo' AS motivo, depois ->> 'situacao' AS situacao
+             FROM auditoria
+            WHERE entidade = $1 AND entidade_id = $2 AND acao LIKE 'central\\_%'
+            ORDER BY criado_em, id`,
+          [entidade, entidadeId],
+        )
+      ).rows;
+    // Nomes da 0018 (linhas 315, 349, 385, 414 e 442).
+    assert.equal(diretas.length, 2);
+    for (const valorId of diretas) {
+      const linhas = await eventos('parametro_valor', valorId);
+      assert.deepEqual(
+        linhas.map((l) => [l.acao, l.papel, l.motivo]),
+        [['central_parametro_alterado', 'safetycar_central', MOTIVO]],
+      );
+    }
+    assert.equal(pedidos.length, 4);
+    for (const pedido of pedidos) {
+      const linhas = await eventos('parametro_alteracao', pedido.id);
+      assert.deepEqual(
+        linhas.map((l) => [l.acao, l.situacao]),
+        [
+          ['central_parametro_solicitado', null],
+          ['central_parametro_decidido', pedido.situacao],
+        ],
+        pedido.id,
+      );
+      for (const linha of linhas) {
+        assert.equal(linha.papel, 'safetycar_central');
+        assert.equal(linha.motivo, MOTIVO);
+      }
+    }
+    // Só as ações desta seção (2 diretas e 4 pedidos) gravaram eventos da Central: as recusas não.
+    const daCentral = await pool.query<{ total: string }>(
+      `SELECT count(*) AS total FROM auditoria
+        WHERE acao LIKE 'central\\_parametro\\_%' AND papel_bd = 'safetycar_central'`,
+      [],
+    );
+    assert.equal(daCentral.rows[0]?.total, String(diretas.length + pedidos.length * 2));
     const comEmail = await pool.query<{ total: string }>(
       `SELECT count(*) AS total FROM auditoria a WHERE to_jsonb(a)::text ILIKE '%exemplo.invalid%'`,
       [],

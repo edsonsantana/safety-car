@@ -8,6 +8,7 @@ import { erroApiDe, ErroFuncaoBanco, traduzir } from './erros.ts';
 import { criarLimites, criarPseudonimo, type Limites } from './limite.ts';
 import { rotasDefinicoes } from './rotas/definicoes.ts';
 import { rotaEu } from './rotas/eu.ts';
+import { rotasParametros } from './rotas/parametros.ts';
 import { rotasEscritasReajustes } from './rotas/escritas-reajustes.ts';
 import { LIMITE_CORPO_ESCRITA, rotasEscritasUsuarios } from './rotas/escritas-usuarios.ts';
 import { rotasPermissoes } from './rotas/permissoes.ts';
@@ -123,6 +124,7 @@ export function registrarCentral(app: FastifyInstance, opcoes: OpcoesCentral): v
       rotasReajustes(escopo, recursos);
       rotasEscritasReajustes(escopo, recursos);
       rotasDefinicoes(escopo, recursos);
+      rotasParametros(escopo, recursos);
       pronto();
     },
     { prefix: '/central' },

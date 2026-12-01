@@ -23,7 +23,11 @@ export type Recusa =
   | 'situacao_ja_aplicada'
   | 'ja_e_operador'
   /** Lote ou pedido que já tem decisão (aprovado, rejeitado ou cancelado). */
-  | 'ja_decidido';
+  | 'ja_decidido'
+  /** Parâmetro sensível pelo caminho direto, ou comum por pedido (6c). */
+  | 'caminho_incorreto'
+  /** Valor igual ao vigente (6c). */
+  | 'nada_a_alterar';
 
 export type Resultado<T = undefined> = { ok: true; valor: T } | { ok: false; recusa: Recusa };
 

@@ -14,6 +14,8 @@
 -- 09                09                 central ativo, sem cadastro de operador: ALVO do cadastro (etapa 5)
 -- 10                10                 operador ativo, só aprovar_reajuste_taxa: segundo aprovador (6a)
 -- 11                11                 operador ativo, solicitar E aprovar_reajuste_taxa: autoaprovação (6a)
+-- 12                12                 operador ativo, só administrar_parametros: pede (e tenta decidir o próprio pedido) (6c)
+-- 13                13                 operador ativo, só administrar_parametros: aprova (6c)
 --
 -- As escritas da etapa 5 rodam DEPOIS das leituras e devolvem 08 ao estado inicial (ativo, sem
 -- permissão vigente). O cadastro de 09 como operador não se desfaz (operador não é excluído):
@@ -51,7 +53,9 @@ INSERT INTO usuario (id, keycloak_sub, email, perfil, status) VALUES
   ('00000000-0000-4000-8000-0000000a0a08', '00000000-0000-4000-8000-0000000a0b08', 'api-central-08@exemplo.invalid', 'central', 'ativo'),
   ('00000000-0000-4000-8000-0000000a0a09', '00000000-0000-4000-8000-0000000a0b09', 'api-central-09@exemplo.invalid', 'central', 'ativo'),
   ('00000000-0000-4000-8000-0000000a0a10', '00000000-0000-4000-8000-0000000a0b10', 'api-central-10@exemplo.invalid', 'central', 'ativo'),
-  ('00000000-0000-4000-8000-0000000a0a11', '00000000-0000-4000-8000-0000000a0b11', 'api-central-11@exemplo.invalid', 'central', 'ativo');
+  ('00000000-0000-4000-8000-0000000a0a11', '00000000-0000-4000-8000-0000000a0b11', 'api-central-11@exemplo.invalid', 'central', 'ativo'),
+  ('00000000-0000-4000-8000-0000000a0a12', '00000000-0000-4000-8000-0000000a0b12', 'api-central-12@exemplo.invalid', 'central', 'ativo'),
+  ('00000000-0000-4000-8000-0000000a0a13', '00000000-0000-4000-8000-0000000a0b13', 'api-central-13@exemplo.invalid', 'central', 'ativo');
 
 SELECT conceder_permissao_inicial('00000000-0000-4000-8000-0000000a0a01', '[TESTE] administrador da integração');
 INSERT INTO operador_central (usuario_id) VALUES
@@ -125,3 +129,26 @@ SELECT cancelar_definicao_taxa('00000000-0000-4000-8000-0000000a0a05',
 SELECT solicitar_definicao_taxa('00000000-0000-4000-8000-0000000a0a05',
          '[{"tipo_parceiro":"mecanica","servico":"combustivel","componente":"nao_comparecimento","valor":1500,"regiao":"sul"}]',
          '[TESTE] definição em aberto');
+
+-- Etapa 6c: operadores 12 e 13, só com administrar_parametros, e um histórico fictício de
+-- parâmetros. O limite de variação do reajuste NÃO muda aqui (os testes da 6a contam com 20%), e
+-- nenhum pedido fica em aberto (bloquearia os pedidos da integração com SC024).
+SELECT cadastrar_operador('00000000-0000-4000-8000-0000000a0a01', u::uuid, '[TESTE] equipe de parâmetros')
+  FROM unnest(ARRAY['00000000-0000-4000-8000-0000000a0a12',
+                    '00000000-0000-4000-8000-0000000a0a13']) u;
+SELECT conceder_permissao('00000000-0000-4000-8000-0000000a0a01', u::uuid,
+                          'administrar_parametros', '[TESTE] parâmetros')
+  FROM unnest(ARRAY['00000000-0000-4000-8000-0000000a0a12',
+                    '00000000-0000-4000-8000-0000000a0a13']) u;
+-- Parâmetro comum, direto: alerta_documento_dias 30 → 45.
+SELECT alterar_parametro('00000000-0000-4000-8000-0000000a0a12', 'alerta_documento_dias', 45,
+                         '[TESTE] alerta mais cedo', '[TESTE] referência fictícia');
+-- Parâmetro sensível: um pedido rejeitado pelo 13 e um cancelado pelo próprio 12.
+SELECT rejeitar_alteracao_parametro('00000000-0000-4000-8000-0000000a0a13',
+         solicitar_alteracao_parametro('00000000-0000-4000-8000-0000000a0a12', 'limite_variacao_reajuste', 30,
+                                       '[TESTE] pedido rejeitado'),
+         '[TESTE] rejeitado');
+SELECT cancelar_alteracao_parametro('00000000-0000-4000-8000-0000000a0a12',
+         solicitar_alteracao_parametro('00000000-0000-4000-8000-0000000a0a12', 'limite_variacao_reajuste', 15,
+                                       '[TESTE] pedido cancelado'),
+         '[TESTE] cancelado');
