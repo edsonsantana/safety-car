@@ -50,7 +50,7 @@ bash db/scripts/testar_api_central.sh  # (na raiz) integração da Central num b
 
 ### API da Central (`/central`)
 
-Módulo próprio em `apps/api/src/central`. Usa o pool do `safetycar_central` e aceita **só** tokens do client da Central. Hoje tem a base (etapa 2), as leituras (etapa 4) e as escritas de permissões e operadores (etapa 5). As escritas de reajuste, definição de tarifa e parâmetros entram na etapa 6.
+Módulo próprio em `apps/api/src/central`. Usa o pool do `safetycar_central` e aceita **só** tokens do client da Central. Hoje tem a base (etapa 2), as leituras (etapa 4), as escritas de permissões e operadores (etapa 5) e o reajuste de taxa (etapa 6a). A etapa 6 foi dividida: a definição da primeira tarifa (6b) e os parâmetros (6c) vêm depois.
 
 | Variável | Padrão | Uso |
 |---|---|---|
@@ -67,7 +67,7 @@ Na subida, a API confere que o pool da Central é o `safetycar_central`, sem sup
 3. O ator vem do `sub` por `ator_central`, **nunca** do corpo nem da URL. Sem ator: `403 acesso_negado`, a mesma resposta para quem não tem registro, não é operador, está inativo, não tem a permissão ou recebeu SC016.
 4. Limite por ator.
 5. Nas rotas com permissão: a API pergunta ao banco, com `operador_tem_permissao`, se o ator tem a permissão **efetiva agora** (concessão sem revogação, com operador, usuário e permissão ativos). Sem ela: o mesmo `403 acesso_negado`, **antes** de validar a entrada e de consultar qualquer dado. Assim, quem não tem a permissão não descobre se um id existe.
-6. Nas ações sensíveis (★, hoje todas as escritas menos `POST /central/sessao`): depois da permissão, OTP recente, com `auth_time` de até 600 s. Fora disso, `401 otp_recente_exigido` com `max_age=600`. Até aqui o banco só respondeu `ator_central` e `operador_tem_permissao`: nenhum dado foi lido e nada foi escrito. **As leituras não exigem OTP recente.**
+6. Nas ações sensíveis (★, hoje todas as escritas menos `POST /central/sessao` e a simulação `POST /central/reajustes/simulacao`, que só lê): depois da permissão, OTP recente, com `auth_time` de até 600 s. Fora disso, `401 otp_recente_exigido` com `max_age=600`. Até aqui o banco só respondeu `ator_central` e `operador_tem_permissao`: nenhum dado foi lido e nada foi escrito. **As leituras não exigem OTP recente.**
 7. Nas escritas, depois do OTP: tipo do corpo (`415`), corpo e parâmetros (`400`) e, por fim, **uma transação** com as pré-checagens e a função do banco.
 
 | Rota | Permissão | Resposta |
@@ -80,6 +80,12 @@ Na subida, a API confere que o pool da Central é o `safetycar_central`, sem sup
 | `GET /central/usuarios/:id` | `conceder_permissao` | o operador e o histórico de concessões (`vw_operador_permissao`): `permissoes:[{"codigo","sensivel","vigente","efetiva","concedidaEm","concedidaPor","revogadaEm","revogadaPor"}]`, em ordem de concessão. **Sem** os motivos de concessão e revogação. Id que não é operador: `404` |
 | `GET /central/reajustes` | `solicitar_reajuste_taxa` **ou** `aprovar_reajuste_taxa` | página de lotes (`vw_reajuste_taxa`): `{"id","situacao","percentualBp","escopo","solicitadoPor","solicitadoEm","decididoPor","decididoEm","inicioEfetivo","regrasAfetadas"}`, do mais recente para o mais antigo (`solicitado_em` e id). Filtros `?situacao` (`solicitado`, `aprovado`, `rejeitado` ou `cancelado`) e `?de`/`?ate` (ISO 8601 com fuso, período `[de, ate)` sobre `solicitado_em`) |
 | `GET /central/reajustes/:id` | idem | o lote com `motivo`, `motivoExcecao`, `indiceReferencia`, `limiteBpNaCriacao`, `motivoDecisao` e `regras:[{"regraId","regraOrigemId","tipoParceiro","servico","uf","componente","unidade","valorBase","valorNovo","inicioVigencia"}]` (`vw_reajuste_taxa_regra`; valores em centavos, centavos/km ou pontos-base) |
+| `POST /central/reajustes/simulacao` | `solicitar_reajuste_taxa` **ou** `aprovar_reajuste_taxa` | **só leitura, sem OTP recente**, limite de leitura. Corpo: o escopo do pedido, sem textos. `200 {"limiteVariacaoBp","itens":[{"regraId","tipoParceiro","servico","uf","componente","unidade","situacao","inicioVigencia","fimVigencia","valorAtual","valorNovo","problema"}]}` (`simular_reajuste_taxa`) |
+| `GET /central/reajustes/:id/simulacao` | idem | o lote já pedido, simulado com as regras de **agora**. Mesma resposta. Lote inexistente: `404` |
+| ★ `POST /central/reajustes` | `solicitar_reajuste_taxa` | corpo `{"percentualBp","tiposParceiro"?,"servicos"?,"ufs"?,"regioes"?,"incluiNacional","componentes","incluiPontosBase","motivo","motivoExcecao"?,"indiceReferencia"?}` → `solicitar_reajuste_taxa`. `201 {"id","percentualBp","limiteBpNaCriacao","acimaDoLimite"}` |
+| ★ `POST /central/reajustes/:id/aprovacao` | `aprovar_reajuste_taxa` | corpo `{"motivo"}` → `aprovar_reajuste_taxa`. `200 {"id","regrasAfetadas","inicioEfetivo","regras":[…]}`, com as regras **gravadas** (as mesmas do `GET /central/reajustes/:id`), lidas na mesma transação |
+| ★ `POST /central/reajustes/:id/rejeicao` | `aprovar_reajuste_taxa` | corpo `{"motivo"}` → `rejeitar_reajuste_taxa`. `204` |
+| ★ `POST /central/reajustes/:id/cancelamento` | `solicitar_reajuste_taxa` **ou** `aprovar_reajuste_taxa` | corpo `{"motivo"}` → `cancelar_reajuste_taxa`. `204`. O banco aceita o próprio solicitante ou quem tem `aprovar_reajuste_taxa`; quem só tem solicitar e não pediu o lote recebe `403` |
 | ★ `POST /central/usuarios/:id/permissoes` | `conceder_permissao` | corpo `{"codigo","motivo"}` → `conceder_permissao`. `201 {"concessaoId","codigo"}` |
 | ★ `POST /central/usuarios/:id/permissoes/:codigo/revogacao` | `conceder_permissao` | corpo `{"motivo"}` → `revogar_permissao`. `201 {"revogacaoId","codigo"}` |
 | ★ `POST /central/usuarios/:id/desativacao` e `/ativacao` | `conceder_permissao` | corpo `{"motivo"}` → `definir_operador_ativo`. `204`. Tira o operador da operação (ou o devolve); o usuário continua existindo |
@@ -126,7 +132,25 @@ Na subida, a API confere que o pool da Central é o `safetycar_central`, sem sup
   - **Cadastro de operador:** só serve para um usuário central **que já existe**. Criar o usuário (`cadastrar_usuario_central`, com e-mail e `keycloak_sub`) ficou fora desta etapa, e a Central ainda não lista os usuários centrais que não são operadores (pendência 23). O cadastro não se desfaz: operador não é excluído, só desativado.
   - **Fora desta etapa:** a revogação da própria permissão por quem **não** tem `conceder_permissao`, que o banco permite (pendência 28); `cadastrar_usuario_central`; e `registrar_mfa_central`.
   - **Idempotência:** não há chave de idempotência. A repetição de uma ação já aplicada recebe `409` com código estável e não grava evento. Quem não tem a permissão recebe o `403` uniforme antes de qualquer consulta, e por isso não descobre se o id existe.
-- **Toda rota nova da Central** precisa de permissão, a não ser que entre na lista `SO_SESSAO` de `test/unit/central/cobertura-rotas.test.ts`. Esse teste lê as rotas do próprio Fastify e falha se alguma responder a um operador sem permissões. Toda rota que **não é GET** é tratada como ★ (exige permissão e OTP recente), a não ser que esteja em `ESCRITA_SEM_OTP` (hoje só `POST /central/sessao`). Acrescentar uma rota a qualquer das duas listas é decisão de revisão.
+- **Reajuste de taxa (etapa 6a)**, pelas funções da 0019 (`src/central/reajuste.ts` e `rotas/escritas-reajustes.ts`):
+  - **Permissões:** pedir exige `solicitar_reajuste_taxa`; aprovar e rejeitar exigem `aprovar_reajuste_taxa`; cancelar e simular aceitam qualquer das duas. `conceder_permissao` não serve para nenhuma dessas rotas.
+  - **Quem pede nunca decide:** o banco recusa com SC017 (`403 acao_sobre_si_mesmo`), mesmo para quem tem as duas permissões. Não há exceção de autoaprovação desde a 0019 (CHECK no catálogo). O `motivoExcecao` **não** é autoaprovação: ele serve para passar do limite de variação.
+  - **Percentual em pontos-base inteiros** (`percentualBp`, 1000 = 10%), de -5000 a 5000 e diferente de 0. Número com fração ou em texto recebe `400`. Vai ao banco como `inteiro::numeric / 100`, sem passar por float.
+  - **Limite de variação:** quem confere é o banco, não a API. Ele copia o parâmetro `limite_variacao_reajuste` no pedido (`limiteBpNaCriacao`) e, acima dele, sem `motivoExcecao`, recusa com SC025 (`422 motivo_excecao_exigido`). A aprovação usa o limite copiado.
+  - **Escopo:** lista ausente quer dizer sem filtro (todos), como nas funções do banco. Lista presente não pode ser vazia nem repetir itens. UF e região inválidas recebem `422` do banco (`22023`).
+  - **Recusas do banco:**
+    - lote em aberto sobreposto: `409 pedido_em_aberto` (SC024);
+    - regra "a definir" no escopo: `409 valor_a_definir` (SC013);
+    - escopo vazio: `422 escopo_vazio` (SC019);
+    - resultado inválido ou nada a alterar: `422 nada_a_alterar` (SC022);
+    - regra futura: `409 regra_futura` (SC021).
+  - **Decisões:** a pré-checagem (`vw_reajuste_taxa.situacao`) responde `404` para lote inexistente e `409 ja_decidido` para lote já decidido. Numa corrida, a segunda decisão espera o lock do banco e recebe o mesmo `409` (SC020). Há uma decisão só por lote; os testes cobrem aprovação e rejeição simultâneas.
+  - **Regras afetadas:** a aprovação devolve, lidos na mesma transação, os ids das regras novas, da regra substituída (`regraOrigemId`) e os valores base e novo. É o que o banco gravou em `regra_taxa` (`reajuste_id`, `regra_origem_id`, `valor`), e o chamado vai usar esses ids.
+  - **Simulações:** são só leitura (funções STABLE), sem OTP recente, e consomem o limite de **leitura** (120/min), não as 20 escritas. Por isso a rota declara `config: { limiteCentral: 'leitura' }`, lido por `limiteDaRota` em `acesso.ts`. A simulação por corpo usa POST só por levar corpo, e continua exigindo a permissão (`403` sem ela). `limiteVariacaoBp` vem de `vw_parametro_vigente`.
+  - **Textos livres:** `motivo` e `motivoExcecao` seguem a regra do motivo, de 10 a 500 code points. `indiceReferencia` vai de 1 a 100, sem quebra de linha. Nenhum deles vai para o log. Vão para o lote e para a auditoria, e por isso **não podem ter dado pessoal**.
+  - **Leituras novas:** colunas listadas uma a uma, nunca `SELECT *`. O teste `reajuste-sql.test.ts` confere isso.
+  - **Auditoria:** um evento por ação, gravado pela função: `central_reajuste_solicitado`, `central_reajuste_aprovado`, `central_reajuste_rejeitado` e `central_reajuste_cancelado`.
+- **Toda rota nova da Central** precisa de permissão, a não ser que entre na lista `SO_SESSAO` de `test/unit/central/cobertura-rotas.test.ts`. Esse teste lê as rotas do próprio Fastify e falha se alguma responder a um operador sem permissões. Toda rota que **não é GET** é tratada como ★ (exige permissão e OTP recente), a não ser que esteja em `ESCRITA_SEM_OTP`. Hoje essa lista tem `POST /central/sessao` e `POST /central/reajustes/simulacao`; o teste confere que a simulação continua exigindo a permissão. Acrescentar uma rota a qualquer das duas listas é decisão de revisão.
 
 - **Erros do banco:** cada SQLSTATE vira uma resposta fixa, e a mensagem do PostgreSQL, que traz UUIDs e valores, nunca é repassada.
   - `403`: SC016 e SC017.
@@ -137,7 +161,7 @@ Na subida, a API confere que o pool da Central é o `safetycar_central`, sem sup
   - `500`: qualquer outro, inclusive SC029 e SC030.
   - O log registra **só o nome da função e o SQLSTATE**.
 - **Limite de requisições, em memória: vale para UMA instância.**
-  - Por ator, 120 leituras (GET) e 20 escritas (todo método que não é GET, inclusive as ★) por minuto. Por IP, 30 respostas `401`/`403` por minuto; atingido esse limite, o IP recebe `429` antes de o token ser lido.
+  - Por ator, 120 leituras e 20 escritas por minuto. Sem declaração na rota, GET conta como leitura e os demais métodos como escrita, inclusive as ★. A rota pode declarar o limite (`config.limiteCentral`), como a simulação, que é POST e conta como leitura. Por IP, 30 respostas `401`/`403` por minuto; atingido esse limite, o IP recebe `429` antes de o token ser lido.
   - O `429` vem com `retry-after`.
   - O IP é guardado como pseudônimo (HMAC com chave aleatória do processo) e nunca vai para o log.
   - Com mais de uma instância, ou atrás de proxy (hoje `trustProxy` está desligado, e o IP visto é o do proxy), o limite precisa ir para um armazenamento compartilhado ou para o proxy.
@@ -147,8 +171,8 @@ Na subida, a API confere que o pool da Central é o `safetycar_central`, sem sup
   - O script recria o banco descartável `safetycar_api_teste`, aplica as migrações, carrega a semente fictícia como migrator, roda `npm run test:integracao:central` e apaga o banco no fim.
   - Ele recusa o `safetycar`, e o teste em Node recusa qualquer `API_DB_NOME` que não seja `safetycar_api_teste`.
   - Precisa de `API_CENTRAL_DB_SENHA` no `.env`. Os tokens são assinados com chaves locais, sem Keycloak.
-  - A semente fictícia (`apps/api/test/integracao/central/semente.sql`) tem os usuários 01 a 09: administrador; sem permissão; suspenso; sem cadastro de operador; só solicitar reajuste; só aprovar; com as permissões revogadas; 08, operador sem permissão, **alvo das escritas**; e 09, central sem cadastro de operador, **alvo do cadastro**. Tem também três lotes de reajuste (aprovado, cancelado e em aberto) sobre regras fictícias, criados pelas funções do banco. Os e-mails são `@exemplo.invalid` e os UUIDs, `00000000-…`.
-  - **Ordem:** as escritas rodam **depois** das leituras, no mesmo arquivo (o `node:test` roda os testes de um arquivo em ordem), e devolvem o 08 ao estado da semente: ativo e sem permissão vigente. Só o cadastro do 09 como operador não tem volta. Por isso ele é o último teste que muda estado, e as leituras contam 7 operadores.
+  - A semente fictícia (`apps/api/test/integracao/central/semente.sql`) tem os usuários 01 a 09: administrador; sem permissão; suspenso; sem cadastro de operador; só solicitar reajuste; só aprovar; com as permissões revogadas; 08, operador sem permissão, **alvo das escritas**; e 09, central sem cadastro de operador, **alvo do cadastro**. Desde a 6a, também os usuários 10 (segundo aprovador de reajuste) e 11 (pede **e** aprova reajuste, para provar a recusa de autoaprovação). Os ids e subs usam dois dígitos (`…0a0a01` a `…0a0a11`). Tem também três lotes de reajuste (aprovado, cancelado e em aberto) sobre chaveiro × pneu e, para as escritas da 6a, regras fictícias de chaveiro × bateria (nacional 200,00 e RJ 300,00), fora da carga da 0012 e de qualquer lote em aberto. Os e-mails são `@exemplo.invalid` e os UUIDs, `00000000-…`.
+  - **Ordem:** as escritas rodam **depois** das leituras, no mesmo arquivo (o `node:test` roda os testes de um arquivo em ordem), e devolvem o 08 ao estado da semente: ativo e sem permissão vigente. Só o cadastro do 09 como operador não tem volta, e por isso as leituras contam 9 operadores. As escritas de reajuste (6a) vêm por último. Elas mudam os valores de chaveiro × bateria (aprovação de +10%), deixam seus lotes decididos e não tocam o lote 3 em aberto.
   - A auditoria das escritas é conferida como `safetycar_migrator` (precisa de `SAFETYCAR_MIGRATOR_PASSWORD` no `.env`; sem ela, esse teste é pulado).
 
 ## Frontend (`apps/web`)
