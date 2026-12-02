@@ -100,6 +100,7 @@ Imagem fixada: `postgis/postgis:16-3.6`, digest `sha256:d07ce3f06f657b6516c75114
 | `0021_ator_central.sql` | `ator_central(keycloak_sub)`: traduz o `sub` do token no `usuario.id` do operador ativo da Central (NULL em qualquer outro caso), para a API da Central, que não lê `usuario` |
 | `0022_leituras_central.sql` | 18 funções de leitura `ler_*` (SECURITY DEFINER, `search_path` fixo, EXECUTE só da Central), que conferem a permissão no banco antes de buscar; os três cancelamentos exigem a permissão também do solicitante; SC031 (operador já na situação), SC032 (alvo da concessão inexistente ou inativo) e SC033 (status igual). Aditiva |
 | `0023_revoke_leituras_central.sql` | a Central perde o SELECT direto nas 24 relações da 0014 a 0019 e lê só pelas `ler_*`; bloco `DO` com o privilégio efetivo |
+| `0024_aprovacao_parametro_regioes.sql` | permissão `aprovar_alteracao_parametro` (sensível, sem autoaprovação por CHECK, sem concessão automática); `aprovar_` e `rejeitar_alteracao_parametro` passam a exigi-la, antes do motivo e da busca (pendência 30); leituras de parâmetros aceitam `administrar_parametros` ou a nova; `ler_regioes` (pendência 31), a 19ª `ler_*`. Sem código de erro novo |
 
 Privilégios do `safetycar_app` (0007):
 
@@ -136,6 +137,7 @@ Privilégios concedidos nas migrações seguintes (cada uma declara os seus):
 | `usuario` | os mesmos SELECT, INSERT e UPDATE, mas o trigger limita o app: não cria nem promove usuário central e, num usuário central, só altera `ultimo_login_em` (SC029) | 0020 |
 | funções da 0020 | **nenhum** | 0020 |
 | `ator_central` | **nenhum**: o app poderia sondar, `sub` a `sub`, quem é operador ativo | 0021 |
+| `ler_*` (0022), `ler_regioes` e as funções redefinidas na 0024 | **nenhum** | 0022 a 0024 |
 
 Privilégios do `safetycar_central` (0014). **Desde a 0023, todos os SELECT desta tabela foram revogados**: a Central lê só pelas funções `ler_*` da 0022 (ver [Leituras da Central (0022 e 0023)](#leituras-da-central-0022-e-0023)).
 
@@ -157,10 +159,12 @@ Privilégios do `safetycar_central` (0014). **Desde a 0023, todos os SELECT dest
 | `ator_central` (0021) | EXECUTE |
 | as 18 funções `ler_*` (0022) | EXECUTE |
 | as 24 relações com SELECT acima (0014 a 0019) | **SELECT revogado (0023)** |
+| `ler_regioes` (0024; são 19 `ler_*` ao todo) | EXECUTE |
+| `aprovar_alteracao_parametro`, `rejeitar_alteracao_parametro` e as `ler_parametro*` (redefinidas na 0024, mesmo GRANT) | EXECUTE |
 | `simular_reajuste_taxa` (nova assinatura, por percentual), `solicitar_reajuste_taxa` e `aprovar_reajuste_taxa` (novas assinaturas) (0019); `simular_reajuste_taxa(ator, lote)`, `rejeitar_` e `cancelar_reajuste_taxa` foram redefinidas mantendo o GRANT | EXECUTE |
 | demais tabelas (inclusive `usuario` e `auditoria`) | nenhum |
 
-As funções da 0016 redefinidas por `CREATE OR REPLACE` (`definir_operador_ativo`, `conceder_permissao`, `revogar_permissao`) mantêm a assinatura e os GRANTs da 0014. As auxiliares `existe_outro_titular_conceder` e `exige_outro_titular_conceder` (0016) e `ufs_da_regiao`, `definicao_itens`, `definicao_itens_json`, `definicao_calculo`, `definicao_exigir_aplicavel`, `definicao_exigir_sem_lote_aberto` e `exige_solicitar_ou_aprovar_taxa` (0017) e `parametro_validar_valor` e `parametro_trocar_valor` (0018) e `percentual_para_bp`, `reajuste_ufs_escopo` e `reajuste_exigir_sem_lote_aberto` (0019) não têm GRANT para ninguém.
+As funções da 0016 redefinidas por `CREATE OR REPLACE` (`definir_operador_ativo`, `conceder_permissao`, `revogar_permissao`) mantêm a assinatura e os GRANTs da 0014. As auxiliares `existe_outro_titular_conceder` e `exige_outro_titular_conceder` (0016) e `ufs_da_regiao`, `definicao_itens`, `definicao_itens_json`, `definicao_calculo`, `definicao_exigir_aplicavel`, `definicao_exigir_sem_lote_aberto` e `exige_solicitar_ou_aprovar_taxa` (0017) e `parametro_validar_valor` e `parametro_trocar_valor` (0018) e `percentual_para_bp`, `reajuste_ufs_escopo` e `reajuste_exigir_sem_lote_aberto` (0019) e `exige_permissao_parametros` e `exige_leitura_parametros` (0024) não têm GRANT para ninguém.
 
 `conceder_permissao_inicial` e `revogar_permissao_manual` não têm GRANT: só o dono (`safetycar_migrator`) e o superusuário as executam. Todas as funções da 0014 e da 0015 que podem ser chamadas têm `REVOKE … FROM PUBLIC`. As auxiliares internas da 0015 (`arredondar_centavos`, `exige_operador_ativo`, `reajuste_validar`, `reajuste_calculo`, `reajuste_exigir_aplicavel`) não têm GRANT para ninguém: rodam dentro das funções da Central.
 
@@ -657,10 +661,10 @@ Fora desta fase: pagamento efetivo, pré-autorização real, repasse e integraç
 | codigo | text PK | ver a tabela abaixo. Extensível por migração (ex.: `aprovar_bloqueio`, `aprovar_nivel_manual`) |
 | nome, descricao | text | rótulo e explicação |
 | ativo | boolean | permissão inativa não vale para ninguém e não é concedida |
-| permite_autoaprovacao | boolean | exceção à regra "quem solicita não aprova o próprio pedido"; **desligada** em todas; CHECKs: nunca ligada em `conceder_permissao` (0014) nem em `aprovar_reajuste_taxa` (0019: sempre 1 aprovador diferente). As funções da 0017 a 0019 não consultam essa coluna |
+| permite_autoaprovacao | boolean | exceção à regra "quem solicita não aprova o próprio pedido"; **desligada** em todas; CHECKs: nunca ligada em `conceder_permissao` (0014), `aprovar_reajuste_taxa` (0019: sempre 1 aprovador diferente) nem `aprovar_alteracao_parametro` (0024). As funções da 0017 a 0019 e da 0024 não consultam essa coluna |
 | sensivel | boolean (0016) | informativa para a API exigir OTP na sessão (o banco **não** valida 2FA); CHECK: sempre ligada em `conceder_permissao` |
 
-Catálogo (conciliado com o desenho de 23/11/2026; os códigos da 0014 foram mantidos):
+Catálogo (conciliado com o desenho de 23/11/2026; os códigos da 0014 foram mantidos). Desde a 0024 são **6 permissões, 4 sensíveis**:
 
 | codigo | Nome no desenho | Sensível | Situação |
 |---|---|---|---|
@@ -668,7 +672,8 @@ Catálogo (conciliado com o desenho de 23/11/2026; os códigos da 0014 foram man
 | `aprovar_reajuste_taxa` | aprovar_tarifa | sim | aprova e rejeita reajustes (0015) |
 | `solicitar_reajuste_taxa` | solicitar_tarifa | não | criada na 0016; exigida para pedir definição de tarifa (0017) e reajuste (0019); com ela ou com `aprovar_reajuste_taxa`, simula |
 | `analisar_cadastros` | igual | não | criada na 0016; **ainda não imposta pelo banco** (ver [pendências](#pendências-não-decididas)) |
-| `administrar_parametros` | igual | sim | criada na 0016; usada pelos parâmetros (0018) |
+| `administrar_parametros` | igual | sim | criada na 0016; usada pelos parâmetros (0018). Desde a 0024: altera parâmetro comum, pede e cancela alteração de sensível e lê; **não decide** |
+| `aprovar_alteracao_parametro` | (não estava no desenho; pendência 30, opção a) | sim | criada na 0024; aprova e rejeita pedido de alteração de parâmetro sensível e lê os pedidos e o histórico. **Ninguém a recebe na migração**: a concessão é explícita, pela Central |
 
 **operador_central**: quem opera a Central.
 
@@ -758,6 +763,7 @@ bash db/scripts/primeiro_administrador.sh --email admin@exemplo.invalid \
   Toda essa auditoria fica com `papel_bd = safetycar_migrator` e sem ator. Um usuário já existente só é reaproveitado se tiver o mesmo `sub`, perfil central, o mesmo e-mail e status `ativo`.
 - **Já há detentor vigente** de `conceder_permissao`: a concessão inicial é recusada (SC018). O script mostra o id do detentor e o caminho de recuperação acima (`revogar_permissao_manual` e depois rodar o script de novo), **mas não o executa**.
 - **Um ambiente, um `sub`:** cada ambiente (por exemplo, trabalho e casa) tem o seu próprio Keycloak e, portanto, o seu próprio usuário e o seu próprio `keycloak_sub`, mesmo com o mesmo e-mail. O script roda **uma vez em cada ambiente**, com o `sub` daquele Keycloak. Nenhum `sub` ou e-mail real vai para o Git.
+- **Estado do `safetycar` real** (conferido em 01/12/2026): o script **já foi rodado**. Há 1 operador, 1 concessão (`conceder_permissao`, origem `inicial`) e 0 pedidos de alteração de parâmetro. O banco está na 0021.
 - **Teste:** `bash db/scripts/testar_primeiro_administrador.sh`, fora da suíte padrão. Ele cria os bancos descartáveis `safetycar_adm` (migrado do zero) e `safetycar_adm_vazio` (sem a 0014) e os apaga no fim, mesmo com falha. Usa só dados fictícios. Cenários:
   - argumentos e bancos inválidos;
   - banco inexistente e banco sem a 0014;
@@ -940,9 +946,22 @@ Carga (decidida em 23/11/2026, com referência ao desenho):
 |---|---|---|
 | `alterar_parametro(ator, chave, valor, motivo, referencia)` | `administrar_parametros` | só parâmetro **comum** (sensível: SC027); troca o valor na hora |
 | `solicitar_alteracao_parametro(ator, chave, valor, motivo, referencia)` | `administrar_parametros` | só parâmetro **sensível** (comum: SC027); grava o pedido sem mudar o valor |
-| `aprovar_alteracao_parametro(ator, id, motivo)` | `administrar_parametros`, **nunca quem pediu** (SC017) | troca o valor; devolve o id do novo valor |
-| `rejeitar_alteracao_parametro(ator, id, motivo)` | `administrar_parametros`, nunca quem pediu (SC017) | só grava a decisão |
-| `cancelar_alteracao_parametro(ator, id, motivo)` | quem pediu (ativo) ou quem tem `administrar_parametros` | só grava a decisão |
+| `aprovar_alteracao_parametro(ator, id, motivo)` | `aprovar_alteracao_parametro` (desde a 0024; antes, `administrar_parametros`), **nunca quem pediu** (SC017) | troca o valor; devolve o id do novo valor |
+| `rejeitar_alteracao_parametro(ator, id, motivo)` | `aprovar_alteracao_parametro` (desde a 0024), nunca quem pediu (SC017) | só grava a decisão |
+| `cancelar_alteracao_parametro(ator, id, motivo)` | `administrar_parametros`, também para quem pediu (0022, pendência 29) | só grava a decisão |
+
+**Quem faz o quê** (desde a 0024, pendência 30, opção a):
+- **pede e altera:** `administrar_parametros` (comum direto; sensível por pedido);
+- **decide** (aprova ou rejeita): `aprovar_alteracao_parametro`;
+- **cancela:** `administrar_parametros`. Quem só decide não cancela: rejeita;
+- **lê** o histórico, os pedidos e o valor gravado: qualquer das duas. A lista (`ler_parametros`) aceita também solicitar ou aprovar reajuste;
+- **SC017 incondicional:** quem pediu nunca aprova nem rejeita o próprio pedido, mesmo tendo as duas permissões. Não há exceção (CHECK no catálogo).
+
+**Aviso para a tela da Central:** um parâmetro sensível só muda com **dois titulares**, um de cada permissão (ou duas pessoas com as duas). Com só um, o pedido fica parado até ser cancelado.
+
+**Efeito da 0024 num banco que já tem concessões:** quem hoje só tem `administrar_parametros` e decidia passa a receber **SC016** ao aprovar ou rejeitar, até ganhar `aprovar_alteracao_parametro` (concessão explícita e auditada, por `conceder_permissao`). Pedidos em aberto continuam em aberto. A 0024 não revoga nada: se alguém deve ficar **só** decidindo, revogar `administrar_parametros` é manual, pela Central, com motivo e auditoria.
+
+**Ordem das conferências na decisão (0024):** a permissão vem **antes** do motivo e da busca. Por isso, sem a permissão, motivo vazio e id inexistente dão **SC016** (antes, motivo vazio dava `22023`): quem não decide não descobre se o pedido existe.
 
 - Valor fora da faixa, fracionário em dias ou com mais de 2 casas em percentual: SC026. Valor **igual ao vigente** é recusado (22023), para não criar versão vazia no histórico.
 - **Troca**: trava a linha do parâmetro (`FOR UPDATE`), lê o relógio (`clock_timestamp()`), encerra o valor atual nesse instante e abre o novo no mesmo instante. Nunca no passado.
@@ -1012,7 +1031,7 @@ As funções da Central recebem o ator como `usuario.id` (`p_ator`), mas a API s
 
 ### Leituras da Central (0022 e 0023)
 
-A Central lê só por funções que conferem a permissão no banco (pendência 22, opção B). A 0022 criou as funções e era aditiva; a 0023, aplicada depois da API nova, tirou o SELECT direto.
+A Central lê só por funções que conferem a permissão no banco (pendência 22, opção B). A 0022 criou as funções e era aditiva; a 0023, aplicada depois da API nova, tirou o SELECT direto. A 0024 acrescentou `ler_regioes` e ampliou as leituras de parâmetros: são **19 funções `ler_*`**.
 
 | Função | Permissão | O que devolve |
 |---|---|---|
@@ -1020,8 +1039,9 @@ A Central lê só por funções que conferem a permissão no banco (pendência 2
 | `ler_operadores`, `ler_operador`, `ler_operador_permissoes`, `ler_usuarios_centrais_sem_operador` | `conceder_permissao` | operadores (com **e-mail e status do usuário**), concessões sem os motivos, usuários centrais que ainda não são operadores |
 | `ler_reajustes`, `ler_reajuste`, `ler_reajuste_regras` | solicitar ou aprovar reajuste | lotes, motivos e regras reajustadas |
 | `ler_definicoes`, `ler_definicao`, `ler_definicao_itens`, `ler_definicao_regras` | solicitar ou aprovar reajuste | lotes de definição, itens e regras criadas |
-| `ler_parametros` | `administrar_parametros`, solicitar ou aprovar reajuste | catálogo com o valor de agora e se há pedido em aberto (booleano) |
-| `ler_parametro_historico`, `ler_parametro_alteracoes`, `ler_parametro_alteracao`, `ler_parametro_valor` | `administrar_parametros` | histórico, pedidos e um valor gravado com o anterior |
+| `ler_parametros` | `administrar_parametros`, `aprovar_alteracao_parametro` (0024), solicitar ou aprovar reajuste | catálogo com o valor de agora e se há pedido em aberto (booleano) |
+| `ler_parametro_historico`, `ler_parametro_alteracoes`, `ler_parametro_alteracao`, `ler_parametro_valor` | `administrar_parametros` **ou** `aprovar_alteracao_parametro` (0024) | histórico, pedidos e um valor gravado com o anterior |
+| `ler_regioes` (0024) | solicitar ou aprovar reajuste | as 5 regiões (carga IBGE da 0017), em ordem de código, cada uma com as UFs em ordem alfabética |
 
 - Todas são `plpgsql STABLE SECURITY DEFINER` com `search_path = public, pg_temp` e dono `safetycar_migrator`; EXECUTE só do `safetycar_central` (nem PUBLIC nem o app).
 - **A permissão vem antes de qualquer busca**: ator nulo, inexistente, inativo ou sem a permissão recebe SC016, e quem não pode ler não descobre se um id existe. Id inexistente: zero linhas; chave de parâmetro desconhecida: `22023`.
@@ -1030,8 +1050,9 @@ A Central lê só por funções que conferem a permissão no banco (pendência 2
 - A 0022 também mudou: os **cancelamentos** exigem a permissão do solicitante, conferida antes da busca (pendência 29); e os códigos SC031, SC032 e SC033 (pendências 24 a 26).
 - A **0023** revoga o SELECT nas 24 relações e confere, num bloco `DO`, o privilégio efetivo (`has_table_privilege` e `has_any_column_privilege`, com PUBLIC e herança), `usuario` fechado e as 18 `ler_*` executáveis. Três visões do PostGIS (`geography_columns`, `geometry_columns`, `spatial_ref_sys`) continuam legíveis pelo PUBLIC da extensão, sem dado de negócio.
 - **Atenção:** `regra_taxa_vigente` e `parametro_vigente` são SECURITY INVOKER e leem relações revogadas: a Central recebe `42501` se chamá-las direto (pendência 16). A API não as usa.
-- **Regiões:** não há `ler_regioes`; a Central não lê `regiao` nem `regiao_uf` (pendência 31).
+- **Regiões:** desde a 0024, `ler_regioes` (pendência 31). A Central continua sem SELECT direto em `regiao` e `regiao_uf` (a 0024 confere).
 - Testes: `26_leituras.sql` (forma e privilégios), `26_leituras_app.sql` (o app recebe 42501), `26_leituras_central.sql` (permitido, negado, nulo, inexistente, paginação), `27_cancelamento_permissao.sql` (pendência 29 e os SC031 a SC033) e `28_revoke_central.sql` (as 24 recusas, e as leituras e ações funcionando).
+- Testes da 0024: `29_parametro_aprovacao.sql` (catálogo, CHECK, nenhuma concessão automática, forma e privilégios), `29_parametro_aprovacao_app.sql` (o app recebe 42501) e `29_parametro_aprovacao_central.sql` (quem decide, quem não decide, **SC017 com as duas permissões**, SC016 antes do motivo e da busca, leituras e `ler_regioes`).
 
 ### Controle
 
@@ -1254,7 +1275,7 @@ Registradas aqui; nenhuma foi decidida nesta fase.
 20. **Não incluir dado pessoal no campo motivo.** O motivo é texto livre e vai para as tabelas de histórico e para a auditoria (`depois ->> 'motivo'`). A interface da Central deve avisar isso, e a API não deve preencher o motivo com nome, e-mail, CPF ou telefone. Os testes conferem que não há e-mail na auditoria das permissões.
     - **Desde as leituras da Central (etapa 4 da API)**, o detalhe do reajuste (`GET /central/reajustes/:id`) mostra `motivo`, `motivoExcecao` e `motivoDecisao` a quem tem `solicitar_reajuste_taxa` ou `aprovar_reajuste_taxa`. **Pendente:** na tela de pedir e de decidir, um aviso de que o motivo não pode ter dado pessoal. Os motivos de concessão e revogação de permissão ficaram fora das leituras.
 21. ~~Endurecimento de permissões: o app alterando `usuario.status` e gravando eventos `central_*`.~~ **Resolvida na 0020** ([Endurecimento](#endurecimento-de-permissões-0020)): o app não cria nem altera usuário da Central (SC029), não grava ação reservada (SC030) e não lê a auditoria. A SC023 vale também no status, na exclusão e no perfil. Ficam com migração própria as pendências 16 (REVOKE geral de EXECUTE) e 18 (decisões da Central gravadas pelo app).
-22. ~~Segurança: a autorização das leituras da Central fica na API, não no banco.~~ **Resolvida na 0022 e na 0023** (opção B): a Central lê só pelas 18 funções `ler_*` (SECURITY DEFINER, permissão conferida no banco antes de buscar, EXECUTE só dela), e a 0023 tirou dela o SELECT direto nas 24 relações da 0014 a 0019.
+22. ~~Segurança: a autorização das leituras da Central fica na API, não no banco.~~ **Resolvida na 0022 e na 0023** (opção B): a Central lê só pelas 18 funções `ler_*` (19 desde a 0024, com `ler_regioes`; SECURITY DEFINER, permissão conferida no banco antes de buscar, EXECUTE só dela), e a 0023 tirou dela o SELECT direto nas 24 relações da 0014 a 0019.
 23. ~~Leituras da Central que dependiam da 0022 (e-mail, status, usuários sem operador).~~ **Resolvida na 0022**: e-mail e status do usuário em `ler_operadores` e `ler_operador`, e `ler_usuarios_centrais_sem_operador` (`GET /central/usuarios/sem-operador`), só com `conceder_permissao` e nunca no log. O banco não guarda nome (fica no Keycloak).
 
 Pendências 24 a 28: encontradas na etapa 5 da API (escritas de permissões e operadores). A 24, a 25, a 26 (parte do status) e a 27 foram resolvidas na 0022; a 28 ficou fora. A API mantém as pré-checagens, que dão as mesmas respostas dos códigos novos.
@@ -1267,9 +1288,8 @@ Pendências 24 a 28: encontradas na etapa 5 da API (escritas de permissões e op
     - **Fora da 0022 (decidido):** é decisão de produto (uma rota "abrir mão da minha permissão"), e o banco já permite: não precisa de migração.
 29. ~~Cancelamento pelo próprio solicitante sem permissão vigente.~~ **Resolvida na 0022**: os três cancelamentos (reajuste, definição e parâmetro) exigem a permissão também do solicitante, conferida antes de qualquer busca. Sem permissão, SC016 mesmo com um id inexistente.
 
-30. **`administrar_parametros` pede e aprova** (0018; encontrada na etapa 6c da API). A mesma permissão serve para pedir a alteração de um parâmetro sensível e para decidir, e quem pede nunca decide (SC017). Por isso **um parâmetro sensível exige dois titulares** de `administrar_parametros`: com um só, o pedido fica parado até alguém cancelar, e o parâmetro não muda. O reajuste e a definição não têm esse problema, porque pedir e aprovar são permissões separadas. Decidir na 0022 se `administrar_parametros` se divide em pedir e aprovar, como no reajuste, ou se a Central deve sempre ter dois titulares (e a tela avisar quando houver só um).
-    - **Aguardando decisão.** Opções: **(a)** dividir em duas permissões, pedir e aprovar alteração de parâmetro (catálogo por migração; quem tem `administrar_parametros` recebe as duas na carga; o SC017 continua), como no reajuste; **(b)** manter a permissão única e exigir dois titulares, com aviso na tela da Central quando houver só um.
-31. **A Central não lê as regiões** (encontrada na 0023). Desde a 0023 o `safetycar_central` não lê `regiao` nem `regiao_uf`, e não existe `ler_regioes`. A tela de definição da primeira tarifa precisa da lista das 5 regiões e das UFs de cada uma (o atalho de região do lote). Opções: **(a)** uma função `ler_regioes` numa 0024, com a rota `GET /central/regioes`; **(b)** a lista fixa no frontend, copiada da carga IBGE da 0017 (a decisão atual da 6b). **Aguardando decisão.**
+30. ~~**`administrar_parametros` pede e aprova** (0018; encontrada na etapa 6c da API).~~ **Resolvida na 0024** (decidida em 01/12/2026, opção a): a decisão (aprovar e rejeitar) exige a permissão nova `aprovar_alteracao_parametro`, como `aprovar_reajuste_taxa` no reajuste. Diferente do que a opção previa, **ninguém a recebe na carga**: a concessão é explícita e auditada. O SC017 continua incondicional. Ver [Parâmetros de negócio](#parâmetros-de-negócio-0018) (quem faz o quê, aviso dos dois titulares e efeito para quem só decidia).
+31. ~~**A Central não lê as regiões** (encontrada na 0023).~~ **Resolvida na 0024** (decidida em 01/12/2026, opção a): `ler_regioes`, para quem pede ou aprova reajuste, com a rota `GET /central/regioes` na API.
 
 **Pendências da etapa 6 da API da Central** (6a, 6b e 6c feitas):
 
@@ -1278,9 +1298,9 @@ Pendências 24 a 28: encontradas na etapa 5 da API (escritas de permissões e op
 - ~~6b: o limite de corpo de 32 KiB vale **só** em `POST /central/definicoes`.~~ **Feito na 6b**, por decisão, em **duas** rotas: `POST /central/definicoes` e `POST /central/definicoes/simulacao` (para que todo lote pedido possa ser simulado antes). O teste manda 20 KiB a todas as rotas que aceitam corpo: passam só essas duas, e as outras dão `413`. Acima de 32 KiB, `413` também nelas.
 - **6b: o corpo é lido antes do token.** O tamanho é conferido na leitura do corpo, que acontece antes da sessão, como em toda a Central. Um cliente sem token consegue fazer o servidor ler até 32 KiB nessas duas rotas (8 KiB nas outras) antes do `401`. Aceito nesta fase; um proxy com limite por rota, ou a leitura do corpo só depois da sessão, mudaria isso.
 - **6b: a aprovação da definição é irreversível.** `aprovar_definicao_taxa` encerra as regras "a definir" e cria as definidas; não há desfazer. Um valor errado só se corrige por **reajuste** (que exige pedido e aprovação de outro operador). A tela de aprovação deve mostrar a simulação do lote e avisar isso.
-- **6b, interface: `GET /central/regioes`.** Decidido não criar agora. Até haver a rota, a lista das 5 regiões (e das UFs de cada uma, para a tela) fica fixa no frontend, copiada da carga IBGE da 0017. Se a carga mudar por migração, o frontend precisa acompanhar. Desde a 0023 a Central nem lê as regiões direto: ver a pendência 31.
+- ~~**6b, interface: `GET /central/regioes`.**~~ **Feito na 0024 (etapa 2 da API):** `GET /central/regioes` lê `ler_regioes`; a tela não precisa mais de lista fixa (pendência 31).
 - ~~6c: o valor do parâmetro chega como texto decimal ou inteiro seguro, nunca como float.~~ **Feito na 6c:** texto decimal (`^-?\d{1,9}(\.\d{1,6})?$`) ou inteiro seguro; número JSON com fração recebe `400`; o banco recebe `$n::numeric` e devolve `numeric::text`. Os limites ficam no catálogo (SC026).
 - **6c: motivo e referência de alinhamento dos parâmetros** são texto livre e aparecem no histórico (`GET /central/parametros/:chave/historico`). Vale o mesmo aviso da pendência 20 na tela de alterar e de pedir.
 - **6c: o percentual do parâmetro é em %** (`limite_variacao_reajuste = 20` é 20%), e o reajuste usa pontos-base (`percentualBp`). A tela não pode misturar as escalas.
 - **6c: o limite muda só para pedidos novos.** O reajuste copia o limite no pedido (`limiteBpNaCriacao`), então trocar `limite_variacao_reajuste` não afeta pedidos de reajuste em aberto.
-- **6c: dois titulares** de `administrar_parametros` para mudar um parâmetro sensível (pendência 30).
+- **6c: dois titulares** para mudar um parâmetro sensível: desde a 0024, um com `administrar_parametros` (pede) e outro com `aprovar_alteracao_parametro` (decide). A tela deve avisar quando não houver os dois (pendência 30, resolvida).
