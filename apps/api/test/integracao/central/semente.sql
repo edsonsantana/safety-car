@@ -14,8 +14,8 @@
 -- 09                09                 central ativo, sem cadastro de operador: ALVO do cadastro (etapa 5)
 -- 10                10                 operador ativo, só aprovar_reajuste_taxa: segundo aprovador (6a)
 -- 11                11                 operador ativo, solicitar E aprovar_reajuste_taxa: autoaprovação (6a)
--- 12                12                 operador ativo, só administrar_parametros: pede (e tenta decidir o próprio pedido) (6c)
--- 13                13                 operador ativo, só administrar_parametros: aprova (6c)
+-- 12                12                 operador ativo, só administrar_parametros: altera, pede e cancela; não decide (6c, 0024)
+-- 13                13                 operador ativo, só aprovar_alteracao_parametro: aprova e rejeita; não pede nem cancela (0024)
 --
 -- As escritas da etapa 5 rodam DEPOIS das leituras e devolvem 08 ao estado inicial (ativo, sem
 -- permissão vigente). O cadastro de 09 como operador não se desfaz (operador não é excluído):
@@ -130,16 +130,17 @@ SELECT solicitar_definicao_taxa('00000000-0000-4000-8000-0000000a0a05',
          '[{"tipo_parceiro":"mecanica","servico":"combustivel","componente":"nao_comparecimento","valor":1500,"regiao":"sul"}]',
          '[TESTE] definição em aberto');
 
--- Etapa 6c: operadores 12 e 13, só com administrar_parametros, e um histórico fictício de
--- parâmetros. O limite de variação do reajuste NÃO muda aqui (os testes da 6a contam com 20%), e
--- nenhum pedido fica em aberto (bloquearia os pedidos da integração com SC024).
+-- Etapa 6c: operadores 12 (só administrar_parametros) e 13 (só aprovar_alteracao_parametro, desde
+-- a 0024: a decisão do pedido de parâmetro sensível tem permissão própria), e um histórico
+-- fictício de parâmetros. O limite de variação do reajuste NÃO muda aqui (os testes da 6a contam
+-- com 20%), e nenhum pedido fica em aberto (bloquearia os pedidos da integração com SC024).
 SELECT cadastrar_operador('00000000-0000-4000-8000-0000000a0a01', u::uuid, '[TESTE] equipe de parâmetros')
   FROM unnest(ARRAY['00000000-0000-4000-8000-0000000a0a12',
                     '00000000-0000-4000-8000-0000000a0a13']) u;
-SELECT conceder_permissao('00000000-0000-4000-8000-0000000a0a01', u::uuid,
-                          'administrar_parametros', '[TESTE] parâmetros')
-  FROM unnest(ARRAY['00000000-0000-4000-8000-0000000a0a12',
-                    '00000000-0000-4000-8000-0000000a0a13']) u;
+SELECT conceder_permissao('00000000-0000-4000-8000-0000000a0a01', '00000000-0000-4000-8000-0000000a0a12',
+                          'administrar_parametros', '[TESTE] parâmetros');
+SELECT conceder_permissao('00000000-0000-4000-8000-0000000a0a01', '00000000-0000-4000-8000-0000000a0a13',
+                          'aprovar_alteracao_parametro', '[TESTE] decide parâmetros');
 -- Parâmetro comum, direto: alerta_documento_dias 30 → 45.
 SELECT alterar_parametro('00000000-0000-4000-8000-0000000a0a12', 'alerta_documento_dias', 45,
                          '[TESTE] alerta mais cedo', '[TESTE] referência fictícia');

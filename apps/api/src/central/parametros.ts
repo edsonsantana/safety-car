@@ -5,9 +5,10 @@ import type { Pagina, Paginacao, SituacaoReajuste } from './leituras.ts';
 import type { DecisaoEntrada } from './reajuste.ts';
 
 /**
- * Parâmetros de negócio pela Central (etapa 6c), pelas funções da 0018. Todas exigem
- * administrar_parametros (linhas 304, 330, 363 e 399 da 0018); o cancelamento aceita, no banco,
- * também o próprio solicitante (430 a 433), mas a API exige a permissão (pendência 29).
+ * Parâmetros de negócio pela Central (etapa 6c), pelas funções da 0018. Alterar, pedir e cancelar
+ * exigem administrar_parametros; desde a 0024, aprovar e rejeitar exigem aprovar_alteracao_parametro
+ * (conferida antes do motivo e da busca), e as leituras do histórico e dos pedidos aceitam uma das
+ * duas. O cancelamento exige a permissão também do solicitante (0022, pendência 29).
  *
  * O CAMINHO é do catálogo (parametro.sensivel), não da API:
  * - parâmetro comum: alterado direto (alterar_parametro); por pedido, SC027 (335);
@@ -25,6 +26,11 @@ import type { DecisaoEntrada } from './reajuste.ts';
  */
 
 export const PERMISSAO_PARAMETROS = 'administrar_parametros';
+/**
+ * Decisão (aprovar e rejeitar) do pedido de alteração de parâmetro sensível, desde a 0024
+ * (pendência 30). Quem pede nunca decide (SC017), mesmo com as duas permissões.
+ */
+export const PERMISSAO_APROVAR_PARAMETRO = 'aprovar_alteracao_parametro';
 
 export type TipoParametro = 'percentual' | 'dias';
 

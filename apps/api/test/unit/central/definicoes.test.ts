@@ -11,10 +11,12 @@ import {
   itensParaBanco,
   MAXIMO_ITENS_DEFINICAO,
   MAXIMO_REGRAS_DEFINICAO,
+  type Regiao,
   regrasNoPiorCaso,
 } from '../../../src/central/definicao.ts';
 import { ErroFuncaoBanco } from '../../../src/central/erros.ts';
 import type { Recusa } from '../../../src/central/escritas.ts';
+import { criarLimites, type Limites } from '../../../src/central/limite.ts';
 import {
   esquemaPedidoDefinicao,
   esquemaSimulacaoDefinicao,
@@ -33,6 +35,8 @@ import {
 const SUB_SOLICITA = uuidTeste(0xd01);
 const SUB_APROVA = uuidTeste(0xd02);
 const SUB_CONCEDE = uuidTeste(0xd03);
+/** As duas permissões de parâmetro, nenhuma de reajuste: não lê as regiões. */
+const SUB_PARAMETROS = uuidTeste(0xd04);
 const ATOR_SOLICITA = uuidTeste(0xd11);
 const ATOR_APROVA = uuidTeste(0xd12);
 const LOTE = uuidTeste(0xd21);
@@ -55,7 +59,13 @@ after(async () => {
   await Promise.all(apps.map((app) => app.close()));
 });
 
-function montar() {
+/** Regiões fictícias no formato de ler_regioes (0024). */
+const REGIOES: Regiao[] = [
+  { codigo: 'norte', nome: 'Norte (fictícia)', ufs: ['AC', 'AM'] },
+  { codigo: 'sul', nome: 'Sul (fictícia)', ufs: ['PR', 'RS', 'SC'] },
+];
+
+function montar(limites?: (agora: number) => Limites) {
   const agora = Date.now();
   const banco = new BancoCentralFalso(
     new Map([
@@ -74,9 +84,25 @@ function montar() {
         SUB_CONCEDE,
         { ator: uuidTeste(0xd13), permissoes: [{ codigo: 'conceder_permissao', sensivel: true }] },
       ],
+      [
+        SUB_PARAMETROS,
+        {
+          ator: uuidTeste(0xd14),
+          permissoes: [
+            { codigo: 'administrar_parametros', sensivel: true },
+            { codigo: 'aprovar_alteracao_parametro', sensivel: true },
+          ],
+        },
+      ],
     ]),
   );
-  const montado = montarAppCentral({ chaves, banco, agora: () => agora });
+  banco.regioes = REGIOES;
+  const montado = montarAppCentral({
+    chaves,
+    banco,
+    agora: () => agora,
+    ...(limites === undefined ? {} : { limites: limites(agora) }),
+  });
   apps.push(montado.app);
   return { ...montado, banco, agora };
 }
@@ -480,5 +506,76 @@ describe('simulações e leituras: sem OTP recente, com solicitar ou aprovar', (
       sub: SUB_SOLICITA,
     });
     assert.equal(filtroRuim.statusCode, 400);
+  });
+});
+
+describe('GET /central/regioes (0024): solicitar OU aprovar reajuste, sem OTP recente', () => {
+  test('200 com {itens: [{codigo, nome, ufs}]} para quem pede ou aprova, mesmo com OTP antigo', async () => {
+    const montado = montar();
+    for (const [sub, ator] of [
+      [SUB_SOLICITA, ATOR_SOLICITA],
+      [SUB_APROVA, ATOR_APROVA],
+    ] as const) {
+      const resposta = await chamar(montado, {
+        metodo: 'GET',
+        url: '/central/regioes',
+        sub,
+        idadeOtp: 86_400,
+      });
+      assert.equal(resposta.statusCode, 200);
+      assert.equal(resposta.headers['cache-control'], 'no-store');
+      assert.deepEqual(resposta.json(), { itens: REGIOES });
+      assert.equal(montado.banco.atoresLeitura.at(-1), ator, 'o ator vem do token');
+    }
+  });
+
+  test('403 uniforme para quem não pede nem aprova reajuste, sem consultar o banco', async () => {
+    const montado = montar();
+    for (const sub of [SUB_CONCEDE, SUB_PARAMETROS]) {
+      const resposta = await chamar(montado, { metodo: 'GET', url: '/central/regioes', sub });
+      assert.equal(resposta.statusCode, 403);
+      assert.deepEqual(corpoErro(resposta), {
+        codigo: 'acesso_negado',
+        mensagem: 'Acesso negado.',
+      });
+    }
+    assert.deepEqual(montado.banco.leituras, []);
+  });
+
+  test('falha do banco: SC016 → 403; outra falha → 500, sem detalhe', async () => {
+    const montado = montar();
+    montado.banco.falhaLeitura = new ErroFuncaoBanco('ler_regioes', 'SC016');
+    const negado = await chamar(montado, {
+      metodo: 'GET',
+      url: '/central/regioes',
+      sub: SUB_SOLICITA,
+    });
+    assert.equal(negado.statusCode, 403);
+    assert.equal(corpoErro(negado).codigo, 'acesso_negado');
+    montado.banco.falhaLeitura = new ErroFuncaoBanco('ler_regioes', '42883');
+    const falha = await chamar(montado, {
+      metodo: 'GET',
+      url: '/central/regioes',
+      sub: SUB_SOLICITA,
+    });
+    assert.equal(falha.statusCode, 500);
+  });
+
+  test('consome o limite de LEITURA, não o de escrita', async () => {
+    const montado = montar((agora) =>
+      criarLimites(() => agora, {
+        leituraPorMinuto: 2,
+        escritaPorMinuto: 100,
+        falhasPorMinuto: 100,
+      }),
+    );
+    const status: number[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      status.push(
+        (await chamar(montado, { metodo: 'GET', url: '/central/regioes', sub: SUB_SOLICITA }))
+          .statusCode,
+      );
+    }
+    assert.deepEqual(status, [200, 200, 429]);
   });
 });

@@ -191,7 +191,16 @@ export interface PedidoDefinicao {
   motivo: string;
 }
 
+/** Região (carga IBGE da 0017), atalho de escopo do lote, com as UFs em ordem alfabética. */
+export interface Regiao {
+  codigo: string;
+  nome: string;
+  ufs: string[];
+}
+
 export interface DefinicoesCentral {
+  /** Regiões com as UFs (ler_regioes, 0024), em ordem de código. */
+  listarRegioes(ator: string): Promise<Regiao[]>;
   /** solicitar_definicao_taxa (0017). */
   solicitarDefinicao(pedido: PedidoDefinicao): Promise<DefinicaoCriada>;
   /** aprovar_definicao_taxa (0017), com as regras criadas lidas na mesma transação. */
@@ -381,6 +390,17 @@ function decidir(
 
 export function criarDefinicoesCentral(executor: PoolCentral): DefinicoesCentral {
   return {
+    listarRegioes(ator) {
+      // ler_regioes (0024): a permissão (solicitar ou aprovar reajuste) é conferida no banco;
+      // a ordem (código; UFs em ordem alfabética) vem da função.
+      return executar<Regiao>(
+        executor,
+        'ler_regioes',
+        'SELECT codigo, nome, ufs FROM ler_regioes($1::uuid)',
+        [ator],
+      );
+    },
+
     solicitarDefinicao({ ator, itens, motivo }) {
       return emTransacao(executor, async (conexao) => {
         const [criado] = await executar<{ id: string }>(

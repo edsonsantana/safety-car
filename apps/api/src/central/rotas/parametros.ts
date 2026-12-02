@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 
 import { contexto, exigeAlgumaPermissao, exigeOtpRecente, exigePermissao } from '../acesso.ts';
 import { CAMINHO_INCORRETO, JA_DECIDIDO, NADA_A_ALTERAR, NAO_ENCONTRADO } from '../erros.ts';
-import { PERMISSAO_PARAMETROS } from '../parametros.ts';
+import { PERMISSAO_APROVAR_PARAMETRO, PERMISSAO_PARAMETROS } from '../parametros.ts';
 import type { RecursosCentral } from '../plugin.ts';
 import {
   corpoJson,
@@ -23,38 +23,51 @@ import { valorOuRecusa } from './respostas.ts';
  * Parâmetros de negócio (etapa 6c), pelas funções da 0018.
  *
  * Leituras (sem OTP recente):
- * - GET /central/parametros                        administrar_parametros, solicitar OU aprovar
- *   reajuste (quem pede reajuste precisa ver o limite de variação). pedidoEmAberto é booleano:
- *   o id do pedido só sai nas rotas que exigem administrar_parametros.
- * - GET /central/parametros/:chave/historico       administrar_parametros
- * - GET /central/parametro-alteracoes              administrar_parametros
- * - GET /central/parametro-alteracoes/:id          administrar_parametros
+ * - GET /central/parametros                        administrar_parametros, aprovar_alteracao_
+ *   parametro, solicitar OU aprovar reajuste (quem pede reajuste precisa ver o limite de
+ *   variação). pedidoEmAberto é booleano: o id do pedido só sai nas rotas abaixo.
+ * - GET /central/parametros/:chave/historico       administrar_parametros OU aprovar_alteracao_parametro
+ * - GET /central/parametro-alteracoes              administrar_parametros OU aprovar_alteracao_parametro
+ * - GET /central/parametro-alteracoes/:id          administrar_parametros OU aprovar_alteracao_parametro
  *
- * Escritas (★: permissão → OTP recente → 415 → 400 → transação com a função do banco), todas
- * com administrar_parametros:
- * - PUT  /central/parametros/:chave                        parâmetro comum, direto   → 200
- * - POST /central/parametro-alteracoes                     parâmetro sensível, pedido → 201
- * - POST /central/parametro-alteracoes/:id/aprovacao                                  → 200
- * - POST /central/parametro-alteracoes/:id/rejeicao                                   → 204
- * - POST /central/parametro-alteracoes/:id/cancelamento                               → 204
+ * Escritas (★: permissão → OTP recente → 415 → 400 → transação com a função do banco):
+ * - PUT  /central/parametros/:chave                 administrar_parametros, comum, direto  → 200
+ * - POST /central/parametro-alteracoes              administrar_parametros, sensível       → 201
+ * - POST /central/parametro-alteracoes/:id/aprovacao     aprovar_alteracao_parametro (0024) → 200
+ * - POST /central/parametro-alteracoes/:id/rejeicao      aprovar_alteracao_parametro (0024) → 204
+ * - POST /central/parametro-alteracoes/:id/cancelamento  administrar_parametros             → 204
  *
  * Os pedidos ficam em /central/parametro-alteracoes, e não em /central/parametros/alteracoes,
  * para que nenhuma chave de parâmetro colida com um segmento fixo da rota.
- * Quem pede nunca aprova nem rejeita: o banco recusa com SC017 (403 acao_sobre_si_mesmo).
+ * Quem pede nunca aprova nem rejeita, mesmo com as duas permissões: o banco recusa com SC017
+ * (403 acao_sobre_si_mesmo). Quem só decide não cancela (rejeita).
  */
 export function rotasParametros(escopo: FastifyInstance, recursos: RecursosCentral): void {
   const banco = recursos.banco;
   const otp = exigeOtpRecente(recursos.acr, recursos.otpRecenteSegundos, recursos.agora);
   const administrar = exigePermissao(banco, PERMISSAO_PARAMETROS);
-  const leitura = { preHandler: [recursos.sessao, administrar] };
+  const leitura = {
+    preHandler: [
+      recursos.sessao,
+      exigeAlgumaPermissao(banco, [PERMISSAO_PARAMETROS, PERMISSAO_APROVAR_PARAMETRO]),
+    ],
+  };
   const escrita = { preHandler: [recursos.sessao, administrar, otp] };
+  const decisao = {
+    preHandler: [recursos.sessao, exigePermissao(banco, PERMISSAO_APROVAR_PARAMETRO), otp],
+  };
 
   escopo.get(
     '/parametros',
     {
       preHandler: [
         recursos.sessao,
-        exigeAlgumaPermissao(banco, [PERMISSAO_PARAMETROS, PERMISSAO_SOLICITAR, PERMISSAO_APROVAR]),
+        exigeAlgumaPermissao(banco, [
+          PERMISSAO_PARAMETROS,
+          PERMISSAO_APROVAR_PARAMETRO,
+          PERMISSAO_SOLICITAR,
+          PERMISSAO_APROVAR,
+        ]),
       ],
     },
     async (req) => ({ itens: await banco.listarParametros(contexto(req).ator) }),
@@ -121,7 +134,7 @@ export function rotasParametros(escopo: FastifyInstance, recursos: RecursosCentr
     nada_a_alterar: NADA_A_ALTERAR,
   } as const;
 
-  escopo.post('/parametro-alteracoes/:id/aprovacao', escrita, async (req) => {
+  escopo.post('/parametro-alteracoes/:id/aprovacao', decisao, async (req) => {
     const corpo = corpoJson(req);
     const { id } = validar(esquemaId, req.params);
     const { motivo } = validar(esquemaDecisao, corpo);
@@ -129,7 +142,7 @@ export function rotasParametros(escopo: FastifyInstance, recursos: RecursosCentr
     return valorOuRecusa(resultado, recusasDecisao);
   });
 
-  escopo.post('/parametro-alteracoes/:id/rejeicao', escrita, async (req, reply) => {
+  escopo.post('/parametro-alteracoes/:id/rejeicao', decisao, async (req, reply) => {
     const corpo = corpoJson(req);
     const { id } = validar(esquemaId, req.params);
     const { motivo } = validar(esquemaDecisao, corpo);

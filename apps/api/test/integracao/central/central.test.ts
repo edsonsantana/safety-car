@@ -47,9 +47,9 @@ const ALVO_CADASTRO = 9;
 const APROVA_2 = 10;
 /** Pede e aprova reajuste (6a): prova a recusa de autoaprovação. */
 const PEDE_E_APROVA = 11;
-/** Só administrar_parametros: pede alteração de parâmetro e tenta decidir o próprio pedido (6c). */
+/** Só administrar_parametros: altera, pede e cancela; não decide (6c, 0024). */
 const PARAMETROS_PEDE = 12;
-/** Só administrar_parametros: aprova (6c). */
+/** Só aprovar_alteracao_parametro: aprova e rejeita; não altera, não pede nem cancela (0024). */
 const PARAMETROS_APROVA = 13;
 /** Sub que não existe na semente. */
 const SUB_DESCONHECIDO = '00000000-0000-4000-8000-0000000a0bff';
@@ -273,6 +273,7 @@ describe('leituras da Central (etapa 4) com o banco real', () => {
       [
         'administrar_parametros',
         'analisar_cadastros',
+        'aprovar_alteracao_parametro',
         'aprovar_reajuste_taxa',
         'conceder_permissao',
         'solicitar_reajuste_taxa',
@@ -295,7 +296,7 @@ describe('leituras da Central (etapa 4) com o banco real', () => {
     const todos = resposta.json<PaginaJson<{ id: string; email: string; status: string }>>();
     // Etapa 5: a semente ganhou o operador 08 (alvo das escritas); o 09 só vira operador nas
     // escritas, que rodam depois destas leituras. Etapa 6a: mais os operadores 10 e 11.
-    // Etapa 6c: mais os operadores 12 e 13 (administrar_parametros).
+    // Etapa 6c: mais os operadores 12 (administrar_parametros) e 13 (aprovar_alteracao_parametro).
     assert.equal(todos.total, 11, 'operadores 01, 02, 03, 05, 06, 07, 08, 10, 11, 12 e 13');
     assert.deepEqual(
       todos.itens.map((o) => o.id).sort(),
@@ -1749,7 +1750,7 @@ describe('parâmetros (etapa 6c) com o banco real', () => {
 
   test('permissões: lista para parâmetros, solicitar ou aprovar reajuste; o resto, só parâmetros', async () => {
     const antes = await totais();
-    for (const n of [PARAMETROS_PEDE, SO_SOLICITA, SO_APROVA]) {
+    for (const n of [PARAMETROS_PEDE, PARAMETROS_APROVA, SO_SOLICITA, SO_APROVA]) {
       assert.equal((await chamar(n, 'GET', '/central/parametros')).statusCode, 200, String(n));
     }
     for (const n of [ADMIN, SEM_PERMISSAO]) {
@@ -1775,6 +1776,31 @@ describe('parâmetros (etapa 6c) com o banco real', () => {
         assert.equal(resposta.statusCode, 403, `${String(n)} ${metodo} ${url}`);
         assert.equal(erro(resposta), 'acesso_negado');
       }
+    }
+    // 0024: a decisão é de aprovar_alteracao_parametro. O 12 (só administra) não decide; o 13
+    // (só decide) não altera, não pede nem cancela. Mesmo 403 uniforme da pré-conferência.
+    const [ler1, ler2, ler3, alterar1, pedir1, aprovar1, rejeitar1, cancelar1] = casos;
+    for (const [n, negados] of [
+      [PARAMETROS_PEDE, [aprovar1, rejeitar1]],
+      [PARAMETROS_APROVA, [alterar1, pedir1, cancelar1]],
+    ] as const) {
+      for (const caso of negados) {
+        assert.ok(caso !== undefined);
+        const [metodo, url, corpo] = caso;
+        const resposta = await chamar(n, metodo, url, corpo);
+        assert.equal(resposta.statusCode, 403, `${String(n)} ${metodo} ${url}`);
+        assert.equal(erro(resposta), 'acesso_negado');
+      }
+    }
+    // Quem só decide lê o histórico, os pedidos e o detalhe (este não existe: 404).
+    for (const [caso, status] of [
+      [ler1, 200],
+      [ler2, 200],
+      [ler3, 404],
+    ] as const) {
+      assert.ok(caso !== undefined);
+      const resposta = await chamar(PARAMETROS_APROVA, caso[0], caso[1]);
+      assert.equal(resposta.statusCode, status, caso[1]);
     }
     assert.deepEqual(await totais(), antes, 'nada gravado');
   });
@@ -1912,7 +1938,7 @@ describe('parâmetros (etapa 6c) com o banco real', () => {
 
     // O número 1e2 do JSON vira 100 no JSON.parse: é aceito como o inteiro 100.
     const notacao = await chamar(
-      PARAMETROS_APROVA,
+      PARAMETROS_PEDE,
       'PUT',
       '/central/parametros/alerta_documento_dias',
       undefined,
@@ -1931,16 +1957,24 @@ describe('parâmetros (etapa 6c) com o banco real', () => {
     assert.deepEqual([criado.valorNovo, criado.valorNaCriacao], ['25.5', '20']);
     assert.equal((await parametro('limite_variacao_reajuste')).pedidoEmAberto, true);
 
-    // Autoaprovação sempre recusada (SC017), sem exceção.
+    // 0024: quem pede (só administrar_parametros) não decide nem o próprio pedido: 403 uniforme
+    // da pré-conferência, antes de o banco recusar com SC017 (coberto nos testes do banco, 29).
     for (const acao of ['aprovacao', 'rejeicao'] as const) {
       const proprio = await decidir(PARAMETROS_PEDE, criado.id, acao);
       assert.equal(proprio.statusCode, 403, acao);
-      assert.equal(erro(proprio), 'acao_sobre_si_mesmo');
+      assert.equal(erro(proprio), 'acesso_negado');
     }
-    const segundo = await pedir(PARAMETROS_APROVA, 'limite_variacao_reajuste', '30');
+    // Quem só decide não pede (nem com o pedido em aberto) nem cancela.
+    const doAprovador = await pedir(PARAMETROS_APROVA, 'limite_variacao_reajuste', '30');
+    assert.equal(doAprovador.statusCode, 403);
+    assert.equal(erro(doAprovador), 'acesso_negado');
+    const cancelaAprovador = await decidir(PARAMETROS_APROVA, criado.id, 'cancelamento');
+    assert.equal(cancelaAprovador.statusCode, 403);
+    assert.equal(erro(cancelaAprovador), 'acesso_negado');
+    const segundo = await pedir(PARAMETROS_PEDE, 'limite_variacao_reajuste', '30');
     assert.equal(segundo.statusCode, 409);
     assert.equal(erro(segundo), 'pedido_em_aberto');
-    const comum = await pedir(PARAMETROS_APROVA, 'alerta_documento_dias', '90');
+    const comum = await pedir(PARAMETROS_PEDE, 'alerta_documento_dias', '90');
     assert.equal(comum.statusCode, 409);
     assert.equal(erro(comum), 'caminho_incorreto');
 
@@ -1974,19 +2008,21 @@ describe('parâmetros (etapa 6c) com o banco real', () => {
   });
 
   test('rejeitar e cancelar; e o limite volta a 20 por um pedido aprovado', async () => {
-    const rejeitar = (await pedir(PARAMETROS_APROVA, 'limite_variacao_reajuste', '22')).json<{
+    const rejeitar = (await pedir(PARAMETROS_PEDE, 'limite_variacao_reajuste', '22')).json<{
       id: string;
     }>().id;
-    assert.equal((await decidir(PARAMETROS_PEDE, rejeitar, 'rejeicao')).statusCode, 204);
+    assert.equal((await decidir(PARAMETROS_APROVA, rejeitar, 'rejeicao')).statusCode, 204);
     pedidos.push({ id: rejeitar, situacao: 'rejeitado' });
-    const deNovo = await decidir(PARAMETROS_PEDE, rejeitar, 'rejeicao');
+    const deNovo = await decidir(PARAMETROS_APROVA, rejeitar, 'rejeicao');
     assert.equal(deNovo.statusCode, 409);
     assert.equal(erro(deNovo), 'ja_decidido');
 
-    const cancelar = (await pedir(PARAMETROS_APROVA, 'limite_variacao_reajuste', '22')).json<{
+    const cancelar = (await pedir(PARAMETROS_PEDE, 'limite_variacao_reajuste', '22')).json<{
       id: string;
     }>().id;
-    assert.equal((await decidir(PARAMETROS_APROVA, cancelar, 'cancelamento')).statusCode, 204);
+    // O 13 (só decide) não cancela; o 12, que pediu e administra, cancela.
+    assert.equal((await decidir(PARAMETROS_APROVA, cancelar, 'cancelamento')).statusCode, 403);
+    assert.equal((await decidir(PARAMETROS_PEDE, cancelar, 'cancelamento')).statusCode, 204);
     pedidos.push({ id: cancelar, situacao: 'cancelado' });
     assert.equal((await decidir(PARAMETROS_PEDE, id(1), 'cancelamento')).statusCode, 404);
 
@@ -2052,5 +2088,74 @@ describe('parâmetros (etapa 6c) com o banco real', () => {
       [],
     );
     assert.equal(comEmail.rows[0]?.total, '0');
+  });
+});
+
+describe('regiões (0024) com o banco real', () => {
+  const get = async (n: number) => {
+    const { app, log } = montar();
+    // OTP antigo: a leitura não exige OTP recente.
+    const token = await tokenCentral(chaves, sub(n), {
+      auth_time: Math.floor(Date.now() / 1000) - 86_400,
+    });
+    const resposta = await app.inject({
+      method: 'GET',
+      url: '/central/regioes',
+      headers: { authorization: `Bearer ${token}` },
+    });
+    assert.ok(!log.texto.includes(sub(n)) && !log.texto.includes(id(n)), 'sub e ator fora do log');
+    assert.equal(resposta.headers['cache-control'], 'no-store');
+    return resposta;
+  };
+
+  test('GET /central/regioes: as 5 regiões do IBGE com as UFs, para quem pede ou aprova reajuste', async () => {
+    const esperado = {
+      itens: [
+        { codigo: 'centro_oeste', nome: 'Centro-Oeste', ufs: ['DF', 'GO', 'MS', 'MT'] },
+        {
+          codigo: 'nordeste',
+          nome: 'Nordeste',
+          ufs: ['AL', 'BA', 'CE', 'MA', 'PB', 'PE', 'PI', 'RN', 'SE'],
+        },
+        { codigo: 'norte', nome: 'Norte', ufs: ['AC', 'AM', 'AP', 'PA', 'RO', 'RR', 'TO'] },
+        { codigo: 'sudeste', nome: 'Sudeste', ufs: ['ES', 'MG', 'RJ', 'SP'] },
+        { codigo: 'sul', nome: 'Sul', ufs: ['PR', 'RS', 'SC'] },
+      ],
+    };
+    for (const n of [SO_SOLICITA, SO_APROVA, PEDE_E_APROVA]) {
+      const resposta = await get(n);
+      assert.equal(resposta.statusCode, 200, String(n));
+      assert.deepEqual(resposta.json(), esperado, String(n));
+    }
+    const ufs = esperado.itens.flatMap((r) => r.ufs);
+    assert.equal(new Set(ufs).size, 27, 'as 27 UFs, cada uma numa região só');
+    assert.ok(
+      esperado.itens.every((r) => r.ufs.length <= UFS_POR_REGIAO_PIOR_CASO),
+      'nenhuma região passa do pior caso usado nos tetos da definição',
+    );
+  });
+
+  test('403 uniforme para quem não pede nem aprova reajuste (12, 13, administrador e sem permissão)', async () => {
+    for (const n of [PARAMETROS_PEDE, PARAMETROS_APROVA, ADMIN, SEM_PERMISSAO]) {
+      const resposta = await get(n);
+      assert.equal(resposta.statusCode, 403, String(n));
+      assert.deepEqual(corpoErro(resposta), {
+        codigo: 'acesso_negado',
+        mensagem: 'Acesso negado.',
+      });
+    }
+  });
+
+  test('ler_regioes confere a permissão no banco (SC016) e o app não a executa (42501)', async () => {
+    const erro = await banco.listarRegioes(id(PARAMETROS_PEDE)).then(
+      () => assert.fail('quem só administra parâmetros não lê as regiões'),
+      (e: unknown) => e,
+    );
+    assert.ok(erro instanceof ErroFuncaoBanco);
+    assert.deepEqual([erro.funcao, erro.sqlstate], ['ler_regioes', 'SC016']);
+    await assert.rejects(
+      pools().app.query('SELECT codigo FROM ler_regioes($1::uuid)', [id(SO_SOLICITA)]),
+      (e: unknown) => (e as { code?: string }).code === '42501',
+    );
   });
 });

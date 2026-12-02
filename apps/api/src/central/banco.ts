@@ -172,10 +172,18 @@ export const SENTINELA_0022 =
   'ler_reajustes(uuid, integer, integer, text, timestamptz, timestamptz)';
 
 /**
+ * Sentinela da 0024: GET /central/regioes lê por ler_regioes, e a decisão de parâmetro sensível
+ * passa a exigir aprovar_alteracao_parametro (as rotas já pré-conferem a permissão nova). Sem a
+ * 0024, as rotas de decisão negariam a todos e as regiões dariam 500: a API não sobe.
+ */
+export const SENTINELA_0024 = 'ler_regioes(uuid)';
+
+/**
  * Confere, na subida, o papel do pool da Central: é o safetycar_central, sem superusuário nem
- * DDL, continua sem ler usuario, já executa ator_central (0021) e as leituras ler_* (0022,
- * pela sentinela ler_reajustes). NÃO confere a ausência de SELECT direto: isso é da 0023,
- * aplicada depois desta API (ordem de deploy 0022 → API → 0023), e fica nos testes de banco.
+ * DDL, continua sem ler usuario, já executa ator_central (0021), as leituras ler_* (0022, pela
+ * sentinela ler_reajustes) e ler_regioes (0024). NÃO confere a ausência de SELECT direto: isso é
+ * da 0023, aplicada depois da API da 0022 (ordem de deploy 0022 → API → 0023), e fica nos testes
+ * de banco.
  */
 export async function verificarPapelCentral(pool: Executor): Promise<string> {
   const { rows } = await pool.query<{
@@ -185,6 +193,7 @@ export async function verificarPapelCentral(pool: Executor): Promise<string> {
     le_usuario: boolean;
     ator_central: boolean | null;
     leituras_0022: boolean | null;
+    leituras_0024: boolean | null;
   }>(
     `SELECT current_user AS papel,
             r.rolsuper AS superusuario,
@@ -195,10 +204,13 @@ export async function verificarPapelCentral(pool: Executor): Promise<string> {
             END AS ator_central,
             CASE WHEN to_regprocedure($1) IS NULL THEN NULL
                  ELSE has_function_privilege(current_user, to_regprocedure($1), 'EXECUTE')
-            END AS leituras_0022
+            END AS leituras_0022,
+            CASE WHEN to_regprocedure($2) IS NULL THEN NULL
+                 ELSE has_function_privilege(current_user, to_regprocedure($2), 'EXECUTE')
+            END AS leituras_0024
        FROM pg_roles r
       WHERE r.rolname = current_user`,
-    [SENTINELA_0022],
+    [SENTINELA_0022, SENTINELA_0024],
   );
   const linha = rows[0];
   if (linha === undefined)
@@ -224,6 +236,11 @@ export async function verificarPapelCentral(pool: Executor): Promise<string> {
   if (linha.leituras_0022 !== true) {
     throw new ErroPapelBanco(
       'o safetycar_central não executa as leituras ler_*: aplique a migração 0022 (bash db/scripts/migrar.sh)',
+    );
+  }
+  if (linha.leituras_0024 !== true) {
+    throw new ErroPapelBanco(
+      'o safetycar_central não executa ler_regioes: aplique a migração 0024 (bash db/scripts/migrar.sh)',
     );
   }
   return linha.papel;

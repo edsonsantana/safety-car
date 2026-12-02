@@ -4,10 +4,19 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import type pg from 'pg';
+import pg from 'pg';
 
-import { type Conexao, criarBancoCentral, type PoolCentral } from '../../../src/central/banco.ts';
+import { ErroPapelBanco } from '../../../src/banco.ts';
+import {
+  type Conexao,
+  criarBancoCentral,
+  type PoolCentral,
+  SENTINELA_0022,
+  SENTINELA_0024,
+  verificarPapelCentral,
+} from '../../../src/central/banco.ts';
 import type { ItemDefinicao } from '../../../src/central/definicao.ts';
+import { ErroFuncaoBanco } from '../../../src/central/erros.ts';
 import { uuidTeste } from '../../apoio-central.ts';
 
 const ATOR = uuidTeste(0x3a);
@@ -249,5 +258,85 @@ describe('simulações e leituras', () => {
     assert.equal(gravado.valor, 15000);
     assert.deepEqual(detalhe.regras, []);
     semSelectAsterisco(consultas);
+  });
+});
+
+describe('listarRegioes (ler_regioes, 0024)', () => {
+  test('uma consulta no pool, com o ator como parâmetro e as colunas listadas', async () => {
+    const regioes = [
+      { codigo: 'norte', nome: 'Norte', ufs: ['AC', 'AM'] },
+      { codigo: 'sul', nome: 'Sul', ufs: ['PR', 'RS', 'SC'] },
+    ];
+    const { banco, consultas } = poolFalso([['FROM ler_regioes(', regioes]]);
+    assert.deepEqual(await banco.listarRegioes(ATOR), regioes);
+    assert.equal(consultas.length, 1);
+    const consulta = primeiro(consultas);
+    assert.equal(consulta.via, 'pool', 'leitura avulsa, sem transação');
+    assert.equal(consulta.texto, 'SELECT codigo, nome, ufs FROM ler_regioes($1::uuid)');
+    assert.deepEqual(consulta.valores, [ATOR]);
+    semSelectAsterisco(consultas);
+  });
+
+  test('erro do banco vira ErroFuncaoBanco de ler_regioes, sem a mensagem', async () => {
+    const pool: PoolCentral = {
+      query: () => {
+        const erro = new pg.DatabaseError(`mensagem com ${ATOR}`, 0, 'error');
+        erro.code = 'SC016';
+        return Promise.reject(erro);
+      },
+    };
+    const erro = await criarBancoCentral(pool)
+      .listarRegioes(ATOR)
+      .catch((e: unknown) => e);
+    assert.ok(erro instanceof ErroFuncaoBanco);
+    assert.equal(erro.funcao, 'ler_regioes');
+    assert.equal(erro.sqlstate, 'SC016');
+    assert.ok(!erro.message.includes(ATOR));
+  });
+});
+
+describe('verificarPapelCentral: sentinelas da 0022 e da 0024', () => {
+  const linha = (extra: Record<string, unknown> = {}) => ({
+    papel: 'safetycar_central',
+    superusuario: false,
+    ddl: false,
+    le_usuario: false,
+    ator_central: true,
+    leituras_0022: true,
+    leituras_0024: true,
+    ...extra,
+  });
+  const executor = (resposta: Record<string, unknown>) => {
+    const valores: unknown[][] = [];
+    const pool: PoolCentral = {
+      query: ((_texto: string, v: unknown[]) => {
+        valores.push(v);
+        return Promise.resolve({ rows: [resposta] } as unknown as pg.QueryResult);
+      }) as PoolCentral['query'],
+    };
+    return { pool, valores };
+  };
+
+  test('com as duas sentinelas, sobe; as assinaturas vão como parâmetros', async () => {
+    const { pool, valores } = executor(linha());
+    assert.equal(await verificarPapelCentral(pool), 'safetycar_central');
+    assert.deepEqual(valores, [[SENTINELA_0022, SENTINELA_0024]]);
+    assert.equal(SENTINELA_0024, 'ler_regioes(uuid)');
+  });
+
+  for (const valor of [null, false]) {
+    test(`ler_regioes ${valor === null ? 'inexistente' : 'sem EXECUTE'}: não sobe e pede a 0024`, async () => {
+      const { pool } = executor(linha({ leituras_0024: valor }));
+      await assert.rejects(verificarPapelCentral(pool), (e: unknown) => {
+        assert.ok(e instanceof ErroPapelBanco);
+        assert.match(e.message, /0024/);
+        return true;
+      });
+    });
+  }
+
+  test('sem a 0022, a mensagem continua sendo a da 0022 (conferida antes)', async () => {
+    const { pool } = executor(linha({ leituras_0022: null, leituras_0024: null }));
+    await assert.rejects(verificarPapelCentral(pool), /0022/);
   });
 });

@@ -83,6 +83,7 @@ async function montarComRotas() {
             { codigo: 'solicitar_reajuste_taxa', sensivel: false },
             { codigo: 'aprovar_reajuste_taxa', sensivel: true },
             { codigo: 'administrar_parametros', sensivel: true },
+            { codigo: 'aprovar_alteracao_parametro', sensivel: true },
             { codigo: 'analisar_cadastros', sensivel: false },
           ],
         },
@@ -172,6 +173,7 @@ test('as rotas da Central foram encontradas (o registro funciona)', async () => 
     'POST /central/parametro-alteracoes/:id/aprovacao',
     'POST /central/parametro-alteracoes/:id/rejeicao',
     'POST /central/parametro-alteracoes/:id/cancelamento',
+    'GET /central/regioes',
   ]) {
     assert.ok(chaves.has(esperada), `rota não encontrada: ${esperada}`);
   }
@@ -231,6 +233,17 @@ test('parâmetros (6c): todas as escritas são ★; nenhuma rota declara limiteC
     'POST /central/definicoes',
     'POST /central/definicoes/simulacao',
   ]);
+});
+
+test('regiões (0024): só GET, sem limiteCentral declarado, fora de SO_SESSAO', async () => {
+  const { rotas } = await montarComRotas();
+  const deRegioes = rotas.filter((r) => r.url.startsWith('/central/regioes'));
+  assert.deepEqual(
+    deRegioes.map((r) => [r.metodo, r.url, r.limiteCentral]),
+    [['GET', '/central/regioes', undefined]],
+    'uma rota GET, no limite de leitura do método',
+  );
+  assert.ok(!SO_SESSAO.has('GET /central/regioes'), 'exige permissão');
 });
 
 /** Corpo JSON de `bytes` bytes (ASCII), válido como JSON. */
@@ -343,6 +356,7 @@ test('toda rota fora de SO_SESSAO exige permissão: operador sem nenhuma recebe 
     'reajuste',
     'simularReajuste',
     'simularLote',
+    'listarRegioes',
   ]) {
     assert.ok(!banco.leituras.includes(leitura), `${leitura} foi consultada sem permissão`);
   }

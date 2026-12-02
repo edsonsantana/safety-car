@@ -24,6 +24,7 @@ import type {
   FiltroDefinicoes,
   ItemDefinicao,
   PedidoDefinicao,
+  Regiao,
   SimulacaoDefinicao,
 } from '../src/central/definicao.ts';
 import type {
@@ -449,6 +450,13 @@ export class BancoCentralFalso implements BancoCentral {
 
   definicao(ator: string, id: string) {
     return this.#ler('definicao', ator, () => this.definicoesCadastradas.find((d) => d.id === id));
+  }
+
+  /** Regiões para GET /central/regioes (0024). */
+  regioes: Regiao[] = [];
+
+  listarRegioes(ator: string) {
+    return this.#ler('listarRegioes', ator, () => this.regioes);
   }
 
   // --- Parâmetros (etapa 6c) ---

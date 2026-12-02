@@ -38,7 +38,12 @@ const SUB_PARAMETROS = uuidTeste(0xe01);
 const SUB_SOLICITA = uuidTeste(0xe02);
 const SUB_APROVA = uuidTeste(0xe03);
 const SUB_CONCEDE = uuidTeste(0xe04);
+/** Só aprovar_alteracao_parametro (0024): decide, não pede nem cancela. */
+const SUB_DECIDE = uuidTeste(0xe05);
+/** As duas permissões de parâmetro: pede e decide (o próprio pedido é recusado pelo banco). */
+const SUB_AMBAS = uuidTeste(0xe06);
 const ATOR_PARAMETROS = uuidTeste(0xe11);
+const ATOR_DECIDE = uuidTeste(0xe15);
 const PEDIDO = uuidTeste(0xe21);
 const MOTIVO = 'MOTIVO-DO-PARAMETRO-FORA-DO-LOG';
 const REFERENCIA = 'REFERENCIA-FORA-DO-LOG';
@@ -93,6 +98,23 @@ function montar() {
       [
         SUB_CONCEDE,
         { ator: uuidTeste(0xe14), permissoes: [{ codigo: 'conceder_permissao', sensivel: true }] },
+      ],
+      [
+        SUB_DECIDE,
+        {
+          ator: ATOR_DECIDE,
+          permissoes: [{ codigo: 'aprovar_alteracao_parametro', sensivel: true }],
+        },
+      ],
+      [
+        SUB_AMBAS,
+        {
+          ator: uuidTeste(0xe16),
+          permissoes: [
+            { codigo: 'administrar_parametros', sensivel: true },
+            { codigo: 'aprovar_alteracao_parametro', sensivel: true },
+          ],
+        },
       ],
     ]),
   );
@@ -189,10 +211,10 @@ describe('valor do parâmetro: texto decimal ou inteiro seguro, nunca float', ()
   });
 });
 
-describe('GET /central/parametros: parâmetros, solicitar OU aprovar reajuste', () => {
+describe('GET /central/parametros: parâmetros (administrar ou decidir), solicitar OU aprovar reajuste', () => {
   test('pedidoEmAberto booleano, sem o id do pedido; valores como texto', async () => {
     const montado = montar();
-    for (const sub of [SUB_PARAMETROS, SUB_SOLICITA, SUB_APROVA]) {
+    for (const sub of [SUB_PARAMETROS, SUB_DECIDE, SUB_SOLICITA, SUB_APROVA]) {
       const resposta = await chamar(montado, {
         metodo: 'GET',
         url: '/central/parametros',
@@ -210,7 +232,7 @@ describe('GET /central/parametros: parâmetros, solicitar OU aprovar reajuste', 
     assert.equal(negado.statusCode, 403);
   });
 
-  test('histórico, pedidos e detalhe: só administrar_parametros', async () => {
+  test('histórico, pedidos e detalhe: administrar_parametros OU aprovar_alteracao_parametro', async () => {
     const montado = montar();
     montado.banco.historicos.set('limite_variacao_reajuste', []);
     for (const url of [
@@ -218,11 +240,25 @@ describe('GET /central/parametros: parâmetros, solicitar OU aprovar reajuste', 
       '/central/parametro-alteracoes',
       `/central/parametro-alteracoes/${PEDIDO}`,
     ]) {
-      for (const sub of [SUB_SOLICITA, SUB_APROVA]) {
+      for (const sub of [SUB_SOLICITA, SUB_APROVA, SUB_CONCEDE]) {
         const negado = await chamar(montado, { metodo: 'GET', url, sub });
         assert.equal(negado.statusCode, 403, url);
       }
+      // Quem só decide lê o pedido e o histórico (sem OTP recente); o detalhe não existe: 404.
+      const decide = await chamar(montado, {
+        metodo: 'GET',
+        url,
+        sub: SUB_DECIDE,
+        idadeOtp: 86_400,
+      });
+      assert.equal(decide.statusCode, url.endsWith(PEDIDO) ? 404 : 200, url);
     }
+    assert.deepEqual(
+      montado.banco.leituras,
+      ['historicoParametro', 'listarAlteracoes', 'alteracao'],
+      'só as leituras permitidas chegaram ao banco',
+    );
+    assert.deepEqual(new Set(montado.banco.atoresLeitura), new Set([ATOR_DECIDE]));
     const historico = await chamar(montado, {
       metodo: 'GET',
       url: '/central/parametros/limite_variacao_reajuste/historico',
@@ -285,7 +321,7 @@ describe('PUT /central/parametros/:chave (★ administrar_parametros, parâmetro
 
   test('sem administrar_parametros: 403; OTP vencido: 401; tipo errado: 415; valor float: 400', async () => {
     const montado = montar();
-    for (const sub of [SUB_SOLICITA, SUB_APROVA, SUB_CONCEDE]) {
+    for (const sub of [SUB_SOLICITA, SUB_APROVA, SUB_CONCEDE, SUB_DECIDE]) {
       const r = await chamar(montado, {
         metodo: 'PUT',
         url,
@@ -346,10 +382,10 @@ describe('PUT /central/parametros/:chave (★ administrar_parametros, parâmetro
   }
 });
 
-describe('pedidos de alteração (★ administrar_parametros, parâmetro sensível)', () => {
+describe('pedidos de alteração (★, parâmetro sensível; decisão com aprovar_alteracao_parametro)', () => {
   const corpo = { motivo: MOTIVO };
 
-  test('pedir: 201; aprovar: 200 com o valor gravado; rejeitar e cancelar: 204', async () => {
+  test('pedir (administrar): 201; aprovar (decidir): 200 com o valor gravado; rejeitar (decidir) e cancelar (administrar): 204', async () => {
     const montado = montar();
     const pedido = await chamar(montado, {
       url: '/central/parametro-alteracoes',
@@ -366,38 +402,141 @@ describe('pedidos de alteração (★ administrar_parametros, parâmetro sensív
     });
     const aprovacao = await chamar(montado, {
       url: `/central/parametro-alteracoes/${PEDIDO}/aprovacao`,
-      sub: SUB_PARAMETROS,
+      sub: SUB_DECIDE,
       corpo,
     });
     assert.equal(aprovacao.statusCode, 200);
     assert.equal(aprovacao.json<{ valor: string }>().valor, '25');
-    for (const acao of ['rejeicao', 'cancelamento']) {
-      const r = await chamar(montado, {
-        url: `/central/parametro-alteracoes/${PEDIDO}/${acao}`,
-        sub: SUB_PARAMETROS,
-        corpo,
-      });
-      assert.equal(r.statusCode, 204, acao);
-    }
+    const rejeicao = await chamar(montado, {
+      url: `/central/parametro-alteracoes/${PEDIDO}/rejeicao`,
+      sub: SUB_DECIDE,
+      corpo,
+    });
+    assert.equal(rejeicao.statusCode, 204);
+    const cancelamento = await chamar(montado, {
+      url: `/central/parametro-alteracoes/${PEDIDO}/cancelamento`,
+      sub: SUB_PARAMETROS,
+      corpo,
+    });
+    assert.equal(cancelamento.statusCode, 204);
+    assert.deepEqual(
+      montado.banco.escritas.map((e) => [e.nome, e.entrada.ator]),
+      [
+        ['solicitarAlteracao', ATOR_PARAMETROS],
+        ['aprovarAlteracao', ATOR_DECIDE],
+        ['rejeitarAlteracao', ATOR_DECIDE],
+        ['cancelarAlteracao', ATOR_PARAMETROS],
+      ],
+    );
     assert.ok(!montado.log.texto.includes(MOTIVO));
   });
 
-  test('quem só pede ou aprova reajuste não pede, decide nem cancela pedido de parâmetro', async () => {
+  // Matriz de permissões das escritas de parâmetros (0024): rota → quem passa da pré-conferência.
+  // Fora da matriz, 403 uniforme, sem chegar ao banco. Leituras: testes acima.
+  const ROTAS_ESCRITA: { nome: string; metodo: 'POST' | 'PUT'; url: string; corpo: unknown }[] = [
+    {
+      nome: 'alterar',
+      metodo: 'PUT',
+      url: '/central/parametros/alerta_documento_dias',
+      corpo: { valor: '45', motivo: MOTIVO },
+    },
+    {
+      nome: 'pedir',
+      metodo: 'POST',
+      url: '/central/parametro-alteracoes',
+      corpo: { chave: 'limite_variacao_reajuste', valor: '25', motivo: MOTIVO },
+    },
+    {
+      nome: 'aprovar',
+      metodo: 'POST',
+      url: `/central/parametro-alteracoes/${PEDIDO}/aprovacao`,
+      corpo,
+    },
+    {
+      nome: 'rejeitar',
+      metodo: 'POST',
+      url: `/central/parametro-alteracoes/${PEDIDO}/rejeicao`,
+      corpo,
+    },
+    {
+      nome: 'cancelar',
+      metodo: 'POST',
+      url: `/central/parametro-alteracoes/${PEDIDO}/cancelamento`,
+      corpo,
+    },
+  ];
+  const PASSA: Record<string, Set<string>> = {
+    [SUB_PARAMETROS]: new Set(['alterar', 'pedir', 'cancelar']),
+    [SUB_DECIDE]: new Set(['aprovar', 'rejeitar']),
+    [SUB_AMBAS]: new Set(['alterar', 'pedir', 'aprovar', 'rejeitar', 'cancelar']),
+    [SUB_SOLICITA]: new Set(),
+    [SUB_APROVA]: new Set(),
+    [SUB_CONCEDE]: new Set(),
+  };
+  const NOMES: Record<string, string> = {
+    [SUB_PARAMETROS]: 'administrar_parametros',
+    [SUB_DECIDE]: 'aprovar_alteracao_parametro',
+    [SUB_AMBAS]: 'as duas de parâmetro',
+    [SUB_SOLICITA]: 'solicitar_reajuste_taxa',
+    [SUB_APROVA]: 'aprovar_reajuste_taxa',
+    [SUB_CONCEDE]: 'conceder_permissao',
+  };
+
+  for (const [sub, permitidas] of Object.entries(PASSA)) {
+    test(`matriz: ${NOMES[sub] ?? sub} → ${[...permitidas].join(', ') || 'nenhuma escrita'}`, async () => {
+      const montado = montar();
+      for (const rota of ROTAS_ESCRITA) {
+        const passa = permitidas.has(rota.nome);
+        // Com OTP vencido: quem não tem a permissão recebe 403 antes do OTP; quem tem, 401.
+        const vencido = await chamar(montado, {
+          metodo: rota.metodo,
+          url: rota.url,
+          sub,
+          corpo: rota.corpo,
+          idadeOtp: 601,
+        });
+        assert.equal(vencido.statusCode, passa ? 401 : 403, `${rota.nome} com OTP vencido`);
+        assert.equal(
+          corpoErro(vencido).codigo,
+          passa ? 'otp_recente_exigido' : 'acesso_negado',
+          rota.nome,
+        );
+        const recente = await chamar(montado, {
+          metodo: rota.metodo,
+          url: rota.url,
+          sub,
+          corpo: rota.corpo,
+        });
+        if (passa)
+          assert.ok(recente.statusCode < 300, `${rota.nome}: ${String(recente.statusCode)}`);
+        else {
+          assert.equal(recente.statusCode, 403, rota.nome);
+          assert.deepEqual(corpoErro(recente), {
+            codigo: 'acesso_negado',
+            mensagem: 'Acesso negado.',
+          });
+        }
+      }
+      // Só as rotas permitidas chegaram ao banco, uma vez cada (a de OTP vencido não).
+      assert.equal(montado.banco.escritas.length, permitidas.size);
+      assert.deepEqual(montado.banco.leituras, [], 'a pré-conferência não lê o pedido');
+    });
+  }
+
+  test('403 da decisão antes do 415 e do 400: corpo inválido de quem só administra não é lido', async () => {
     const montado = montar();
-    for (const sub of [SUB_SOLICITA, SUB_APROVA]) {
-      const pedido = await chamar(montado, {
-        url: '/central/parametro-alteracoes',
-        sub,
-        corpo: { chave: 'limite_variacao_reajuste', valor: '25', motivo: MOTIVO },
-      });
-      assert.equal(pedido.statusCode, 403);
-      for (const acao of ['aprovacao', 'rejeicao', 'cancelamento']) {
+    for (const acao of ['aprovacao', 'rejeicao']) {
+      for (const [tipo, bruto] of [
+        ['text/plain', 'qualquer coisa'],
+        ['application/json', '{"motivo":'],
+      ] as const) {
         const r = await chamar(montado, {
           url: `/central/parametro-alteracoes/${PEDIDO}/${acao}`,
-          sub,
-          corpo,
+          sub: SUB_PARAMETROS,
+          tipo,
+          bruto,
         });
-        assert.equal(r.statusCode, 403, acao);
+        assert.equal(r.statusCode, 403, `${acao} ${tipo}`);
       }
     }
     assert.deepEqual(montado.banco.escritas, []);
@@ -442,6 +581,9 @@ describe('pedidos de alteração (★ administrar_parametros, parâmetro sensív
   ];
   for (const [acao, metodo, resposta, status, codigo] of recusas) {
     const nome = nomeDe(resposta);
+    // Decisão: quem só decide; SC017 (o próprio pedido) só acontece com as duas permissões.
+    const decide = acao === 'aprovacao' || acao === 'rejeicao';
+    const sub = !decide ? SUB_PARAMETROS : nome === 'SC017' ? SUB_AMBAS : SUB_DECIDE;
     test(`${acao === '' ? 'pedido' : acao}: ${nome} → ${String(status)} ${codigo}`, async () => {
       const montado = montar();
       montado.banco.respostasEscrita.set(metodo, resposta);
@@ -449,12 +591,12 @@ describe('pedidos de alteração (★ administrar_parametros, parâmetro sensív
         acao === ''
           ? await chamar(montado, {
               url: '/central/parametro-alteracoes',
-              sub: SUB_PARAMETROS,
+              sub,
               corpo: { chave: 'limite_variacao_reajuste', valor: '25', motivo: MOTIVO },
             })
           : await chamar(montado, {
               url: `/central/parametro-alteracoes/${PEDIDO}/${acao}`,
-              sub: SUB_PARAMETROS,
+              sub,
               corpo,
             });
       assert.equal(r.statusCode, status);

@@ -40,6 +40,8 @@ export const LIMITE_CORPO_DEFINICAO = 32 * 1024;
  * - GET  /central/definicoes/:id/simulacao      solicitar OU aprovar           → 200
  * - GET  /central/definicoes                    solicitar OU aprovar           → 200 (página)
  * - GET  /central/definicoes/:id                solicitar OU aprovar           → 200
+ * - GET  /central/regioes                       solicitar OU aprovar           → 200 (0024)
+ *   {"itens":[{"codigo","nome","ufs":[...]}]}: o atalho de região do lote (pendência 31).
  *
  * Quem pediu nunca aprova nem rejeita: o banco recusa com SC017 (403 acao_sobre_si_mesmo), sem
  * exceção. A aprovação é IRREVERSÍVEL (as regras ficam definidas; depois, só por reajuste).
@@ -49,6 +51,11 @@ export function rotasDefinicoes(escopo: FastifyInstance, recursos: RecursosCentr
   const otp = exigeOtpRecente(recursos.acr, recursos.otpRecenteSegundos, recursos.agora);
   const solicitarOuAprovar = exigeAlgumaPermissao(banco, [PERMISSAO_SOLICITAR, PERMISSAO_APROVAR]);
   const leitura = { preHandler: [recursos.sessao, solicitarOuAprovar] };
+
+  // GET: sem OTP recente e no limite de leitura (o padrão do método).
+  escopo.get('/regioes', leitura, async (req) => ({
+    itens: await banco.listarRegioes(contexto(req).ator),
+  }));
 
   escopo.get('/definicoes', leitura, async (req) => {
     const filtro = validar(esquemaFiltroDefinicoes, req.query);
