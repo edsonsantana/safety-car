@@ -139,7 +139,8 @@ Plataforma de assistência rodoviária conectada (guincho, mecânica e serviços
   - **Etapa 2 (feita):** sessão própria pelo client `safetycar-central` (PKCE, `acr_values=otp`, token só em memória, `stateStore` com prefixo `safetycar.central.oidc.`), sem depender do login do app nem do `GET /me`. Acesso pelo `GET /central/eu`; `POST /central/sessao` uma vez por login; F5 pelo iframe em `/renovar-sessao.html` (serve aos dois clients); Sair encerra o SSO inteiro. Conferida à mão com o Keycloak local: login com OTP, F5, renovação depois de 11 min e Sair.
   - **Etapa 3 (feita, a revisar):** `LayoutCentral` (cabeçalho com Sair, menu em gaveta no celular, foco e landmarks), menu por permissão definido só em `menu.ts`, guarda por rota (`ExigePermissao`, "Acesso restrito" uniforme dentro do layout), rotas "em breve" (operadores, reajustes, primeira tarifa, parâmetros) com a guarda, painel sem chamada nova e "Minhas permissões" (catálogo como texto, selo "Sensível", aviso dos dois portadores de parâmetro sensível, `recarregar` silencioso ao abrir). Fora do menu: `analisar_cadastros` e "Parâmetros" para quem só pede ou aprova reajuste.
   - Pendência 32 do `docs/BANCO_DE_DADOS.md`: marca de autoaprovação por permissão (migração 0025, opcional).
-  - A seguir: etapa 5 (CSP com a origem da API em `connect-src` e cabeçalhos no `vite preview`), etapa 4 (operadores) e, fora desta entrega, a etapa 6 (step-up por popup com redirect de alternativa).
+  - **Etapa 5 (feita, a revisar):** segurança do navegador. Fonte única em `apps/web/seguranca.ts`; plugin do Vite aplica os cabeçalhos por caminho no dev e no preview. CSP do build sem `unsafe-*` nem `data:`; `connect-src` e `frame-src` com a origem do Keycloak (e a da API, se `VITE_API_BASE` for absoluta) tiradas das variáveis; `frame-ancestors 'none'` no app e `'self'` só em `/renovar-sessao.html`; `Referrer-Policy: no-referrer`, `Permissions-Policy` com `geolocation=(self)`, `COOP same-origin-allow-popups`. Dev: só `'unsafe-inline'` em script e style e o WebSocket do HMR, nunca `unsafe-eval`. O build exige `VITE_KEYCLOAK_URL` e `VITE_KEYCLOAK_REALM` (`.env` ou processo; erro só com o nome) e carrega a origem do Keycloak do ambiente em que foi feito. `vite preview` na 5173 (`strictPort`). Exemplo de produção em `docs/producao/nginx-safetycar-web.conf.exemplo` (HSTS, `upgrade-insecure-requests`, `no-store` nos HTML, cache longo em `/assets`), conferido por teste.
+  - A seguir: etapa 4 (operadores) e, fora desta entrega, a etapa 6 (step-up por popup com redirect de alternativa).
 - **Tema de login do Keycloak** `safetycar` em `keycloak/themes/safetycar/login` (pai `keycloak.v2`, montado só leitura). Só CSS, mensagens pt-BR e recursos próprios (logo, Inter e Playfair com licença OFL): **nenhum `.ftl` sobrescrito**, nenhum script nem URL externa, CSP do Keycloak intacta. Celular escuro (verde-limão); desktop em duas colunas com o formulário claro e **botão #0B1F3A com texto branco** (limão só em fundo escuro). Erro de login genérico. Realm existente: escolher o tema no console. Detalhes, checklist e upgrade em `docs/KEYCLOAK.md`.
 
 ## Comandos
@@ -160,7 +161,7 @@ bash keycloak/scripts/conferir_tema.sh              # tema montado e em uso no K
 cd apps/api && npm ci                               # dependências da API
 npm run dev | test | test:integracao | lint | build  # em apps/api
 cd apps/web && npm ci                               # dependências do frontend
-npm run dev | test | lint | build                   # em apps/web (build inclui contraste e checagem do dist/)
+npm run dev | test | lint | build | preview         # em apps/web (build: contraste, dist/ e cabeçalhos; preview na 5173)
 ```
 
 ## Terminologia

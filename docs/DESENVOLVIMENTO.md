@@ -260,8 +260,9 @@ cd apps/web
 npm ci                        # instala as dependências do package-lock.json
 npm run dev                   # sobe na porta 5173: abra http://localhost:5173 (não 127.0.0.1; ver Login); /api vai para a API pelo proxy
 npm test                      # testes de componente (Vitest + Testing Library + axe)
-npm run lint                  # tsc, ESLint (com jsx-a11y) e Prettier
-npm run build                 # teste de contraste, gera dist/ e confere que /componentes ficou de fora
+npm run lint                  # tsc, ESLint (com jsx-a11y), Prettier, regra contra HTML por texto e testes da CSP
+npm run build                 # contraste, dist/ (exige VITE_KEYCLOAK_URL e VITE_KEYCLOAK_REALM) e conferência do dist/ e dos cabeçalhos
+npm run preview               # serve o dist/ com a CSP de produção, na porta 5173 (pare o npm run dev antes)
 ```
 
 | Rota | Layout | Acesso | Conteúdo |
@@ -270,7 +271,7 @@ npm run build                 # teste de contraste, gera dist/ e confere que /co
 | `/entrando` | escuro | pública | retorno do Keycloak ("Entrando…") e erro com "Tentar de novo" |
 | `/acesso-restrito` | escuro | com sessão | Acesso restrito: "Ir para o meu início" (só com perfil ativo) e "Sair" |
 | `/tomador`, `/parceiro` | móvel (390 px) | perfil correspondente, ativo | só o título e "Sair" |
-| `/central` | painel (menu lateral, gaveta em tela estreita) | perfil `central`, ativo | só o título e "Sair" |
+| `/central/*` | Central (menu lateral, gaveta em tela estreita) | sessão própria da Central (client `safetycar-central`), não o login do app | painel, "Minhas permissões" e itens "em breve" por permissão (ver "Central (`/central`): login próprio") |
 | `/cadastro`, `/verificacao` | móvel | pública | só o título |
 | `/entrar` | | | redireciona para `/` (o login agora é no Keycloak) |
 | `/componentes` | móvel | pública | componentes-base e estado do `GET /saude`, **só em desenvolvimento** |
@@ -280,8 +281,46 @@ npm run build                 # teste de contraste, gera dist/ e confere que /co
 - **Acessibilidade:** `lang="pt-BR"`, link "Pular para o conteúdo", foco visível (anel azul-marinho no claro e verde-limão no azul-marinho), alvos de pelo menos 44 px e respeito a `prefers-reduced-motion`. Cada componente tem teste com o `vitest-axe`.
 - **Fontes, logo e ícones:** Inter no corpo e Playfair Display 700 (subconjunto latino) só no nome da marca, ambas servidas pelo próprio app (`@fontsource`, sem Google Fonts). O logo das telas de entrada é `public/logo-icone.png`, cópia de `docs/Imagens/logo-icone.png`. Os ícones originais da v8 estão em `docs/marca/`.
 - **Botão principal:** pílula verde-limão com texto azul-marinho em caixa-alta (`Botao` e `classesBotao('principal')`), só sobre fundo escuro.
+- **Segurança do navegador (CSP e cabeçalhos):** ver a seção abaixo.
 - **ESLint 10:** o `eslint-plugin-jsx-a11y` ainda não declara suporte; o `overrides` do `package.json` só relaxa esse peer (as regras foram conferidas funcionando).
 - **`npm audit`:** sem vulnerabilidades (conferido em 2026-11-21). Licenças das dependências do login: `oidc-client-ts` 3.5.0 (Apache-2.0, com `jwt-decode` 4.0.0, MIT) e `@fontsource/playfair-display` 5.3.0 (fonte sob OFL-1.1).
+
+### Segurança do navegador (CSP e cabeçalhos)
+
+A fonte única é o `apps/web/seguranca.ts`: a CSP e os demais cabeçalhos, com as origens tiradas das variáveis `VITE_*` (nenhuma origem de produção fixa). Um plugin do Vite aplica os cabeçalhos **por caminho** no `vite dev` e no `vite preview`; o exemplo de produção é o [`docs/producao/nginx-safetycar-web.conf.exemplo`](producao/nginx-safetycar-web.conf.exemplo), e um teste confere que ele bate com o `seguranca.ts`.
+
+**CSP do build** (produção e `vite preview`):
+
+| Diretiva | Valor | Por quê |
+|---|---|---|
+| `default-src` | `'self'` | base fechada |
+| `script-src` | `'self'` | só os módulos do `dist/assets`; **sem** `'unsafe-inline'` nem `'unsafe-eval'` (o build não tem script inline nem `eval`; conferido no `dist/`) |
+| `style-src` | `'self'` | Tailwind e fontes saem como arquivos; React e `oidc-client-ts` mexem em estilo só por CSSOM, que a CSP não bloqueia |
+| `img-src`, `font-src` | `'self'` | arquivos próprios; nada como `data:` (`build.assetsInlineLimit: 0`) |
+| `connect-src` | `'self'`, a origem do Keycloak e a da API se `VITE_API_BASE` for absoluta | `/api` (mesma origem), `.well-known` e token do Keycloak |
+| `frame-src` | `'self'` e a origem do Keycloak | o iframe da renovação vai ao Keycloak e volta para `/renovar-sessao.html` |
+| `frame-ancestors` | `'none'` no app; `'self'` só em `/renovar-sessao.html` | só por cabeçalho (não funciona em `<meta>`) |
+| `object-src` | `'none'` | |
+| `base-uri`, `form-action` | `'self'` | o app não posta formulário; login e saída são navegações GET ao Keycloak |
+
+Em produção (só no exemplo de nginx) entram também `upgrade-insecure-requests` e o HSTS, que não funcionam em `http://localhost`.
+
+**Demais cabeçalhos:** `X-Content-Type-Options: nosniff`; `Referrer-Policy: no-referrer` (o `?code=` e o `state` do retorno do login não vazam); `Permissions-Policy` com tudo fechado, menos `geolocation=(self)` (tomador e parceiro vão usar); `Cross-Origin-Opener-Policy: same-origin-allow-popups` (o popup do step-up, etapa 6, precisa do `opener`); `Cross-Origin-Resource-Policy: same-origin`; `X-Frame-Options` `DENY` (ou `SAMEORIGIN` na renovação). Sem `Cross-Origin-Embedder-Policy` (quebraria o iframe do Keycloak) e sem cabeçalho `Server`.
+
+**Dev (`vite dev`), separado:** a mesma CSP com **só** três acréscimos: `'unsafe-inline'` no `script-src` (preâmbulo do React Refresh) e no `style-src` (CSS injetado como `<style>`), e `ws://localhost:5173` e `ws://127.0.0.1:5173` no `connect-src` (HMR). **Nunca** `'unsafe-eval'`. O teste falha se o build tiver algum desses acréscimos.
+
+**Build e `dist/`:**
+- `vite build` (e `vite preview`) exigem `VITE_KEYCLOAK_URL` (só a origem, `http(s)`, sem `/realms`) e `VITE_KEYCLOAK_REALM`, do `.env` **ou** do ambiente do processo (o do processo vence). Faltou ou está fora do formato: o build para, com o **nome** da variável, sem o valor. `VITE_API_BASE` relativa (padrão `/api`) não acrescenta origem.
+- **O build carrega a origem do Keycloak do ambiente em que foi feito**: refaça o build em cada ambiente (casa 8180, trabalho 8080).
+- `build.sourcemap: false` e `build.assetsInlineLimit: 0`.
+- `scripts/verificar-dist.test.js` (no `npm run build`): sem `.map` nem `sourceMappingURL`, sem `.env`, sem `data:`, HTML sem script inline, `<style>`, `style=` ou `on…=`, e só nomes `VITE_*` no bundle (os nomes vêm do `.env.example`; o `.env` não é lido). Também sobe o `vite preview` numa porta livre, confere os cabeçalhos em `/`, `/central`, `/central/entrando`, `/renovar-sessao.html` e num arquivo de `/assets`, e fecha o servidor no fim, sem imprimir as origens.
+- `scripts/seguranca.test.js` (no `npm run lint`): as diretivas exatas, as proibições (`unsafe-*`, `data:`, curinga), as origens derivadas das variáveis (valores fictícios), a variante de dev e a coerência do exemplo de nginx.
+
+**`vite preview` na porta 5173** (`strictPort`): as redirect URIs do realm só aceitam `localhost:5173`, então o build servido usa a mesma porta (pare o `npm run dev` antes). Nada muda no Keycloak.
+
+**Roteiro manual** (build servido, console aberto, procurando "Content Security Policy"): `npm run build` e `npm run preview`; em `http://localhost:5173/central`, login com OTP, F5 (iframe), espera da renovação por refresh com "Verificar sessão" e Sair, sem nenhuma violação de CSP. No DevTools → *Network* → documento → *Response Headers*, a CSP e os demais cabeçalhos aparecem (sem token). Repetir o login no `npm run dev` para conferir a variante de dev.
+
+**Depois:** Trusted Types (`require-trusted-types-for 'script'`), coleta de violações (`report-to`) e a hospedagem de produção (servidor real, com o Keycloak no mesmo site do app).
 
 ## Login (Keycloak no app e na API)
 
