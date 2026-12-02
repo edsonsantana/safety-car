@@ -79,7 +79,7 @@ A API não é um client do Keycloak: ela só **valida** tokens. Confere a assina
 
 ### Client `safetycar-central`
 
-É o client da futura interface da Central. A API só aceita em `/central` tokens com `azp = safetycar-central` (`KEYCLOAK_CENTRAL_CLIENT_ID`) e com `acr` exatamente igual a `otp` (`KEYCLOAK_CENTRAL_ACR`).
+É o client da interface da Central (`/central` no `apps/web`, login próprio; ver `docs/DESENVOLVIMENTO.md`, "Central (`/central`): login próprio"). A API só aceita em `/central` tokens com `azp = safetycar-central` (`KEYCLOAK_CENTRAL_CLIENT_ID`) e com `acr` exatamente igual a `otp` (`KEYCLOAK_CENTRAL_ACR`).
 
 | Configuração | Valor | Por quê |
 |---|---|---|
@@ -167,7 +167,7 @@ Os nomes dos menus são os do console da versão 26 em inglês. Se o console est
 
 ### Conferir com um token real
 
-Ainda não há tela da Central. O script `keycloak/scripts/verificar_token_central.mjs` (Node 24, sem dependências) faz o login com PKCE, sem senha de administrador, e mostra **só** as claims de autenticação. Na raiz do repositório, com o **Vite parado** (o script usa a porta 5173):
+A tela da Central (`/central`) já faz esse login; o script continua útil para ver as claims sem abrir o app. O script `keycloak/scripts/verificar_token_central.mjs` (Node 24, sem dependências) faz o login com PKCE, sem senha de administrador, e mostra **só** as claims de autenticação. Na raiz do repositório, com o **Vite parado** (o script usa a porta 5173):
 
 **Modo recomendado (`--abrir`):** o script abre o Chrome numa **janela anônima** já na tela de login, e não é preciso copiar nada.
 
@@ -217,7 +217,7 @@ O esperado:
 
 - Se o navegador não chegar ao receptor (página "não foi possível conectar"), abra de novo a mesma URL de retorno trocando `localhost` por `127.0.0.1` na barra de endereço, ainda dentro dos 5 minutos e do minuto de validade do `code`.
 - Erro `invalid_grant` na troca: o `code` venceu ou já foi usado. Rode o script de novo.
-- Para testar a API com um token, a conferência fica para a tela da Central (etapa de leituras): o script não entrega o token de propósito. Os testes de integração (`bash db/scripts/testar_api_central.sh`) já cobrem `/central/eu` com tokens assinados localmente.
+- Para testar a API com um token real, use a tela da Central (`/central`, painel e "Verificar sessão"): o script não entrega o token de propósito. Os testes de integração (`bash db/scripts/testar_api_central.sh`) já cobrem `/central/eu` com tokens assinados localmente.
 - Uma alternativa sem login é *Clients* → `safetycar-central` → *Client scopes* → *Evaluate* → escolha o usuário → *Generated access token*. Ela mostra as claims, mas **não** passa pelo fluxo. O `acr` e o `auth_time` dali não provam o OTP. Use só para conferir `aud`, a ausência de e-mail e o `amr` configurado.
 
 ### Step-up: OTP recente para ação sensível

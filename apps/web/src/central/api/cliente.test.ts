@@ -309,3 +309,45 @@ describe('operadores', () => {
     expect(r).toEqual({ ok: false, erro: { status: 404, codigo: 'nao_encontrado' } });
   });
 });
+
+describe('registrarSessao (POST /central/sessao)', () => {
+  test('POST sem corpo, com Bearer; 204 é sucesso', async () => {
+    const buscar = fetchFalso({ status: 204 });
+    const r = await cliente(buscar).registrarSessao();
+    expect(r).toEqual({ ok: true, valor: undefined });
+    expect(urlDe(buscar)).toBe('/api/central/sessao');
+    const init = initDe(buscar);
+    expect(init).toMatchObject({
+      method: 'POST',
+      cache: 'no-store',
+      credentials: 'omit',
+      redirect: 'error',
+      headers: { authorization: `Bearer ${TOKEN_FICTICIO}` },
+    });
+    expect(init.body).toBeUndefined();
+    expect(init.headers).not.toHaveProperty('content-type');
+  });
+
+  test('200 com corpo não é a resposta esperada: resposta_invalida', async () => {
+    const r = await cliente(fetchFalso({ status: 200, corpo: EU_FICTICIO })).registrarSessao();
+    expect(r).toEqual({ ok: false, erro: { status: 200, codigo: 'resposta_invalida' } });
+  });
+
+  test('403 e 401 de token (com renovação) como nas leituras', async () => {
+    const r403 = await cliente(
+      fetchFalso({ status: 403, corpo: corpoErroFicticio('acesso_negado') }),
+    ).registrarSessao();
+    expect(r403).toEqual({ ok: false, erro: { status: 403, codigo: 'acesso_negado' } });
+
+    const buscar = fetchFalso(
+      { status: 401, corpo: corpoErroFicticio('token_invalido') },
+      { status: 204 },
+    );
+    const renovarToken = vi.fn(() => Promise.resolve('token-ficticio-renovado'));
+    expect(await cliente(buscar, { renovarToken }).registrarSessao()).toEqual({
+      ok: true,
+      valor: undefined,
+    });
+    expect(initDe(buscar, 1).method).toBe('POST');
+  });
+});

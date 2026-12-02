@@ -28,14 +28,22 @@ export interface OpcoesClienteCentral {
   fetch?: typeof fetch;
 }
 
-/** Leituras da primeira entrega. `sinal` cancela (o cancelamento é relançado, não vira erro). */
+/** Chamadas da primeira entrega. `sinal` cancela (o cancelamento é relançado, não vira erro). */
 export interface ClienteCentral {
-  eu(sinal?: AbortSignal): Promise<Resultado<Eu>>;
-  permissoes(sinal?: AbortSignal): Promise<Resultado<PermissaoVigente[]>>;
-  catalogo(sinal?: AbortSignal): Promise<Resultado<PermissaoCatalogo[]>>;
+  eu: (sinal?: AbortSignal) => Promise<Resultado<Eu>>;
+  /**
+   * POST /central/sessao (204): grava o último acesso, uma vez por login. Não é ★ e não tem
+   * corpo; a API ignora a repetição do mesmo login.
+   */
+  registrarSessao: (sinal?: AbortSignal) => Promise<Resultado<undefined>>;
+  permissoes: (sinal?: AbortSignal) => Promise<Resultado<PermissaoVigente[]>>;
+  catalogo: (sinal?: AbortSignal) => Promise<Resultado<PermissaoCatalogo[]>>;
   /** Exige conceder_permissao na API; a tela só chama se o menu mostrou. */
-  operadores(paginacao: Paginacao, sinal?: AbortSignal): Promise<Resultado<Pagina<OperadorResumo>>>;
-  operador(id: string, sinal?: AbortSignal): Promise<Resultado<OperadorDetalhe>>;
+  operadores: (
+    paginacao: Paginacao,
+    sinal?: AbortSignal,
+  ) => Promise<Resultado<Pagina<OperadorResumo>>>;
+  operador: (id: string, sinal?: AbortSignal) => Promise<Resultado<OperadorDetalhe>>;
 }
 
 const TEMPO_LIMITE_PADRAO_MS = 10_000;
@@ -69,7 +77,10 @@ function esperaDe(resposta: Response): number | undefined {
 const ehJson = (resposta: Response) =>
   (resposta.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json');
 
-async function lerJson(resposta: Response): Promise<{ ok: true; corpo: unknown } | { ok: false }> {
+type Metodo = 'GET' | 'POST';
+type Json = { ok: true; corpo: unknown } | { ok: false };
+
+async function lerJson(resposta: Response): Promise<Json> {
   if (!ehJson(resposta)) return { ok: false };
   try {
     return { ok: true, corpo: (await resposta.json()) as unknown };
@@ -79,8 +90,8 @@ async function lerJson(resposta: Response): Promise<{ ok: true; corpo: unknown }
 }
 
 /**
- * Cliente das leituras da Central.
- * - GET com Bearer, `cache: 'no-store'`, sem cookies (`credentials: 'omit'`) e sem seguir
+ * Cliente da Central (leituras e o registro de sessão).
+ * - Bearer, `cache: 'no-store'`, sem cookies (`credentials: 'omit'`) e sem seguir
  *   redirecionamento (`redirect: 'error'`): o token só vai para a própria API.
  * - Resposta 200 só vale com JSON no formato esperado (guardas.ts); fora dele,
  *   resposta_invalida (por exemplo, o index.html do Vite num caminho errado).
@@ -94,6 +105,7 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
   const buscar = opcoes.fetch ?? ((entrada, init) => fetch(entrada, init));
 
   async function tentar(
+    metodo: Metodo,
     caminho: string,
     token: string,
     sinal: AbortSignal | undefined,
@@ -102,7 +114,7 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
     const signal = sinal ? AbortSignal.any([sinal, tempo]) : tempo;
     try {
       const resposta = await buscar(`${base}/central${caminho}`, {
-        method: 'GET',
+        method: metodo,
         signal,
         cache: 'no-store',
         credentials: 'omit',
@@ -119,9 +131,10 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
     }
   }
 
-  async function ler<T>(
+  async function requisitar<T>(
+    metodo: Metodo,
     caminho: string,
-    guarda: (corpo: unknown) => T | undefined,
+    aceitar: (resposta: Response, json: Json) => { valor: T } | undefined,
     sinal: AbortSignal | undefined,
   ): Promise<Resultado<T>> {
     let token = opcoes.obterToken();
@@ -129,17 +142,17 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
 
     let renovado = false;
     for (;;) {
-      const tentativa = await tentar(caminho, token, sinal);
+      const tentativa = await tentar(metodo, caminho, token, sinal);
       if (!tentativa.ok) return tentativa;
       const { resposta } = tentativa;
       const json = await lerJson(resposta);
 
-      // Leitura: só 200 com corpo vale; outro 2xx (204, por exemplo) é resposta inválida.
+      // 2xx: só vale a resposta esperada pela chamada; qualquer outra é resposta inválida.
       if (resposta.ok) {
-        const valor = resposta.status === 200 && json.ok ? guarda(json.corpo) : undefined;
-        return valor === undefined
+        const aceita = aceitar(resposta, json);
+        return aceita === undefined
           ? local(CODIGOS_LOCAIS.respostaInvalida, resposta.status)
-          : { ok: true, valor };
+          : { ok: true, valor: aceita.valor };
       }
 
       const codigo = json.ok ? codigoDoCorpo(json.corpo) : 'desconhecido';
@@ -166,8 +179,32 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
     }
   }
 
+  /** Leitura: só 200 com JSON no formato da guarda; outro 2xx (204, por exemplo) é inválido. */
+  function ler<T>(
+    caminho: string,
+    guarda: (corpo: unknown) => T | undefined,
+    sinal: AbortSignal | undefined,
+  ): Promise<Resultado<T>> {
+    return requisitar(
+      'GET',
+      caminho,
+      (resposta, json) => {
+        const valor = resposta.status === 200 && json.ok ? guarda(json.corpo) : undefined;
+        return valor === undefined ? undefined : { valor };
+      },
+      sinal,
+    );
+  }
+
   return {
     eu: (sinal) => ler('/eu', guardas.eu, sinal),
+    registrarSessao: (sinal) =>
+      requisitar(
+        'POST',
+        '/sessao',
+        (resposta) => (resposta.status === 204 ? { valor: undefined } : undefined),
+        sinal,
+      ),
     permissoes: (sinal) => ler('/permissoes', guardas.permissoes, sinal),
     catalogo: (sinal) => ler('/permissoes/catalogo', guardas.catalogo, sinal),
 

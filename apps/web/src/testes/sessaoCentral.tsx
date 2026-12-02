@@ -1,0 +1,69 @@
+// Apoio dos testes da Central: serviço de autenticação e sessão falsos (sem Keycloak) e
+// renderização com rotas em memória. Nenhum token real.
+import { render } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { MemoryRouter } from 'react-router';
+import { vi } from 'vitest';
+import type { ClienteCentral } from '../central/api/cliente.ts';
+import type { Eu } from '../central/api/tipos.ts';
+import { ContextoSessaoCentral } from '../central/autenticacao/contexto.ts';
+import type { ServicoAutenticacaoCentral } from '../central/autenticacao/oidc.ts';
+import type { AcessoCentral, SessaoCentral } from '../central/autenticacao/tipos.ts';
+import { EU_FICTICIO, TOKEN_FICTICIO } from './central.ts';
+
+export function servicoCentralFalso(
+  parcial: Partial<ServicoAutenticacaoCentral> = {},
+): ServicoAutenticacaoCentral {
+  return {
+    restaurar: vi.fn(() => Promise.resolve<string | undefined>(undefined)),
+    concluirEntrada: vi.fn(() => Promise.resolve({ token: TOKEN_FICTICIO, destino: '/central' })),
+    entrar: vi.fn(() => Promise.resolve()),
+    sair: vi.fn(() => Promise.resolve()),
+    renovar: vi.fn(() => Promise.resolve<string | undefined>(undefined)),
+    aoMudarToken: vi.fn(() => () => undefined),
+    ...parcial,
+  };
+}
+
+const naoUsado = () => Promise.reject(new Error('não usado neste teste'));
+
+export function clienteCentralFalso(parcial: Partial<ClienteCentral> = {}): ClienteCentral {
+  return {
+    eu: vi.fn(naoUsado),
+    registrarSessao: vi.fn(naoUsado),
+    permissoes: vi.fn(naoUsado),
+    catalogo: vi.fn(naoUsado),
+    operadores: vi.fn(naoUsado),
+    operador: vi.fn(naoUsado),
+    ...parcial,
+  };
+}
+
+export const liberado = (eu: Eu = EU_FICTICIO, verificadoEm = new Date()): AcessoCentral => ({
+  tipo: 'liberado',
+  eu,
+  verificadoEm,
+});
+
+export function sessaoCentralFalsa(parcial: Partial<SessaoCentral> = {}): SessaoCentral {
+  return {
+    acesso: { tipo: 'anonimo' },
+    cliente: clienteCentralFalso(),
+    entrar: vi.fn(() => Promise.resolve()),
+    concluirEntrada: vi.fn(() => Promise.resolve('/central')),
+    recarregar: vi.fn(() => Promise.resolve()),
+    sair: vi.fn(() => Promise.resolve()),
+    ...parcial,
+  };
+}
+
+export function renderizarCentral(
+  ui: ReactNode,
+  { sessao = sessaoCentralFalsa(), caminho = '/central' } = {},
+) {
+  return render(
+    <ContextoSessaoCentral value={sessao}>
+      <MemoryRouter initialEntries={[caminho]}>{ui}</MemoryRouter>
+    </ContextoSessaoCentral>,
+  );
+}

@@ -3,7 +3,10 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { axe } from 'vitest-axe';
 import type { Acesso } from './autenticacao/tipos.ts';
+import type { ServicoAutenticacaoCentral } from './central/autenticacao/oidc.ts';
 import { Rotas } from './Rotas.tsx';
+import { EU_FICTICIO, TOKEN_FICTICIO } from './testes/central.ts';
+import { servicoCentralFalso } from './testes/sessaoCentral.tsx';
 import { renderizar, sessaoFalsa } from './testes/sessao.tsx';
 
 // /componentes consulta GET /saude; aqui a consulta fica pendente.
@@ -11,17 +14,48 @@ beforeEach(() => {
   vi.stubGlobal('fetch', () => new Promise(() => undefined));
 });
 
-// /componentes é carregada sob demanda: com a suíte inteira em paralelo, a primeira carga
-// pode passar do 1 s padrão do findBy.
+// /componentes e /central são carregadas sob demanda: com a suíte inteira em paralelo, a
+// primeira carga pode passar do 1 s padrão do findBy.
 const ESPERA_CARGA = { timeout: 10_000 };
 const LIMITE_TESTE_MS = 15_000;
 
-const CENTRAL: Acesso = { tipo: 'liberado', perfil: 'central' };
+const TOMADOR: Acesso = { tipo: 'liberado', perfil: 'tomador' };
 
-/** Por padrão, um usuário ativo da Central (as áreas protegidas abrem). */
-function abrir(caminho: string, acesso: Acesso = CENTRAL) {
-  return renderizar(<Rotas />, { caminho, sessao: sessaoFalsa({ acesso }) });
+function abrir(
+  caminho: string,
+  acesso: Acesso = TOMADOR,
+  servicoCentral: ServicoAutenticacaoCentral = servicoCentralFalso(),
+) {
+  return renderizar(<Rotas servicoCentral={servicoCentral} />, {
+    caminho,
+    sessao: sessaoFalsa({ acesso }),
+  });
 }
+
+/**
+ * Central com sessão restaurada (F5) e o GET /central/eu respondendo o /eu fictício. A sessão
+ * do APP fica anônima de propósito: a Central não depende dela.
+ */
+function abrirCentralComSessao(caminho = '/central') {
+  vi.stubGlobal('fetch', (url: string) =>
+    url === '/api/central/eu'
+      ? Promise.resolve(
+          new Response(JSON.stringify(EU_FICTICIO), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        )
+      : new Promise(() => undefined),
+  );
+  return abrir(
+    caminho,
+    { tipo: 'anonimo' },
+    servicoCentralFalso({ restaurar: vi.fn(() => Promise.resolve(TOKEN_FICTICIO)) }),
+  );
+}
+
+const painel = () =>
+  screen.findByRole('heading', { level: 1, name: 'Painel da Central' }, ESPERA_CARGA);
 
 describe('rotas', () => {
   test('/ sem sessão é a tela de entrada', () => {
@@ -38,27 +72,58 @@ describe('rotas', () => {
   test.each([
     ['/tomador', 'tomador', 'Início do tomador'],
     ['/parceiro', 'parceiro', 'Início do parceiro'],
-    ['/central', 'central', 'Painel da Central'],
   ] as const)('%s abre para o perfil %s', (caminho, perfil, titulo) => {
     abrir(caminho, { tipo: 'liberado', perfil });
     expect(screen.getByRole('heading', { level: 1, name: titulo })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sair' })).toBeInTheDocument();
   });
 
-  test.each(['/tomador', '/parceiro', '/central'])('%s sem sessão volta à entrada', (caminho) => {
+  test.each(['/tomador', '/parceiro'])('%s sem sessão volta à entrada', (caminho) => {
     abrir(caminho, { tipo: 'anonimo' });
     expect(screen.getByRole('button', { name: 'Entrar' })).toBeInTheDocument();
   });
 
-  test('/central com perfil tomador: Acesso restrito', () => {
-    abrir('/central', { tipo: 'liberado', perfil: 'tomador' });
-    expect(screen.getByRole('heading', { name: 'Esta área é restrita' })).toBeInTheDocument();
-  });
+  test.each([
+    ['sem sessão no app', { tipo: 'anonimo' }],
+    ['tomador logado no app', TOMADOR],
+    ['central logado no app', { tipo: 'liberado', perfil: 'central' }],
+  ] as [string, Acesso][])(
+    '/central sem sessão da Central (%s): entrada da Central, não a do app',
+    async (_nome, acesso) => {
+      abrir('/central', acesso);
+      expect(
+        await screen.findByRole('heading', { level: 1, name: 'Entrar na Central' }, ESPERA_CARGA),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Entrar' })).not.toBeInTheDocument();
+    },
+    LIMITE_TESTE_MS,
+  );
+
+  test(
+    '/central com sessão da Central abre o painel, mesmo sem sessão no app',
+    async () => {
+      abrirCentralComSessao();
+      expect(await painel()).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Sair' })).toBeInTheDocument();
+      await waitFor(() => {
+        expect(document.title).toBe('Painel da Central · Safety Car');
+      });
+    },
+    LIMITE_TESTE_MS,
+  );
+
+  test(
+    'caminho desconhecido dentro da Central volta ao painel',
+    async () => {
+      abrirCentralComSessao('/central/nao-existe');
+      expect(await painel()).toBeInTheDocument();
+    },
+    LIMITE_TESTE_MS,
+  );
 
   test.each([
     ['/cadastro', 'Cadastro'],
     ['/verificacao', 'Verificação'],
-    ['/central', 'Painel da Central'],
     ['/nao-existe', 'Página não encontrada'],
   ])('%s mostra o <h1> "%s" e o título da aba', async (caminho, titulo) => {
     abrir(caminho);
@@ -80,21 +145,31 @@ describe('rotas', () => {
     LIMITE_TESTE_MS,
   );
 
-  test.each(['/', '/central'])('%s tem "Pular para o conteúdo" como primeiro foco', async (c) => {
-    abrir(c, c === '/' ? { tipo: 'anonimo' } : CENTRAL);
-    await userEvent.tab();
-    const link = screen.getByRole('link', { name: 'Pular para o conteúdo' });
-    expect(link).toHaveFocus();
-    expect(link).toHaveAttribute('href', '#conteudo');
-    expect(screen.getByRole('main')).toHaveAttribute('id', 'conteudo');
-  });
+  test.each(['/', '/central'])(
+    '%s tem "Pular para o conteúdo" como primeiro foco',
+    async (c) => {
+      if (c === '/') abrir(c, { tipo: 'anonimo' });
+      else {
+        abrirCentralComSessao(c);
+        await painel();
+      }
+      await userEvent.tab();
+      const link = screen.getByRole('link', { name: 'Pular para o conteúdo' });
+      expect(link).toHaveFocus();
+      expect(link).toHaveAttribute('href', '#conteudo');
+      expect(screen.getByRole('main')).toHaveAttribute('id', 'conteudo');
+    },
+    LIMITE_TESTE_MS,
+  );
 
   test.each(['/', '/central', '/componentes'])(
     '%s sem falhas de acessibilidade',
     async (c) => {
       // Em "/", sem sessão (com sessão a entrada redireciona para o início do perfil).
-      const { container } = abrir(c, c === '/' ? { tipo: 'anonimo' } : CENTRAL);
+      const { container } =
+        c === '/central' ? abrirCentralComSessao(c) : abrir(c, { tipo: 'anonimo' });
       await screen.findByRole('heading', { level: 1 }, ESPERA_CARGA);
+      if (c === '/central') await painel();
       expect(await axe(container)).toHaveNoViolations();
     },
     LIMITE_TESTE_MS,
@@ -109,40 +184,55 @@ describe('LayoutMovel', () => {
   });
 });
 
-describe('LayoutPainel', () => {
-  test('menu lateral com o item "Painel" marcado como página atual', () => {
-    abrir('/central');
-    const menu = screen.getByRole('navigation', { name: 'Menu da Central' });
-    expect(menu).toContainElement(screen.getByRole('link', { name: 'Painel' }));
-    expect(screen.getByRole('link', { name: 'Painel' })).toHaveAttribute('aria-current', 'page');
-  });
+describe('LayoutPainel (Central)', () => {
+  test(
+    'menu lateral com o item "Painel" marcado como página atual',
+    async () => {
+      abrirCentralComSessao();
+      await painel();
+      const menu = screen.getByRole('navigation', { name: 'Menu da Central' });
+      expect(menu).toContainElement(screen.getByRole('link', { name: 'Painel' }));
+      expect(screen.getByRole('link', { name: 'Painel' })).toHaveAttribute('aria-current', 'page');
+    },
+    LIMITE_TESTE_MS,
+  );
 
-  test('o botão abre e fecha a gaveta; Esc também fecha', async () => {
-    abrir('/central');
-    const botao = screen.getByRole('button', { name: 'Abrir menu' });
-    expect(botao).toHaveAttribute('aria-expanded', 'false');
-    expect(botao).toHaveAttribute('aria-controls', 'menu-central');
+  test(
+    'o botão abre e fecha a gaveta; Esc também fecha',
+    async () => {
+      abrirCentralComSessao();
+      await painel();
+      const botao = screen.getByRole('button', { name: 'Abrir menu' });
+      expect(botao).toHaveAttribute('aria-expanded', 'false');
+      expect(botao).toHaveAttribute('aria-controls', 'menu-central');
 
-    await userEvent.click(botao);
-    expect(screen.getByRole('button', { name: 'Fechar menu' })).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    );
+      await userEvent.click(botao);
+      expect(screen.getByRole('button', { name: 'Fechar menu' })).toHaveAttribute(
+        'aria-expanded',
+        'true',
+      );
 
-    await userEvent.keyboard('{Escape}');
-    expect(screen.getByRole('button', { name: 'Abrir menu' })).toHaveAttribute(
-      'aria-expanded',
-      'false',
-    );
-  });
+      await userEvent.keyboard('{Escape}');
+      expect(screen.getByRole('button', { name: 'Abrir menu' })).toHaveAttribute(
+        'aria-expanded',
+        'false',
+      );
+    },
+    LIMITE_TESTE_MS,
+  );
 
-  test('clicar num item do menu fecha a gaveta', async () => {
-    abrir('/central');
-    await userEvent.click(screen.getByRole('button', { name: 'Abrir menu' }));
-    await userEvent.click(screen.getByRole('link', { name: 'Painel' }));
-    expect(screen.getByRole('button', { name: 'Abrir menu' })).toHaveAttribute(
-      'aria-expanded',
-      'false',
-    );
-  });
+  test(
+    'clicar num item do menu fecha a gaveta',
+    async () => {
+      abrirCentralComSessao();
+      await painel();
+      await userEvent.click(screen.getByRole('button', { name: 'Abrir menu' }));
+      await userEvent.click(screen.getByRole('link', { name: 'Painel' }));
+      expect(screen.getByRole('button', { name: 'Abrir menu' })).toHaveAttribute(
+        'aria-expanded',
+        'false',
+      );
+    },
+    LIMITE_TESTE_MS,
+  );
 });

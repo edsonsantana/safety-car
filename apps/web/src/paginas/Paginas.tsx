@@ -31,15 +31,6 @@ export function InicioParceiro() {
   );
 }
 
-export function Central() {
-  return (
-    <>
-      <Titulo>Painel da Central</Titulo>
-      <BotaoSair />
-    </>
-  );
-}
-
 /** Encerra a sessão local e no Keycloak. */
 function BotaoSair() {
   const { sair } = useSessao();

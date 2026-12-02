@@ -291,7 +291,7 @@ O Keycloak guarda só a identidade (senha, TOTP, recuperação). O **perfil** (`
 
 1. **ENTRAR** (`/`) leva ao Keycloak com Authorization Code + **PKCE S256**, pelo client público `safetycar-web` (sem segredo). Biblioteca: `oidc-client-ts`, escolhida por ser OIDC padrão: se o provedor mudar (a confirmação do Keycloak com o Adailton está pendente), o app só troca as variáveis.
 2. O Keycloak volta para **`/entrando`**, que troca o código pelo token e chama o **`GET /me`** da API.
-3. Com `status: "ativo"`, o usuário segue para o destino ou para o próprio início (`/tomador`, `/parceiro`, `/central`). Com `pendente`, ou com `403` (sem registro, suspenso, bloqueado, excluído), vai para **Acesso restrito**.
+3. Com `status: "ativo"`, o usuário segue para o destino ou para o próprio início (`/tomador`, `/parceiro`, `/central`; a Central tem login próprio, abaixo). Com `pendente`, ou com `403` (sem registro, suspenso, bloqueado, excluído), vai para **Acesso restrito**.
 4. As rotas protegidas conferem o perfil. Isso é só experiência de uso: quem protege os dados é a API, rota a rota.
 5. **Sair** apaga a sessão da memória e encerra a sessão no Keycloak (`end_session` com `id_token_hint`), voltando para `/`.
 
@@ -303,6 +303,18 @@ O Keycloak guarda só a identidade (senha, TOTP, recuperação). O **perfil** (`
 - em produção, o Keycloak precisa estar no **mesmo site** do app (ex.: `auth.dominio` e `app.dominio`); se não, os navegadores bloqueiam o cookie no iframe e todo F5 vira um novo login. O `monitorSession` (iframe de check-session) fica desligado pelo mesmo motivo.
 
 **API:** valida o token com `jose` contra o JWKS do realm: assinatura RS256, `iss` = `KEYCLOAK_ISSUER`, `aud` contém `KEYCLOAK_AUDIENCE`, `azp` = `KEYCLOAK_CLIENT_ID`, `exp`, `typ` = `Bearer` e `sub` em formato uuid. Consulta o banco como `safetycar_app`. O `GET /me` não devolve e-mail, id nem `sub`, responde com `no-store`, e o log não registra `sub` nem token.
+
+### Central (`/central`): login próprio
+
+A área `/central/*` (código em `apps/web/src/central`, carregado sob demanda) tem **sessão própria**, pelo client `safetycar-central`, e **não depende** do login do app nem do `GET /me` (decidido no plano do frontend da Central).
+- **Entrada:** `/central` sem sessão mostra "Entrar na Central". O login vai ao Keycloak com PKCE S256 e `acr_values=otp`; o fluxo `browser-central` pede senha **e** o código do autenticador. O retorno é `/central/entrando`, que só aceita destino sob `/central` (`destinoSeguroCentral`) e troca a entrada do histórico (o `?code=` não fica).
+- **Acesso:** decidido pelo **`GET /central/eu`**. `200` abre o painel; `403` mostra "Acesso restrito", sem dizer o motivo; `401 segundo_fator_exigido` mostra "Confirme o código do autenticador"; `401` de token, mesmo depois de uma renovação, volta à entrada (sem redirecionar sozinho); falha de rede, `5xx` ou `429` mostram "Central indisponível", com o texto do catálogo.
+- **Último acesso:** depois de cada login (não de um F5), a tela chama `POST /central/sessao` uma vez. Uma falha não impede a entrada.
+- **Tokens:** só em memória, como no app. O `stateStore` usa o prefixo `safetycar.central.oidc.`, para os dois clients conviverem na mesma origem.
+- **Renovação:** no F5, iframe com `prompt=none` em `/renovar-sessao.html`, a mesma página do app: ela só repassa a URL de retorno à janela que a abriu, sem depender do client (há teste). Com a página aberta, a renovação usa o refresh token, um pouco antes de o token de 5 minutos vencer. Num `401` de token, o cliente da API renova uma vez e repete a chamada.
+- **Sair:** encerra a sessão no Keycloak (o SSO inteiro, decidido), inclusive a do app no mesmo navegador, e volta para `/central`.
+- **Painel (por ora):** mostra até quando o código confirmado vale para as ações sensíveis (`otp.validoAte`) e quando a sessão foi verificada. "Verificar sessão" consulta o `/central/eu` de novo com o token atual, inclusive o renovado. Permissões e menu por permissão entram na etapa 3.
+- **Realm:** nenhuma mudança. O client `safetycar-central` já registra `http://localhost:5173/central/entrando` e `http://localhost:5173/renovar-sessao.html`, o post logout `http://localhost:5173/central` e o web origin `http://localhost:5173` (ver [`docs/KEYCLOAK.md`](KEYCLOAK.md#client-safetycar-central)). Num Keycloak já existente, confira esses valores no console de cada ambiente; o `VITE_KEYCLOAK_URL` de cada um aponta para a porta dele (8180 ou 8080).
 
 ### Configuração
 
@@ -317,6 +329,7 @@ Variáveis no `.env` da raiz (valores de desenvolvimento no `.env.example`; nenh
 | `VITE_KEYCLOAK_URL` | navegador | `http://localhost:8180` |
 | `VITE_KEYCLOAK_REALM` | navegador | `safetycar-dev` |
 | `VITE_KEYCLOAK_CLIENT_ID` | navegador | `safetycar-web` |
+| `VITE_KEYCLOAK_CENTRAL_CLIENT_ID` | navegador (Central) | `safetycar-central` (também é o padrão, sem a variável) |
 | `VITE_CADASTRO_HABILITADO` | navegador | `false`: mostra "Criar conta, em breve", sem link. Com `true`, "Criar conta" abre o cadastro do Keycloak (`prompt=create`), o que exige "User registration" ligado no realm |
 
 ### Client `safetycar-web` no console
