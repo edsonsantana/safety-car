@@ -84,7 +84,7 @@ Regras aprovadas:
   - **SeloStatus:** `aprovado`, `em_analise`, `pendente` e `vencido`, os mesmos valores do banco onde se aplicam.
 - **Layouts:**
   - **LayoutMovel:** coluna de no máximo 390 px com cabeçalho do logotipo. Vale para `/`, `/cadastro`, `/entrar` e `/verificacao`.
-  - **LayoutPainel:** menu lateral para `/central`, que vira gaveta em tela estreita. Um único item ("Painel") até as telas da Central serem definidas.
+  - **LayoutPainel:** menu lateral para `/central`, que vira gaveta em tela estreita. Substituído na etapa 3 do frontend da Central pelo `LayoutCentral` (`apps/web/src/central/layout`), com o menu montado pelas permissões (ver `docs/DESENVOLVIMENTO.md`).
 - **Rotas:**
   - Cada rota tem só o `<h1>` e o `document.title`. Há também uma página 404.
   - `/componentes` é registrada só com `import.meta.env.DEV` e carregada sob demanda. Um teste confere que ela não está no `dist/`.

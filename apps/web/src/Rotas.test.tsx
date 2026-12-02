@@ -176,6 +176,26 @@ describe('rotas', () => {
   );
 });
 
+describe('rotas da Central por permissão (o /eu fictício tem conceder_permissao e solicitar)', () => {
+  test.each([
+    ['/central/minhas-permissoes', 'Minhas permissões'],
+    ['/central/operadores', 'Operadores'],
+    ['/central/reajustes', 'Reajustes'],
+    ['/central/definicoes', 'Primeira tarifa'],
+    ['/central/parametros', 'Acesso restrito'],
+  ])(
+    '%s → <h1> "%s"',
+    async (caminho, titulo) => {
+      abrirCentralComSessao(caminho);
+      expect(
+        await screen.findByRole('heading', { level: 1, name: titulo }, ESPERA_CARGA),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('navigation', { name: 'Menu da Central' })).toBeInTheDocument();
+    },
+    LIMITE_TESTE_MS,
+  );
+});
+
 describe('LayoutMovel', () => {
   test('cabeçalho com o logotipo leva ao início', () => {
     abrir('/cadastro');
@@ -184,7 +204,7 @@ describe('LayoutMovel', () => {
   });
 });
 
-describe('LayoutPainel (Central)', () => {
+describe('LayoutCentral (Central)', () => {
   test(
     'menu lateral com o item "Painel" marcado como página atual',
     async () => {

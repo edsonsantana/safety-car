@@ -1,10 +1,18 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes, useLocation } from 'react-router';
 import { describe, expect, test, vi } from 'vitest';
 import { axe } from 'vitest-axe';
-import { EU_FICTICIO } from '../../testes/central.ts';
-import { liberado, renderizarCentral, sessaoCentralFalsa } from '../../testes/sessaoCentral.tsx';
+import { EU_FICTICIO, euCom, type PerfilPermissao } from '../../testes/central.ts';
+import {
+  clienteCentralFalso,
+  liberado,
+  renderizarCentral,
+  sessaoCentralFalsa,
+} from '../../testes/sessaoCentral.tsx';
+import { ITENS_MENU } from '../menu.ts';
+import { EmBreve } from './EmBreve.tsx';
+import { ExigePermissao } from './ExigePermissao.tsx';
 import type { AcessoCentral } from '../autenticacao/tipos.ts';
 import { EntrandoCentral } from './EntrandoCentral.tsx';
 import { PainelCentral } from './PainelCentral.tsx';
@@ -184,17 +192,144 @@ describe('PainelCentral', () => {
     expect(screen.getByText(/venceu: as ações sensíveis vão pedir o código/)).toBeInTheDocument();
   });
 
-  test('"Verificar sessão" consulta de novo; "Sair" encerra', async () => {
+  test('"Verificar sessão" consulta de novo (o "Sair" fica no cabeçalho do layout)', async () => {
     const sessao = sessaoCentralFalsa({ acesso: liberado() });
     renderizarCentral(<PainelCentral />, { sessao });
     await userEvent.click(screen.getByRole('button', { name: 'Verificar sessão' }));
     expect(sessao.recarregar).toHaveBeenCalledOnce();
-    await userEvent.click(screen.getByRole('button', { name: 'Sair' }));
-    expect(sessao.sair).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: 'Sair' })).not.toBeInTheDocument();
+  });
+
+  test('ao abrir, nenhuma chamada nova à API (tudo vem do /eu em memória)', () => {
+    const cliente = clienteCentralFalso();
+    renderizarCentral(<PainelCentral />, {
+      sessao: sessaoCentralFalsa({ acesso: liberado(euCom('todas')), cliente }),
+    });
+    for (const chamada of Object.values(cliente)) expect(chamada).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['nenhuma', 'Você ainda não tem permissões na Central.', []],
+    ['conceder', 'Você tem 1 permissão.', ['Operadores (em breve)']],
+    [
+      'todas',
+      'Você tem 6 permissões.',
+      [
+        'Operadores (em breve)',
+        'Reajustes (em breve)',
+        'Primeira tarifa (em breve)',
+        'Parâmetros (em breve)',
+      ],
+    ],
+  ] as [PerfilPermissao, string, string[]][])(
+    'perfil %s: contagem e atalhos pelo mesmo mapa do menu',
+    (perfil, contagem, emBreve) => {
+      renderizarCentral(<PainelCentral />, {
+        sessao: sessaoCentralFalsa({ acesso: liberado(euCom(perfil)) }),
+      });
+      expect(screen.getByText(contagem, { exact: false })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Ver minhas permissões' })).toHaveAttribute(
+        'href',
+        '/central/minhas-permissoes',
+      );
+      const atalhos = screen.getByRole('region', { name: 'Atalhos' });
+      expect(within(atalhos).getByRole('link', { name: 'Minhas permissões' })).toBeInTheDocument();
+      expect(
+        within(atalhos)
+          .queryAllByText(/\(em breve\)$/)
+          .map((e) => e.textContent),
+      ).toEqual(emBreve);
+    },
+  );
+
+  test('sem falhas de acessibilidade', async () => {
+    const { container } = renderizarCentral(<PainelCentral />, {
+      sessao: sessaoCentralFalsa({ acesso: liberado(euCom('todas')) }),
+    });
+    expect(await axe(container)).toHaveNoViolations();
   });
 
   test('sem e-mail, sub nem id na tela', () => {
     renderizarCentral(<PainelCentral />, { sessao: sessaoCentralFalsa({ acesso: liberado() }) });
     expect(document.body.textContent).not.toMatch(/@|00000000-/);
+  });
+});
+
+describe('guarda (ExigePermissao) e "Em breve"', () => {
+  function abrirRota(perfil: PerfilPermissao, caminho: string) {
+    const cliente = clienteCentralFalso();
+    const sessao = sessaoCentralFalsa({ acesso: liberado(euCom(perfil)), cliente });
+    const resultado = renderizarCentral(
+      <Routes>
+        <Route path="central">
+          {ITENS_MENU.filter((i) => !i.pronto).map((item) => (
+            <Route
+              key={item.id}
+              path={item.caminho.replace(/^\/central\//, '')}
+              element={
+                <ExigePermissao item={item}>
+                  <EmBreve item={item} />
+                </ExigePermissao>
+              }
+            />
+          ))}
+        </Route>
+      </Routes>,
+      { sessao, caminho },
+    );
+    return { cliente, ...resultado };
+  }
+
+  test.each([
+    ['conceder', '/central/operadores', 'Operadores'],
+    ['solicitarReajuste', '/central/reajustes', 'Reajustes'],
+    ['aprovarReajuste', '/central/definicoes', 'Primeira tarifa'],
+    ['administrarParametros', '/central/parametros', 'Parâmetros'],
+    ['aprovarParametro', '/central/parametros', 'Parâmetros'],
+  ] as [PerfilPermissao, string, string][])(
+    'com a permissão (%s), %s mostra "Em breve", sem chamar a API',
+    (perfil, caminho, titulo) => {
+      const { cliente } = abrirRota(perfil, caminho);
+      expect(screen.getByRole('heading', { level: 1, name: titulo })).toBeInTheDocument();
+      expect(screen.getByText(/ainda não está disponível/)).toBeInTheDocument();
+      for (const chamada of Object.values(cliente)) expect(chamada).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each([
+    ['nenhuma', '/central/operadores'],
+    ['solicitarReajuste', '/central/operadores'],
+    ['conceder', '/central/reajustes'],
+    ['conceder', '/central/definicoes'],
+    ['solicitarReajuste', '/central/parametros'],
+    ['aprovarReajuste', '/central/parametros'],
+    ['analisarCadastros', '/central/parametros'],
+  ] as [PerfilPermissao, string][])(
+    'sem a permissão (%s), %s mostra o "Acesso restrito" uniforme',
+    async (perfil, caminho) => {
+      const { container } = abrirRota(perfil, caminho);
+      expect(
+        screen.getByRole('heading', { level: 1, name: 'Acesso restrito' }),
+      ).toBeInTheDocument();
+      expect(screen.getByText('Você não tem acesso a isto.')).toBeInTheDocument();
+      // Não diz qual permissão falta.
+      expect(document.body.textContent).not.toMatch(/_|permiss|parâmetro|reajuste|conceder/i);
+      await waitFor(() => {
+        expect(document.title).toBe('Acesso restrito · Safety Car');
+      });
+      expect(await axe(container)).toHaveNoViolations();
+    },
+  );
+
+  test('o "Acesso restrito" é o mesmo texto em todas as rotas', () => {
+    const textos = ['/central/operadores', '/central/reajustes', '/central/parametros'].map(
+      (caminho) => {
+        const { unmount } = abrirRota('nenhuma', caminho);
+        const texto = document.body.textContent;
+        unmount();
+        return texto;
+      },
+    );
+    expect(new Set(textos).size).toBe(1);
   });
 });

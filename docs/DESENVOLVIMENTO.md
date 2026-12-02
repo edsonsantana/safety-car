@@ -313,7 +313,23 @@ A área `/central/*` (código em `apps/web/src/central`, carregado sob demanda) 
 - **Tokens:** só em memória, como no app. O `stateStore` usa o prefixo `safetycar.central.oidc.`, para os dois clients conviverem na mesma origem.
 - **Renovação:** no F5, iframe com `prompt=none` em `/renovar-sessao.html`, a mesma página do app: ela só repassa a URL de retorno à janela que a abriu, sem depender do client (há teste). Com a página aberta, a renovação usa o refresh token, um pouco antes de o token de 5 minutos vencer. Num `401` de token, o cliente da API renova uma vez e repete a chamada.
 - **Sair:** encerra a sessão no Keycloak (o SSO inteiro, decidido), inclusive a do app no mesmo navegador, e volta para `/central`.
-- **Painel (por ora):** mostra até quando o código confirmado vale para as ações sensíveis (`otp.validoAte`) e quando a sessão foi verificada. "Verificar sessão" consulta o `/central/eu` de novo com o token atual, inclusive o renovado. Permissões e menu por permissão entram na etapa 3.
+- **Layout (`src/central/layout/LayoutCentral.tsx`):** cabeçalho (marca, "Central" e **Sair**), menu lateral e conteúdo (`banner`, `navigation "Menu da Central"`, `main`). Em tela estreita o menu vira gaveta: ao abrir, o foco vai ao primeiro item; Esc ou um clique fora fecham e devolvem o foco ao botão; escolher um item fecha.
+- **Menu por permissão (`src/central/menu.ts`, a única fonte da ordem e do mapa):** as permissões vêm do `GET /central/eu`, em memória. É só experiência de uso: quem protege é a API e o banco.
+
+  | Item | Caminho | Aparece com |
+  |---|---|---|
+  | Painel | `/central` | sessão |
+  | Minhas permissões | `/central/minhas-permissoes` | sessão |
+  | Operadores (em breve) | `/central/operadores` | `conceder_permissao` |
+  | Reajustes (em breve) | `/central/reajustes` | `solicitar_reajuste_taxa` ou `aprovar_reajuste_taxa` |
+  | Primeira tarifa (em breve) | `/central/definicoes` | `solicitar_reajuste_taxa` ou `aprovar_reajuste_taxa` |
+  | Parâmetros (em breve) | `/central/parametros` | `administrar_parametros` ou `aprovar_alteracao_parametro` |
+
+  Item sem tela aparece como "em breve": sem link e fora da tabulação. Fora do menu, por decisão: `analisar_cadastros` (não há rota na API) e "Parâmetros" para quem só pede ou aprova reajuste (o limite de variação aparecerá na tela de reajuste).
+- **Guarda por rota (`ExigePermissao`):** cada rota "em breve" existe e usa a mesma exigência do item. Com a permissão, mostra "Em breve", sem chamar a API; sem ela, "Acesso restrito" dentro do layout, com o texto uniforme do catálogo ("Você não tem acesso a isto."), sem dizer qual permissão falta.
+- **Painel:** até quando o código confirmado vale para as ações sensíveis (`otp.validoAte`), quando a sessão foi verificada, quantas permissões o operador tem e atalhos pelo mesmo mapa do menu. Nenhuma chamada nova ao abrir. "Verificar sessão" consulta o `/central/eu` de novo com o token atual, inclusive o renovado.
+- **Minhas permissões:** as permissões efetivas do `/eu`, com nome e descrição do `GET /central/permissoes/catalogo` (só texto do React, nunca HTML) e o selo "Sensível". Ao abrir, uma consulta do catálogo e um `recarregar()` do `/eu`, que é silencioso: o acesso não passa por "verificando", a tela não desmonta e não há laço (testado, também no StrictMode). Avisos fixos: parâmetro sensível exige dois portadores, um com `administrar_parametros` e outro com `aprovar_alteracao_parametro`; quem pede nunca decide; nada é concedido ali.
+- **Autoaprovação:** o catálogo da API não traz `permite_autoaprovacao`; a tela mostra um aviso geral (decidido). A marca por permissão fica como pendência 32 do `docs/BANCO_DE_DADOS.md` (migração 0025, opcional).
 - **Realm:** nenhuma mudança. O client `safetycar-central` já registra `http://localhost:5173/central/entrando` e `http://localhost:5173/renovar-sessao.html`, o post logout `http://localhost:5173/central` e o web origin `http://localhost:5173` (ver [`docs/KEYCLOAK.md`](KEYCLOAK.md#client-safetycar-central)). Num Keycloak já existente, confira esses valores no console de cada ambiente; o `VITE_KEYCLOAK_URL` de cada um aponta para a porta dele (8180 ou 8080).
 
 ### Configuração

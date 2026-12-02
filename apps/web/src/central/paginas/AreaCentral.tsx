@@ -1,10 +1,14 @@
 import { useState } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router';
-import { LayoutPainel } from '../../layouts/LayoutPainel.tsx';
 import type { ServicoAutenticacaoCentral } from '../autenticacao/oidc.ts';
 import { obterServicoCentralPadrao } from '../autenticacao/padrao.ts';
 import { ProvedorSessaoCentral } from '../autenticacao/ProvedorSessaoCentral.tsx';
+import { LayoutCentral } from '../layout/LayoutCentral.tsx';
+import { ITENS_MENU } from '../menu.ts';
+import { EmBreve } from './EmBreve.tsx';
 import { EntrandoCentral } from './EntrandoCentral.tsx';
+import { ExigePermissao } from './ExigePermissao.tsx';
+import { MinhasPermissoes } from './MinhasPermissoes.tsx';
 import { PainelCentral } from './PainelCentral.tsx';
 import { RotaCentralProtegida } from './RotaCentralProtegida.tsx';
 
@@ -12,6 +16,9 @@ interface Props {
   /** Os testes trocam o Keycloak por um falso. */
   servico?: ServicoAutenticacaoCentral;
 }
+
+/** Itens do menu ainda sem tela: a rota existe, com a guarda, e mostra "Em breve". */
+const ITENS_EM_BREVE = ITENS_MENU.filter((item) => !item.pronto);
 
 /**
  * Área da Central (/central/*), carregada sob demanda. Sessão própria, pelo client
@@ -28,8 +35,20 @@ export function AreaCentral({ servico }: Props) {
       <Routes>
         <Route path="entrando" element={<EntrandoCentral />} />
         <Route element={<RotaCentralProtegida />}>
-          <Route element={<LayoutPainel />}>
+          <Route element={<LayoutCentral />}>
             <Route index element={<PainelCentral />} />
+            <Route path="minhas-permissoes" element={<MinhasPermissoes />} />
+            {ITENS_EM_BREVE.map((item) => (
+              <Route
+                key={item.id}
+                path={item.caminho.replace(/^\/central\//, '')}
+                element={
+                  <ExigePermissao item={item}>
+                    <EmBreve item={item} />
+                  </ExigePermissao>
+                }
+              />
+            ))}
           </Route>
         </Route>
         <Route path="*" element={<Navigate to="/central" replace />} />

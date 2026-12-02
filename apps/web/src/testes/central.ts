@@ -90,3 +90,48 @@ export const PAGINA_OPERADORES_FICTICIA = {
 export const corpoErroFicticio = (codigo: string, mensagem = 'Mensagem da API.') => ({
   erro: { codigo, mensagem },
 });
+
+const permissao = (codigo: string, sensivel: boolean) => ({ codigo, sensivel });
+
+/** Perfis de permissão para os testes do menu e das guardas (como o /eu devolve). */
+export const PERFIS_PERMISSAO = {
+  nenhuma: [],
+  conceder: [permissao('conceder_permissao', true)],
+  solicitarReajuste: [permissao('solicitar_reajuste_taxa', false)],
+  aprovarReajuste: [permissao('aprovar_reajuste_taxa', true)],
+  administrarParametros: [permissao('administrar_parametros', true)],
+  aprovarParametro: [permissao('aprovar_alteracao_parametro', true)],
+  analisarCadastros: [permissao('analisar_cadastros', false)],
+  todas: [
+    permissao('administrar_parametros', true),
+    permissao('analisar_cadastros', false),
+    permissao('aprovar_alteracao_parametro', true),
+    permissao('aprovar_reajuste_taxa', true),
+    permissao('conceder_permissao', true),
+    permissao('solicitar_reajuste_taxa', false),
+  ],
+} as const;
+
+export type PerfilPermissao = keyof typeof PERFIS_PERMISSAO;
+
+/** /eu fictício com as permissões do perfil. */
+export const euCom = (perfil: PerfilPermissao) => ({
+  ...EU_FICTICIO,
+  permissoes: [...PERFIS_PERMISSAO[perfil]],
+});
+
+/** Catálogo fictício com as 6 permissões (nomes como os do banco; descrições inventadas). */
+export const CATALOGO_COMPLETO_FICTICIO = [
+  ['administrar_parametros', 'Administrar parâmetros', true],
+  ['analisar_cadastros', 'Analisar cadastros', false],
+  ['aprovar_alteracao_parametro', 'Aprovar alteração de parâmetro', true],
+  ['aprovar_reajuste_taxa', 'Aprovar reajuste de taxas', true],
+  ['conceder_permissao', 'Administrar permissões', true],
+  ['solicitar_reajuste_taxa', 'Solicitar reajuste de taxas', false],
+].map(([codigo, nome, sensivel]) => ({
+  codigo: codigo as string,
+  nome: nome as string,
+  descricao: `Descrição fictícia de ${nome as string}.`,
+  sensivel: sensivel as boolean,
+  ativo: true,
+}));

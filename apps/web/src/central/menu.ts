@@ -1,0 +1,96 @@
+import type { PermissaoVigente } from './api/tipos.ts';
+
+/**
+ * Mapa permissão → item da Central. É a ÚNICA fonte da ordem e da visibilidade do menu, dos
+ * atalhos do painel e das guardas de rota (AreaCentral). Só experiência de uso: quem protege é a
+ * API (pré-conferência) e o banco (funções ler_* e de ação), rota a rota.
+ *
+ * Regra: o item aparece só se o operador tem a permissão de LEITURA que a API exige na rota
+ * correspondente. Item sem tela ainda: "em breve", desabilitado e sem link (a rota existe, com a
+ * guarda, e mostra "Em breve").
+ *
+ * Fora do menu, de propósito:
+ * - analisar_cadastros: não há rota na API (pendência 18);
+ * - "Parâmetros" para quem só pede ou aprova reajuste: a API deixa essa pessoa ler a lista
+ *   (precisa do limite de variação), mas isso aparecerá dentro da tela de reajuste.
+ */
+
+/** Quem vê o item: só a sessão, ou ao menos uma das permissões. */
+export type ExigenciaItem = { tipo: 'sessao' } | { tipo: 'alguma'; permissoes: readonly string[] };
+
+export interface ItemMenu {
+  /** Identificador estável (testes, chaves). */
+  id: string;
+  rotulo: string;
+  /** Caminho no app (nunca com dado de pessoa). */
+  caminho: string;
+  exige: ExigenciaItem;
+  /** false = "em breve": sem link; a rota mostra a página "Em breve". */
+  pronto: boolean;
+}
+
+const SESSAO: ExigenciaItem = { tipo: 'sessao' };
+const alguma = (...permissoes: string[]): ExigenciaItem => ({ tipo: 'alguma', permissoes });
+
+/** Ordem do menu (e dos atalhos do painel): definida só aqui. */
+export const ITENS_MENU: readonly ItemMenu[] = [
+  { id: 'painel', rotulo: 'Painel', caminho: '/central', exige: SESSAO, pronto: true },
+  {
+    id: 'minhas-permissoes',
+    rotulo: 'Minhas permissões',
+    caminho: '/central/minhas-permissoes',
+    exige: SESSAO,
+    pronto: true,
+  },
+  {
+    id: 'operadores',
+    rotulo: 'Operadores',
+    caminho: '/central/operadores',
+    // GET /central/usuarios
+    exige: alguma('conceder_permissao'),
+    pronto: false,
+  },
+  {
+    id: 'reajustes',
+    rotulo: 'Reajustes',
+    caminho: '/central/reajustes',
+    // GET /central/reajustes
+    exige: alguma('solicitar_reajuste_taxa', 'aprovar_reajuste_taxa'),
+    pronto: false,
+  },
+  {
+    id: 'definicoes',
+    rotulo: 'Primeira tarifa',
+    caminho: '/central/definicoes',
+    // GET /central/definicoes
+    exige: alguma('solicitar_reajuste_taxa', 'aprovar_reajuste_taxa'),
+    pronto: false,
+  },
+  {
+    id: 'parametros',
+    rotulo: 'Parâmetros',
+    caminho: '/central/parametros',
+    // GET /central/parametros/:chave/historico e /central/parametro-alteracoes (0024)
+    exige: alguma('administrar_parametros', 'aprovar_alteracao_parametro'),
+    pronto: false,
+  },
+];
+
+/** O operador cumpre a exigência do item? (as permissões vêm do GET /central/eu, em memória) */
+export function podeVer(item: ItemMenu, permissoes: readonly PermissaoVigente[]): boolean {
+  if (item.exige.tipo === 'sessao') return true;
+  const codigos = new Set(permissoes.map((p) => p.codigo));
+  return item.exige.permissoes.some((codigo) => codigos.has(codigo));
+}
+
+/** Itens que o operador vê, na ordem de ITENS_MENU. */
+export function itensVisiveis(permissoes: readonly PermissaoVigente[]): ItemMenu[] {
+  return ITENS_MENU.filter((item) => podeVer(item, permissoes));
+}
+
+/** Item pelo id (para a guarda da rota usar a mesma exigência do menu). */
+export function itemMenu(id: string): ItemMenu {
+  const item = ITENS_MENU.find((i) => i.id === id);
+  if (item === undefined) throw new Error(`item de menu desconhecido: ${id}`);
+  return item;
+}
