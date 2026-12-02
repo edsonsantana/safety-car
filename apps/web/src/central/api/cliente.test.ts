@@ -1,0 +1,311 @@
+import { describe, expect, test, vi } from 'vitest';
+import {
+  CATALOGO_FICTICIO,
+  corpoErroFicticio,
+  EU_FICTICIO,
+  OPERADOR_FICTICIO,
+  PAGINA_OPERADORES_FICTICIA,
+  TOKEN_FICTICIO,
+  uuidFicticio,
+} from '../../testes/central.ts';
+import { criarClienteCentral, type OpcoesClienteCentral } from './cliente.ts';
+import { mensagemDoErro } from './erros.ts';
+
+interface Resposta {
+  status: number;
+  corpo?: unknown;
+  tipo?: string;
+  cabecalhos?: Record<string, string>;
+}
+
+const JSON_UTF8 = 'application/json; charset=utf-8';
+
+function resposta({ status, corpo, tipo = JSON_UTF8, cabecalhos = {} }: Resposta): Response {
+  const texto =
+    corpo === undefined ? null : typeof corpo === 'string' ? corpo : JSON.stringify(corpo);
+  return new Response(texto, { status, headers: { 'content-type': tipo, ...cabecalhos } });
+}
+
+/** fetch falso que responde, em ordem, às respostas dadas (a última se repete). */
+function fetchFalso(...respostas: Resposta[]) {
+  let i = 0;
+  return vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(() => {
+    const atual = respostas[Math.min(i, respostas.length - 1)];
+    i += 1;
+    if (atual === undefined) throw new Error('sem resposta configurada');
+    return Promise.resolve(resposta(atual));
+  });
+}
+
+function cliente(buscar: ReturnType<typeof vi.fn>, opcoes: Partial<OpcoesClienteCentral> = {}) {
+  return criarClienteCentral({
+    obterToken: () => TOKEN_FICTICIO,
+    fetch: buscar as unknown as typeof fetch,
+    ...opcoes,
+  });
+}
+
+const urlDe = (buscar: ReturnType<typeof vi.fn>, chamada = 0) =>
+  (buscar.mock.calls[chamada] as [string, RequestInit])[0];
+const initDe = (buscar: ReturnType<typeof vi.fn>, chamada = 0) =>
+  (buscar.mock.calls[chamada] as [string, RequestInit])[1];
+
+describe('requisição', () => {
+  test('GET em /api/central/eu com Bearer, sem cache, sem cookies e sem seguir redirecionamento', async () => {
+    const buscar = fetchFalso({ status: 200, corpo: EU_FICTICIO });
+    await cliente(buscar).eu();
+    expect(urlDe(buscar)).toBe('/api/central/eu');
+    const init = initDe(buscar);
+    expect(init).toMatchObject({
+      method: 'GET',
+      cache: 'no-store',
+      credentials: 'omit',
+      redirect: 'error',
+      headers: { accept: 'application/json', authorization: `Bearer ${TOKEN_FICTICIO}` },
+    });
+  });
+
+  test('base configurável, sem barra dupla', async () => {
+    const buscar = fetchFalso({ status: 200, corpo: { itens: [] } });
+    await cliente(buscar, { base: 'https://api.exemplo.invalid/' }).permissoes();
+    expect(urlDe(buscar)).toBe('https://api.exemplo.invalid/central/permissoes');
+  });
+
+  test('sem token: sem_sessao, sem chamar a API', async () => {
+    const buscar = fetchFalso({ status: 200, corpo: EU_FICTICIO });
+    const r = await cliente(buscar, { obterToken: () => undefined }).eu();
+    expect(r).toEqual({ ok: false, erro: { status: null, codigo: 'sem_sessao' } });
+    expect(buscar).not.toHaveBeenCalled();
+  });
+});
+
+describe('respostas 200', () => {
+  test('cada leitura devolve o dado conferido', async () => {
+    expect(await cliente(fetchFalso({ status: 200, corpo: EU_FICTICIO })).eu()).toEqual({
+      ok: true,
+      valor: EU_FICTICIO,
+    });
+    expect(
+      await cliente(
+        fetchFalso({ status: 200, corpo: { itens: EU_FICTICIO.permissoes } }),
+      ).permissoes(),
+    ).toEqual({ ok: true, valor: EU_FICTICIO.permissoes });
+    expect(await cliente(fetchFalso({ status: 200, corpo: CATALOGO_FICTICIO })).catalogo()).toEqual(
+      {
+        ok: true,
+        valor: CATALOGO_FICTICIO.itens,
+      },
+    );
+    expect(
+      await cliente(fetchFalso({ status: 200, corpo: OPERADOR_FICTICIO })).operador(
+        OPERADOR_FICTICIO.id,
+      ),
+    ).toEqual({ ok: true, valor: OPERADOR_FICTICIO });
+  });
+
+  test.each([
+    ['formato errado', { status: 200, corpo: { permissoes: 'todas' } }],
+    [
+      'HTML (index.html do Vite num caminho errado)',
+      { status: 200, corpo: '<!doctype html>', tipo: 'text/html' },
+    ],
+    ['JSON quebrado', { status: 200, corpo: '{"permissoes":', tipo: JSON_UTF8 }],
+    ['204 sem corpo', { status: 204 }],
+  ])('%s: resposta_invalida', async (_nome, r: Resposta) => {
+    const resultado = await cliente(fetchFalso(r)).eu();
+    expect(resultado.ok).toBe(false);
+    if (!resultado.ok) expect(resultado.erro.codigo).toBe('resposta_invalida');
+  });
+});
+
+describe('erros da API', () => {
+  test('403: só status e código; a mensagem da API não chega à tela', async () => {
+    const buscar = fetchFalso({
+      status: 403,
+      corpo: corpoErroFicticio('acesso_negado', 'TEXTO-DA-API-QUE-NAO-PODE-APARECER'),
+    });
+    const r = await cliente(buscar).eu();
+    expect(r).toEqual({ ok: false, erro: { status: 403, codigo: 'acesso_negado' } });
+    if (!r.ok) expect(mensagemDoErro(r.erro)).not.toContain('TEXTO-DA-API');
+  });
+
+  test.each([
+    [
+      'código com espaço e texto livre',
+      corpoErroFicticio('acesso negado: operador x@exemplo.invalid'),
+    ],
+    ['código não texto', { erro: { codigo: 403 } }],
+    ['sem envelope', { codigo: 'acesso_negado' }],
+    ['código longo demais', corpoErroFicticio(`a${'b'.repeat(64)}`)],
+  ])('%s: codigo desconhecido', async (_nome, corpo) => {
+    const r = await cliente(fetchFalso({ status: 409, corpo })).eu();
+    expect(r).toEqual({ ok: false, erro: { status: 409, codigo: 'desconhecido' } });
+  });
+
+  test('erro sem JSON (proxy, 502): codigo desconhecido com o status', async () => {
+    const r = await cliente(
+      fetchFalso({ status: 502, corpo: 'Bad Gateway', tipo: 'text/plain' }),
+    ).eu();
+    expect(r).toEqual({ ok: false, erro: { status: 502, codigo: 'desconhecido' } });
+  });
+
+  test.each([
+    ['30', 30],
+    [' 7 ', 7],
+    ['999999', 3600],
+    ['Wed, 02 Dec 2026 12:00:00 GMT', undefined],
+    ['-1', undefined],
+  ])('429 com retry-after %j', async (valor, espera) => {
+    const r = await cliente(
+      fetchFalso({
+        status: 429,
+        corpo: corpoErroFicticio('limite_excedido'),
+        cabecalhos: { 'retry-after': valor },
+      }),
+    ).eu();
+    expect(r).toEqual({
+      ok: false,
+      erro: {
+        status: 429,
+        codigo: 'limite_excedido',
+        ...(espera === undefined ? {} : { esperaSegundos: espera }),
+      },
+    });
+  });
+});
+
+describe('401 e renovação do token', () => {
+  test.each(['token_invalido', 'nao_autenticado'])(
+    '%s: renova uma vez e repete com o token novo',
+    async (codigo) => {
+      const buscar = fetchFalso(
+        { status: 401, corpo: corpoErroFicticio(codigo) },
+        { status: 200, corpo: EU_FICTICIO },
+      );
+      const renovarToken = vi.fn(() => Promise.resolve('token-ficticio-renovado'));
+      const r = await cliente(buscar, { renovarToken }).eu();
+      expect(r).toEqual({ ok: true, valor: EU_FICTICIO });
+      expect(renovarToken).toHaveBeenCalledTimes(1);
+      expect(initDe(buscar, 1).headers).toMatchObject({
+        authorization: 'Bearer token-ficticio-renovado',
+      });
+    },
+  );
+
+  test('401 de novo depois de renovar: não renova outra vez', async () => {
+    const buscar = fetchFalso({ status: 401, corpo: corpoErroFicticio('token_invalido') });
+    const renovarToken = vi.fn(() => Promise.resolve('token-ficticio-renovado'));
+    const r = await cliente(buscar, { renovarToken }).eu();
+    expect(r).toEqual({ ok: false, erro: { status: 401, codigo: 'token_invalido' } });
+    expect(renovarToken).toHaveBeenCalledTimes(1);
+    expect(buscar).toHaveBeenCalledTimes(2);
+  });
+
+  test('renovação sem token novo: devolve o 401 original', async () => {
+    const buscar = fetchFalso({ status: 401, corpo: corpoErroFicticio('token_invalido') });
+    const renovarToken = vi.fn(() => Promise.resolve(undefined));
+    const r = await cliente(buscar, { renovarToken }).eu();
+    expect(r).toEqual({ ok: false, erro: { status: 401, codigo: 'token_invalido' } });
+    expect(buscar).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(['otp_recente_exigido', 'segundo_fator_exigido'])(
+    '%s: não renova (exige nova autenticação; a tela decide)',
+    async (codigo) => {
+      const buscar = fetchFalso({ status: 401, corpo: corpoErroFicticio(codigo) });
+      const renovarToken = vi.fn(() => Promise.resolve('token-ficticio-renovado'));
+      const r = await cliente(buscar, { renovarToken }).eu();
+      expect(r).toEqual({ ok: false, erro: { status: 401, codigo } });
+      expect(renovarToken).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('rede, tempo e cancelamento', () => {
+  test('falha de rede: rede', async () => {
+    const buscar = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
+    expect(await cliente(buscar).eu()).toEqual({
+      ok: false,
+      erro: { status: null, codigo: 'rede' },
+    });
+  });
+
+  /** fetch que só termina quando o sinal aborta. */
+  const pendurado = vi.fn(
+    (_url: string, init?: RequestInit) =>
+      new Promise<Response>((_resolver, rejeitar) => {
+        init?.signal?.addEventListener('abort', () => {
+          rejeitar(new DOMException('abortado', 'AbortError'));
+        });
+      }),
+  );
+
+  test('tempo esgotado: tempo_esgotado', async () => {
+    const r = await cliente(pendurado, { tempoLimiteMs: 20 }).eu();
+    expect(r).toEqual({ ok: false, erro: { status: null, codigo: 'tempo_esgotado' } });
+  });
+
+  test('cancelamento de quem chamou é relançado (a tela ignora)', async () => {
+    const controle = new AbortController();
+    const promessa = cliente(pendurado).eu(controle.signal);
+    controle.abort();
+    await expect(promessa).rejects.toThrow();
+  });
+});
+
+describe('operadores', () => {
+  test('lista com pagina e limite na query', async () => {
+    const buscar = fetchFalso({ status: 200, corpo: PAGINA_OPERADORES_FICTICIA });
+    const r = await cliente(buscar).operadores({ pagina: 1, limite: 20 });
+    expect(urlDe(buscar)).toBe('/api/central/usuarios?pagina=1&limite=20');
+    expect(r).toEqual({ ok: true, valor: PAGINA_OPERADORES_FICTICIA });
+  });
+
+  test('página devolvida diferente da pedida: resposta_invalida', async () => {
+    const buscar = fetchFalso({ status: 200, corpo: { ...PAGINA_OPERADORES_FICTICIA, pagina: 2 } });
+    const r = await cliente(buscar).operadores({ pagina: 1, limite: 20 });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.erro.codigo).toBe('resposta_invalida');
+  });
+
+  test.each([
+    { pagina: 0, limite: 20 },
+    { pagina: 10_001, limite: 20 },
+    { pagina: 1, limite: 0 },
+    { pagina: 1, limite: 101 },
+    { pagina: 1.5, limite: 20 },
+    { pagina: Number.NaN, limite: 20 },
+  ])('paginação fora da faixa (%j): requisicao_invalida, sem chamar a API', async (paginacao) => {
+    const buscar = fetchFalso({ status: 200, corpo: PAGINA_OPERADORES_FICTICIA });
+    const r = await cliente(buscar).operadores(paginacao);
+    expect(r).toEqual({ ok: false, erro: { status: null, codigo: 'requisicao_invalida' } });
+    expect(buscar).not.toHaveBeenCalled();
+  });
+
+  test('detalhe: id em minúsculas no caminho', async () => {
+    const buscar = fetchFalso({ status: 200, corpo: OPERADOR_FICTICIO });
+    await cliente(buscar).operador(OPERADOR_FICTICIO.id.toUpperCase());
+    expect(urlDe(buscar)).toBe(`/api/central/usuarios/${OPERADOR_FICTICIO.id}`);
+  });
+
+  test.each([
+    '../eu',
+    'sem-operador',
+    'operador-a@exemplo.invalid',
+    `${uuidFicticio(1)}?x=1`,
+    `${uuidFicticio(1)}/permissoes`,
+    '',
+  ])('id que não é UUID (%j): nao_encontrado, sem chamar a API', async (id) => {
+    const buscar = fetchFalso({ status: 200, corpo: OPERADOR_FICTICIO });
+    const r = await cliente(buscar).operador(id);
+    expect(r).toEqual({ ok: false, erro: { status: null, codigo: 'nao_encontrado' } });
+    expect(buscar).not.toHaveBeenCalled();
+  });
+
+  test('404 da API no detalhe', async () => {
+    const r = await cliente(
+      fetchFalso({ status: 404, corpo: corpoErroFicticio('nao_encontrado') }),
+    ).operador(uuidFicticio(0xff));
+    expect(r).toEqual({ ok: false, erro: { status: 404, codigo: 'nao_encontrado' } });
+  });
+});

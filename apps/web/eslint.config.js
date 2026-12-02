@@ -6,6 +6,7 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import reactRefresh from 'eslint-plugin-react-refresh';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
+import { SELETORES_HTML_PROIBIDO } from './eslint.regras-html.js';
 
 export default tseslint.config(
   { ignores: ['dist/', 'node_modules/', 'coverage/'] },
@@ -26,6 +27,8 @@ export default tseslint.config(
     rules: {
       // Nada de console no navegador: pode expor dados pessoais nas ferramentas do desenvolvedor.
       'no-console': 'error',
+      // HTML a partir de texto (XSS): só JSX. Vale também nos testes.
+      'no-restricted-syntax': ['error', ...SELETORES_HTML_PROIBIDO],
       '@typescript-eslint/consistent-type-imports': 'error',
     },
   },

@@ -1,0 +1,200 @@
+import { API_BASE } from '../../api/config.ts';
+import { CODIGOS_LOCAIS, type ErroCentral } from './erros.ts';
+import * as guardas from './guardas.ts';
+import type {
+  Eu,
+  OperadorDetalhe,
+  OperadorResumo,
+  Pagina,
+  Paginacao,
+  PermissaoCatalogo,
+  PermissaoVigente,
+} from './tipos.ts';
+
+export type Resultado<T> = { ok: true; valor: T } | { ok: false; erro: ErroCentral };
+
+export interface OpcoesClienteCentral {
+  /** Token de acesso atual do client safetycar-central, só em memória. */
+  obterToken: () => string | undefined;
+  /**
+   * Renovação silenciosa (refresh token ou iframe). Chamada no máximo UMA vez por requisição,
+   * só num 401 de token (nao_autenticado, token_invalido). Devolve o token novo ou undefined.
+   */
+  renovarToken?: () => Promise<string | undefined>;
+  /** Base da API (padrão: VITE_API_BASE ou "/api", pelo proxy do Vite). */
+  base?: string;
+  tempoLimiteMs?: number;
+  /** Para os testes; padrão: o fetch global. */
+  fetch?: typeof fetch;
+}
+
+/** Leituras da primeira entrega. `sinal` cancela (o cancelamento é relançado, não vira erro). */
+export interface ClienteCentral {
+  eu(sinal?: AbortSignal): Promise<Resultado<Eu>>;
+  permissoes(sinal?: AbortSignal): Promise<Resultado<PermissaoVigente[]>>;
+  catalogo(sinal?: AbortSignal): Promise<Resultado<PermissaoCatalogo[]>>;
+  /** Exige conceder_permissao na API; a tela só chama se o menu mostrou. */
+  operadores(paginacao: Paginacao, sinal?: AbortSignal): Promise<Resultado<Pagina<OperadorResumo>>>;
+  operador(id: string, sinal?: AbortSignal): Promise<Resultado<OperadorDetalhe>>;
+}
+
+const TEMPO_LIMITE_PADRAO_MS = 10_000;
+/** 401 que uma renovação de token pode resolver (os de OTP exigem nova autenticação). */
+const CODIGOS_RENOVAVEIS: readonly string[] = ['nao_autenticado', 'token_invalido'];
+/** Código de erro da API: só minúsculas e _, para nunca carregar texto livre. */
+const FORMATO_CODIGO = /^[a-z][a-z0-9_]{0,63}$/;
+/** Teto do retry-after mostrado (a API manda no máximo 60 s). */
+const ESPERA_MAXIMA_S = 3600;
+/** Os mesmos limites da API (docs/DESENVOLVIMENTO.md, "Leituras"). */
+const PAGINA_MAXIMA = 10_000;
+const LIMITE_MAXIMO = 100;
+
+const falha = (erro: ErroCentral): { ok: false; erro: ErroCentral } => ({ ok: false, erro });
+const local = (codigo: string, status: number | null = null) => falha({ status, codigo });
+
+function codigoDoCorpo(corpo: unknown): string {
+  if (typeof corpo !== 'object' || corpo === null || !('erro' in corpo)) return 'desconhecido';
+  const { erro } = corpo;
+  if (typeof erro !== 'object' || erro === null || !('codigo' in erro)) return 'desconhecido';
+  const { codigo } = erro;
+  return typeof codigo === 'string' && FORMATO_CODIGO.test(codigo) ? codigo : 'desconhecido';
+}
+
+function esperaDe(resposta: Response): number | undefined {
+  const valor = resposta.headers.get('retry-after');
+  if (valor === null || !/^\d{1,6}$/.test(valor.trim())) return undefined;
+  return Math.min(Number(valor.trim()), ESPERA_MAXIMA_S);
+}
+
+const ehJson = (resposta: Response) =>
+  (resposta.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json');
+
+async function lerJson(resposta: Response): Promise<{ ok: true; corpo: unknown } | { ok: false }> {
+  if (!ehJson(resposta)) return { ok: false };
+  try {
+    return { ok: true, corpo: (await resposta.json()) as unknown };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/**
+ * Cliente das leituras da Central.
+ * - GET com Bearer, `cache: 'no-store'`, sem cookies (`credentials: 'omit'`) e sem seguir
+ *   redirecionamento (`redirect: 'error'`): o token só vai para a própria API.
+ * - Resposta 200 só vale com JSON no formato esperado (guardas.ts); fora dele,
+ *   resposta_invalida (por exemplo, o index.html do Vite num caminho errado).
+ * - Erro: { status, codigo } do corpo; a mensagem da API nunca é lida.
+ * - 401 de token: uma renovação e uma nova tentativa; 401 de OTP vai para a tela decidir.
+ * - Nada é registrado em log (o ESLint proíbe console).
+ */
+export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentral {
+  const base = (opcoes.base ?? API_BASE).replace(/\/+$/, '');
+  const tempoLimiteMs = opcoes.tempoLimiteMs ?? TEMPO_LIMITE_PADRAO_MS;
+  const buscar = opcoes.fetch ?? ((entrada, init) => fetch(entrada, init));
+
+  async function tentar(
+    caminho: string,
+    token: string,
+    sinal: AbortSignal | undefined,
+  ): Promise<{ ok: true; resposta: Response } | { ok: false; erro: ErroCentral }> {
+    const tempo = AbortSignal.timeout(tempoLimiteMs);
+    const signal = sinal ? AbortSignal.any([sinal, tempo]) : tempo;
+    try {
+      const resposta = await buscar(`${base}/central${caminho}`, {
+        method: 'GET',
+        signal,
+        cache: 'no-store',
+        credentials: 'omit',
+        redirect: 'error',
+        headers: { accept: 'application/json', authorization: `Bearer ${token}` },
+      });
+      return { ok: true, resposta };
+    } catch (erro) {
+      if (sinal?.aborted) throw erro;
+      return falha({
+        status: null,
+        codigo: tempo.aborted ? CODIGOS_LOCAIS.tempoEsgotado : CODIGOS_LOCAIS.rede,
+      });
+    }
+  }
+
+  async function ler<T>(
+    caminho: string,
+    guarda: (corpo: unknown) => T | undefined,
+    sinal: AbortSignal | undefined,
+  ): Promise<Resultado<T>> {
+    let token = opcoes.obterToken();
+    if (token === undefined) return local(CODIGOS_LOCAIS.semSessao);
+
+    let renovado = false;
+    for (;;) {
+      const tentativa = await tentar(caminho, token, sinal);
+      if (!tentativa.ok) return tentativa;
+      const { resposta } = tentativa;
+      const json = await lerJson(resposta);
+
+      // Leitura: só 200 com corpo vale; outro 2xx (204, por exemplo) é resposta inválida.
+      if (resposta.ok) {
+        const valor = resposta.status === 200 && json.ok ? guarda(json.corpo) : undefined;
+        return valor === undefined
+          ? local(CODIGOS_LOCAIS.respostaInvalida, resposta.status)
+          : { ok: true, valor };
+      }
+
+      const codigo = json.ok ? codigoDoCorpo(json.corpo) : 'desconhecido';
+      if (
+        resposta.status === 401 &&
+        CODIGOS_RENOVAVEIS.includes(codigo) &&
+        !renovado &&
+        opcoes.renovarToken !== undefined
+      ) {
+        renovado = true;
+        const novo = await opcoes.renovarToken();
+        if (sinal?.aborted) throw sinal.reason;
+        if (novo !== undefined) {
+          token = novo;
+          continue;
+        }
+      }
+      const espera = resposta.status === 429 ? esperaDe(resposta) : undefined;
+      return falha({
+        status: resposta.status,
+        codigo,
+        ...(espera === undefined ? {} : { esperaSegundos: espera }),
+      });
+    }
+  }
+
+  return {
+    eu: (sinal) => ler('/eu', guardas.eu, sinal),
+    permissoes: (sinal) => ler('/permissoes', guardas.permissoes, sinal),
+    catalogo: (sinal) => ler('/permissoes/catalogo', guardas.catalogo, sinal),
+
+    operadores({ pagina, limite }, sinal) {
+      const valida = (n: number, maximo: number) =>
+        Number.isSafeInteger(n) && n >= 1 && n <= maximo;
+      if (!valida(pagina, PAGINA_MAXIMA) || !valida(limite, LIMITE_MAXIMO)) {
+        return Promise.resolve(local('requisicao_invalida'));
+      }
+      const consulta = new URLSearchParams({ pagina: String(pagina), limite: String(limite) });
+      return ler(
+        `/usuarios?${consulta.toString()}`,
+        (corpo) => {
+          const conferida = guardas.pagina(corpo, guardas.operadorResumo);
+          // A página devolvida tem de ser a pedida.
+          return conferida?.pagina === pagina && conferida.limite === limite
+            ? conferida
+            : undefined;
+        },
+        sinal,
+      );
+    },
+
+    operador(id, sinal) {
+      // Só UUID vai para o caminho: nada de texto livre na URL (nem e-mail, nem "../").
+      if (!guardas.ehUuid(id)) return Promise.resolve(local('nao_encontrado'));
+      return ler(`/usuarios/${id.toLowerCase()}`, guardas.operadorDetalhe, sinal);
+    },
+  };
+}

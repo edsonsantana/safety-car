@@ -1,0 +1,97 @@
+/**
+ * Erro de uma chamada à API da Central, como as telas o recebem.
+ * - status: o HTTP da API; null quando a resposta nem chegou (rede, tempo, sem sessão).
+ * - codigo: o código estável do corpo { erro: { codigo } } ou um dos locais abaixo.
+ * O `mensagem` do corpo da API é IGNORADO de propósito: a tela só mostra os textos deste
+ * catálogo, escolhidos pelo código (nada que venha do servidor vai para a tela).
+ */
+export interface ErroCentral {
+  status: number | null;
+  codigo: string;
+  /** Segundos do retry-after, só no 429. */
+  esperaSegundos?: number;
+}
+
+/** Códigos gerados no navegador (sem resposta utilizável da API). */
+export const CODIGOS_LOCAIS = {
+  rede: 'rede',
+  tempoEsgotado: 'tempo_esgotado',
+  respostaInvalida: 'resposta_invalida',
+  semSessao: 'sem_sessao',
+} as const;
+
+/** Texto único para todo 403 de acesso: não revela se falta permissão, operador ou registro. */
+export const MENSAGEM_ACESSO_NEGADO = 'Você não tem acesso a isto.';
+const MENSAGEM_INDISPONIVEL = 'A Central está indisponível no momento. Tente de novo.';
+const MENSAGEM_GENERICA = 'Não foi possível concluir. Tente de novo.';
+
+/** Textos por código estável (os códigos vêm de apps/api/src/erros.ts e central/erros.ts). */
+const MENSAGENS: Readonly<Record<string, string>> = {
+  // 401
+  nao_autenticado: 'Sua sessão terminou. Entre de novo.',
+  token_invalido: 'Sua sessão terminou. Entre de novo.',
+  segundo_fator_exigido: 'Entre com o código do aplicativo autenticador.',
+  otp_recente_exigido: 'Confirme o código do aplicativo autenticador para continuar.',
+  // 403
+  acesso_negado: MENSAGEM_ACESSO_NEGADO,
+  acao_sobre_si_mesmo:
+    'Esta ação não pode ser feita sobre você mesmo nem sobre o seu próprio pedido.',
+  // 400, 404, 413, 415
+  requisicao_invalida: 'Dados inválidos. Confira e tente de novo.',
+  nao_encontrado: 'Não encontrado.',
+  tipo_nao_suportado: 'Dados inválidos. Confira e tente de novo.',
+  // 409
+  tente_novamente: 'Outra operação estava em andamento. Tente de novo.',
+  valor_a_definir: 'Há valores ainda a definir no escopo.',
+  permissao_em_conflito: 'A permissão já está nessa situação.',
+  ja_decidido: 'O pedido já foi decidido.',
+  regra_futura: 'Há regra futura agendada no escopo.',
+  ultimo_titular: 'Não é possível: é o último titular de "Administrar permissões".',
+  pedido_em_aberto: 'Já existe um pedido em aberto para o mesmo escopo.',
+  caminho_incorreto: 'Este parâmetro não muda por este caminho.',
+  regra_ja_definida: 'A regra já está definida. Use o reajuste.',
+  operador_inativo: 'O operador está inativo.',
+  situacao_ja_aplicada: 'Já está nessa situação.',
+  ja_e_operador: 'Esta pessoa já é operador.',
+  ja_existe: 'Já existe um registro com estes dados.',
+  // 422
+  dados_invalidos: 'Dados inválidos. Confira e tente de novo.',
+  vigencia_invalida: 'Vigência inválida.',
+  escopo_vazio: 'Nenhuma regra no escopo escolhido.',
+  nada_a_alterar: 'Não há nada a alterar.',
+  motivo_excecao_exigido: 'Acima do limite de variação: informe o motivo da exceção.',
+  valor_fora_da_faixa: 'Valor fora da faixa permitida.',
+  // 5xx
+  servico_indisponivel: MENSAGEM_INDISPONIVEL,
+  autenticacao_indisponivel: MENSAGEM_INDISPONIVEL,
+  erro_interno: MENSAGEM_GENERICA,
+  // locais
+  [CODIGOS_LOCAIS.rede]: MENSAGEM_INDISPONIVEL,
+  [CODIGOS_LOCAIS.tempoEsgotado]: MENSAGEM_INDISPONIVEL,
+  [CODIGOS_LOCAIS.respostaInvalida]: MENSAGEM_INDISPONIVEL,
+  [CODIGOS_LOCAIS.semSessao]: 'Sua sessão terminou. Entre de novo.',
+};
+
+/**
+ * Texto para a tela. Regras:
+ * - 403 é sempre o texto uniforme, salvo acao_sobre_si_mesmo (não revela nada de terceiros);
+ * - 429 diz quanto esperar, quando o retry-after veio;
+ * - código desconhecido: texto pela família do status, nunca o código nem a mensagem da API.
+ */
+export function mensagemDoErro(erro: ErroCentral): string {
+  if (erro.status === 429) {
+    const espera = erro.esperaSegundos;
+    return espera === undefined
+      ? 'Muitas tentativas. Aguarde um pouco e tente de novo.'
+      : `Muitas tentativas. Tente de novo em ${String(espera)} s.`;
+  }
+  if (erro.status === 403 && erro.codigo !== 'acao_sobre_si_mesmo') return MENSAGEM_ACESSO_NEGADO;
+  if (Object.hasOwn(MENSAGENS, erro.codigo)) return MENSAGENS[erro.codigo] ?? MENSAGEM_GENERICA;
+  if (erro.status === 401) return 'Sua sessão terminou. Entre de novo.';
+  if (erro.status === 404) return 'Não encontrado.';
+  if (erro.status === 409) return 'Conflito com o estado atual. Atualize e tente de novo.';
+  if (erro.status === 400 || erro.status === 422)
+    return 'Dados inválidos. Confira e tente de novo.';
+  if (erro.status === null || erro.status >= 500) return MENSAGEM_INDISPONIVEL;
+  return MENSAGEM_GENERICA;
+}

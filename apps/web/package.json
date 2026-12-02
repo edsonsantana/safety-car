@@ -12,7 +12,7 @@
     "build": "tsc --noEmit && vitest run src/estilos.test.ts && vite build && node --test scripts/verificar-dist.test.js",
     "preview": "vite preview",
     "test": "vitest run",
-    "lint": "tsc --noEmit && eslint . && prettier --check .",
+    "lint": "tsc --noEmit && eslint . && prettier --check . && node --test scripts/regras-eslint.test.js",
     "formatar": "prettier --write ."
   },
   "dependencies": {

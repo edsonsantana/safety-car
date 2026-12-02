@@ -1,0 +1,135 @@
+import { describe, expect, test } from 'vitest';
+import {
+  CATALOGO_FICTICIO,
+  EU_FICTICIO,
+  OPERADOR_FICTICIO,
+  OPERADOR_RESUMO_FICTICIO,
+  PAGINA_OPERADORES_FICTICIA,
+  uuidFicticio,
+} from '../../testes/central.ts';
+import * as guardas from './guardas.ts';
+
+/** Cópia com um campo trocado (ou removido, com undefined). */
+function com(base: object, campo: string, valor: unknown): Record<string, unknown> {
+  const copia: Record<string, unknown> = { ...(base as Record<string, unknown>) };
+  if (valor === undefined) Reflect.deleteProperty(copia, campo);
+  else copia[campo] = valor;
+  return copia;
+}
+
+describe('eu', () => {
+  test('aceita o formato da API e devolve objeto novo, sem campos extras', () => {
+    const resposta = { ...EU_FICTICIO, email: 'nao-deveria@exemplo.invalid', sub: uuidFicticio(1) };
+    const conferido = guardas.eu(resposta);
+    expect(conferido).toEqual(EU_FICTICIO);
+    expect(conferido).not.toHaveProperty('email');
+    expect(conferido).not.toHaveProperty('sub');
+  });
+
+  test('OTP vencido: recente false com validoAte null', () => {
+    const vencido = { ...EU_FICTICIO, otp: { recente: false, validoAte: null } };
+    expect(guardas.eu(vencido)).toEqual(vencido);
+  });
+
+  test.each([
+    ['sem otp', com(EU_FICTICIO, 'otp', undefined)],
+    ['permissões não lista', com(EU_FICTICIO, 'permissoes', {})],
+    ['código fora do formato', com(EU_FICTICIO, 'permissoes', [{ codigo: 'X Y', sensivel: true }])],
+    ['sensível não booleano', com(EU_FICTICIO, 'permissoes', [{ codigo: 'a', sensivel: 'sim' }])],
+    ['recente sem prazo', { ...EU_FICTICIO, otp: { recente: true, validoAte: null } }],
+    [
+      'vencido com prazo',
+      { ...EU_FICTICIO, otp: { recente: false, validoAte: '2026-12-02T12:10:00.000Z' } },
+    ],
+    [
+      'prazo sem fuso',
+      { ...EU_FICTICIO, otp: { recente: true, validoAte: '2026-12-02T12:10:00' } },
+    ],
+    [
+      'prazo inválido',
+      { ...EU_FICTICIO, otp: { recente: true, validoAte: '2026-13-45T99:99:99Z' } },
+    ],
+    ['lista', []],
+    ['nulo', null],
+  ])('recusa: %s', (_nome, valor) => {
+    expect(guardas.eu(valor)).toBeUndefined();
+  });
+});
+
+describe('permissões e catálogo', () => {
+  test('permissões: { itens }', () => {
+    expect(guardas.permissoes({ itens: EU_FICTICIO.permissoes })).toEqual(EU_FICTICIO.permissoes);
+    expect(guardas.permissoes({ itens: [] })).toEqual([]);
+    expect(guardas.permissoes(EU_FICTICIO.permissoes)).toBeUndefined();
+  });
+
+  test('catálogo: descrição nula ou texto; um item inválido invalida a lista', () => {
+    expect(guardas.catalogo(CATALOGO_FICTICIO)).toEqual(CATALOGO_FICTICIO.itens);
+    const [primeiro] = CATALOGO_FICTICIO.itens;
+    expect(
+      guardas.catalogo({ itens: [primeiro, com(primeiro ?? {}, 'ativo', 'sim')] }),
+    ).toBeUndefined();
+    expect(guardas.catalogo({ itens: [com(primeiro ?? {}, 'nome', undefined)] })).toBeUndefined();
+  });
+});
+
+describe('operadores', () => {
+  test('página de operadores com e-mail e status', () => {
+    expect(guardas.pagina(PAGINA_OPERADORES_FICTICIA, guardas.operadorResumo)).toEqual(
+      PAGINA_OPERADORES_FICTICIA,
+    );
+  });
+
+  test.each([
+    ['id não UUID', com(OPERADOR_RESUMO_FICTICIO, 'id', 'operador-a')],
+    ['status desconhecido', com(OPERADOR_RESUMO_FICTICIO, 'status', 'administrador')],
+    ['e-mail ausente', com(OPERADOR_RESUMO_FICTICIO, 'email', undefined)],
+    ['criadoEm nulo', com(OPERADOR_RESUMO_FICTICIO, 'criadoEm', null)],
+    ['ativo como texto', com(OPERADOR_RESUMO_FICTICIO, 'ativo', 'true')],
+  ])('operador recusado: %s', (_nome, valor) => {
+    expect(guardas.operadorResumo(valor)).toBeUndefined();
+    expect(
+      guardas.pagina({ ...PAGINA_OPERADORES_FICTICIA, itens: [valor] }, guardas.operadorResumo),
+    ).toBeUndefined();
+  });
+
+  test.each([
+    ['página 0', { pagina: 0 }],
+    ['limite fracionário', { limite: 1.5 }],
+    ['total negativo', { total: -1 }],
+    ['mais itens que o limite', { limite: 1 }],
+    ['itens não lista', { itens: null }],
+  ])('página recusada: %s', (_nome, troca) => {
+    expect(
+      guardas.pagina({ ...PAGINA_OPERADORES_FICTICIA, ...troca }, guardas.operadorResumo),
+    ).toBeUndefined();
+  });
+
+  test('além do fim: itens vazios com o total verdadeiro', () => {
+    const alem = { pagina: 9, limite: 20, total: 2, itens: [] };
+    expect(guardas.pagina(alem, guardas.operadorResumo)).toEqual(alem);
+  });
+
+  test('detalhe com histórico de concessões', () => {
+    expect(guardas.operadorDetalhe(OPERADOR_FICTICIO)).toEqual(OPERADOR_FICTICIO);
+    expect(guardas.operadorDetalhe(OPERADOR_RESUMO_FICTICIO)).toBeUndefined();
+  });
+
+  const [vigente, revogada] = OPERADOR_FICTICIO.permissoes;
+  test.each([
+    ['efetiva sem estar vigente', { ...revogada, efetiva: true }],
+    ['vigente com revogação', { ...vigente, revogadaEm: '2026-11-22T10:00:00.000Z' }],
+    ['revogada sem estar marcada', { ...revogada, vigente: true }],
+    ['concedidaPor não UUID', { ...vigente, concedidaPor: 'alguém' }],
+  ])('concessão recusada: %s', (_nome, valor) => {
+    expect(guardas.concessao(valor)).toBeUndefined();
+  });
+
+  test('ehUuid', () => {
+    expect(guardas.ehUuid(uuidFicticio(1))).toBe(true);
+    expect(guardas.ehUuid(uuidFicticio(1).toUpperCase())).toBe(true);
+    for (const valor of ['', '../eu', `${uuidFicticio(1)}/x`, 'operador@exemplo.invalid', 1]) {
+      expect(guardas.ehUuid(valor)).toBe(false);
+    }
+  });
+});
