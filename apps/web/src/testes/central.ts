@@ -135,3 +135,85 @@ export const CATALOGO_COMPLETO_FICTICIO = [
   sensivel: sensivel as boolean,
   ativo: true,
 }));
+
+/** Operador fictício n (1, 2, …): e-mail operador-NN@exemplo.invalid, UUID 00000000-…b0NN. */
+export function operadorFicticio(n: number): OperadorResumo {
+  return {
+    id: uuidFicticio(0xb000 + n),
+    ativo: n % 5 !== 0,
+    criadoEm: new Date(Date.UTC(2026, 10, 1, 10, n)).toISOString(),
+    ultimoAcessoEm: n % 3 === 0 ? null : new Date(Date.UTC(2026, 11, 1, 9, n)).toISOString(),
+    email: `operador-${String(n).padStart(2, '0')}@exemplo.invalid`,
+    status: n % 7 === 0 ? 'suspenso' : 'ativo',
+  };
+}
+
+/** Página fictícia de GET /central/usuarios, como a API devolve (além do fim, itens vazios). */
+export function paginaOperadoresFicticia(pagina: number, total: number, limite = 20) {
+  const inicio = (pagina - 1) * limite;
+  const itens = Array.from({ length: Math.max(0, Math.min(limite, total - inicio)) }, (_, i) =>
+    operadorFicticio(inicio + i + 1),
+  );
+  return { pagina, limite, total, itens };
+}
+
+/**
+ * Detalhe fictício com todo tipo de concessão: inicial e efetiva; vigente e NÃO efetiva,
+ * concedida por outro operador; revogada por outro operador; revogada manualmente; e uma
+ * permissão fora do catálogo.
+ */
+export const OPERADOR_COM_HISTORICO_FICTICIO = {
+  ...operadorFicticio(1),
+  permissoes: [
+    {
+      codigo: 'conceder_permissao',
+      sensivel: true,
+      vigente: true,
+      efetiva: true,
+      concedidaEm: '2026-11-01T10:00:00.000Z',
+      concedidaPor: null,
+      revogadaEm: null,
+      revogadaPor: null,
+    },
+    {
+      codigo: 'solicitar_reajuste_taxa',
+      sensivel: false,
+      vigente: true,
+      efetiva: false,
+      concedidaEm: '2026-11-02T10:00:00.000Z',
+      concedidaPor: uuidFicticio(0xb002),
+      revogadaEm: null,
+      revogadaPor: null,
+    },
+    {
+      codigo: 'aprovar_reajuste_taxa',
+      sensivel: true,
+      vigente: false,
+      efetiva: false,
+      concedidaEm: '2026-11-03T10:00:00.000Z',
+      concedidaPor: uuidFicticio(0xb002),
+      revogadaEm: '2026-11-04T10:00:00.000Z',
+      revogadaPor: uuidFicticio(0xb003),
+    },
+    {
+      codigo: 'aprovar_reajuste_taxa',
+      sensivel: true,
+      vigente: false,
+      efetiva: false,
+      concedidaEm: '2026-11-05T10:00:00.000Z',
+      concedidaPor: uuidFicticio(0xb002),
+      revogadaEm: '2026-11-06T10:00:00.000Z',
+      revogadaPor: null,
+    },
+    {
+      codigo: 'permissao_fora_do_catalogo',
+      sensivel: false,
+      vigente: true,
+      efetiva: true,
+      concedidaEm: '2026-11-07T10:00:00.000Z',
+      concedidaPor: uuidFicticio(0xb002),
+      revogadaEm: null,
+      revogadaPor: null,
+    },
+  ],
+} satisfies OperadorDetalhe;

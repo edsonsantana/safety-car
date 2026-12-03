@@ -210,16 +210,11 @@ describe('PainelCentral', () => {
 
   test.each([
     ['nenhuma', 'Você ainda não tem permissões na Central.', []],
-    ['conceder', 'Você tem 1 permissão.', ['Operadores (em breve)']],
+    ['conceder', 'Você tem 1 permissão.', []],
     [
       'todas',
       'Você tem 6 permissões.',
-      [
-        'Operadores (em breve)',
-        'Reajustes (em breve)',
-        'Primeira tarifa (em breve)',
-        'Parâmetros (em breve)',
-      ],
+      ['Reajustes (em breve)', 'Primeira tarifa (em breve)', 'Parâmetros (em breve)'],
     ],
   ] as [PerfilPermissao, string, string[]][])(
     'perfil %s: contagem e atalhos pelo mesmo mapa do menu',
@@ -281,7 +276,6 @@ describe('guarda (ExigePermissao) e "Em breve"', () => {
   }
 
   test.each([
-    ['conceder', '/central/operadores', 'Operadores'],
     ['solicitarReajuste', '/central/reajustes', 'Reajustes'],
     ['aprovarReajuste', '/central/definicoes', 'Primeira tarifa'],
     ['administrarParametros', '/central/parametros', 'Parâmetros'],
@@ -297,8 +291,7 @@ describe('guarda (ExigePermissao) e "Em breve"', () => {
   );
 
   test.each([
-    ['nenhuma', '/central/operadores'],
-    ['solicitarReajuste', '/central/operadores'],
+    ['nenhuma', '/central/reajustes'],
     ['conceder', '/central/reajustes'],
     ['conceder', '/central/definicoes'],
     ['solicitarReajuste', '/central/parametros'],
@@ -322,7 +315,7 @@ describe('guarda (ExigePermissao) e "Em breve"', () => {
   );
 
   test('o "Acesso restrito" é o mesmo texto em todas as rotas', () => {
-    const textos = ['/central/operadores', '/central/reajustes', '/central/parametros'].map(
+    const textos = ['/central/definicoes', '/central/reajustes', '/central/parametros'].map(
       (caminho) => {
         const { unmount } = abrirRota('nenhuma', caminho);
         const texto = document.body.textContent;

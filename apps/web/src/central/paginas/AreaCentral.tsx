@@ -4,11 +4,13 @@ import type { ServicoAutenticacaoCentral } from '../autenticacao/oidc.ts';
 import { obterServicoCentralPadrao } from '../autenticacao/padrao.ts';
 import { ProvedorSessaoCentral } from '../autenticacao/ProvedorSessaoCentral.tsx';
 import { LayoutCentral } from '../layout/LayoutCentral.tsx';
-import { ITENS_MENU } from '../menu.ts';
+import { itemMenu, ITENS_MENU } from '../menu.ts';
 import { EmBreve } from './EmBreve.tsx';
 import { EntrandoCentral } from './EntrandoCentral.tsx';
 import { ExigePermissao } from './ExigePermissao.tsx';
 import { MinhasPermissoes } from './MinhasPermissoes.tsx';
+import { OperadorDetalhe } from './OperadorDetalhe.tsx';
+import { Operadores } from './Operadores.tsx';
 import { PainelCentral } from './PainelCentral.tsx';
 import { RotaCentralProtegida } from './RotaCentralProtegida.tsx';
 
@@ -19,6 +21,8 @@ interface Props {
 
 /** Itens do menu ainda sem tela: a rota existe, com a guarda, e mostra "Em breve". */
 const ITENS_EM_BREVE = ITENS_MENU.filter((item) => !item.pronto);
+/** Operadores (etapa 4): lista e detalhe atrás da MESMA exigência do item do menu. */
+const OPERADORES = itemMenu('operadores');
 
 /**
  * Área da Central (/central/*), carregada sob demanda. Sessão própria, pelo client
@@ -38,6 +42,22 @@ export function AreaCentral({ servico }: Props) {
           <Route element={<LayoutCentral />}>
             <Route index element={<PainelCentral />} />
             <Route path="minhas-permissoes" element={<MinhasPermissoes />} />
+            <Route
+              path="operadores"
+              element={
+                <ExigePermissao item={OPERADORES}>
+                  <Operadores />
+                </ExigePermissao>
+              }
+            />
+            <Route
+              path="operadores/:id"
+              element={
+                <ExigePermissao item={OPERADORES}>
+                  <OperadorDetalhe />
+                </ExigePermissao>
+              }
+            />
             {ITENS_EM_BREVE.map((item) => (
               <Route
                 key={item.id}

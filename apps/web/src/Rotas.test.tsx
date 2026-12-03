@@ -5,7 +5,13 @@ import { axe } from 'vitest-axe';
 import type { Acesso } from './autenticacao/tipos.ts';
 import type { ServicoAutenticacaoCentral } from './central/autenticacao/oidc.ts';
 import { Rotas } from './Rotas.tsx';
-import { EU_FICTICIO, TOKEN_FICTICIO } from './testes/central.ts';
+import {
+  CATALOGO_COMPLETO_FICTICIO,
+  EU_FICTICIO,
+  OPERADOR_COM_HISTORICO_FICTICIO,
+  paginaOperadoresFicticia,
+  TOKEN_FICTICIO,
+} from './testes/central.ts';
 import { servicoCentralFalso } from './testes/sessaoCentral.tsx';
 import { renderizar, sessaoFalsa } from './testes/sessao.tsx';
 
@@ -36,17 +42,26 @@ function abrir(
  * Central com sessão restaurada (F5) e o GET /central/eu respondendo o /eu fictício. A sessão
  * do APP fica anônima de propósito: a Central não depende dela.
  */
+/** Respostas fictícias da API da Central por URL; o resto fica pendente. */
+const RESPOSTAS_CENTRAL: Record<string, unknown> = {
+  '/api/central/eu': EU_FICTICIO,
+  '/api/central/usuarios?pagina=1&limite=20': paginaOperadoresFicticia(1, 3),
+  [`/api/central/usuarios/${OPERADOR_COM_HISTORICO_FICTICIO.id}`]: OPERADOR_COM_HISTORICO_FICTICIO,
+  '/api/central/permissoes/catalogo': { itens: CATALOGO_COMPLETO_FICTICIO },
+};
+
 function abrirCentralComSessao(caminho = '/central') {
-  vi.stubGlobal('fetch', (url: string) =>
-    url === '/api/central/eu'
-      ? Promise.resolve(
-          new Response(JSON.stringify(EU_FICTICIO), {
+  vi.stubGlobal('fetch', (url: string) => {
+    const corpo = RESPOSTAS_CENTRAL[url];
+    return corpo === undefined
+      ? new Promise(() => undefined)
+      : Promise.resolve(
+          new Response(JSON.stringify(corpo), {
             status: 200,
             headers: { 'content-type': 'application/json' },
           }),
-        )
-      : new Promise(() => undefined),
-  );
+        );
+  });
   return abrir(
     caminho,
     { tipo: 'anonimo' },
@@ -56,6 +71,13 @@ function abrirCentralComSessao(caminho = '/central') {
 
 const painel = () =>
   screen.findByRole('heading', { level: 1, name: 'Painel da Central' }, ESPERA_CARGA);
+
+/** Primeiro elemento, que precisa existir. */
+function primeiro<T>(lista: T[]): T {
+  const item = lista[0];
+  if (item === undefined) throw new Error('lista vazia');
+  return item;
+}
 
 describe('rotas', () => {
   test('/ sem sessão é a tela de entrada', () => {
@@ -191,6 +213,31 @@ describe('rotas da Central por permissão (o /eu fictício tem conceder_permissa
         await screen.findByRole('heading', { level: 1, name: titulo }, ESPERA_CARGA),
       ).toBeInTheDocument();
       expect(screen.getByRole('navigation', { name: 'Menu da Central' })).toBeInTheDocument();
+    },
+    LIMITE_TESTE_MS,
+  );
+});
+
+describe('Operadores (etapa 4) de ponta a ponta, com a API simulada', () => {
+  test(
+    'lista mascarada e detalhe com o e-mail completo; "Voltar" leva à página de origem',
+    async () => {
+      // Sem ?pagina: a tela normaliza para ?pagina=1 (o renderizar do app não aceita consulta).
+      abrirCentralComSessao('/central/operadores');
+      expect(
+        await screen.findByText('Página 1 de 1. 3 operadores.', {}, ESPERA_CARGA),
+      ).toBeInTheDocument();
+      expect(document.body.textContent).not.toContain('operador-01@exemplo.invalid');
+      await userEvent.click(
+        primeiro(screen.getAllByRole('link', { name: 'op•••@exemplo.invalid' })),
+      );
+      expect(
+        await screen.findByText('operador-01@exemplo.invalid', {}, ESPERA_CARGA),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Voltar para operadores' })).toHaveAttribute(
+        'href',
+        '/central/operadores?pagina=1',
+      );
     },
     LIMITE_TESTE_MS,
   );

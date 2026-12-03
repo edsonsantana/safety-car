@@ -41,18 +41,22 @@ describe('LayoutCentral', () => {
       'page',
     );
     expect(within(nav).getByRole('link', { name: 'Minhas permissões' })).toBeInTheDocument();
-    for (const rotulo of ['Operadores', 'Reajustes', 'Primeira tarifa', 'Parâmetros']) {
+    expect(within(nav).getByRole('link', { name: 'Operadores' })).toHaveAttribute(
+      'href',
+      '/central/operadores',
+    );
+    for (const rotulo of ['Reajustes', 'Primeira tarifa', 'Parâmetros']) {
       expect(within(nav).queryByRole('link', { name: new RegExp(rotulo) })).not.toBeInTheDocument();
     }
-    const emBreve = screen.getByTestId('menu-em-breve-operadores');
-    expect(emBreve).toHaveTextContent('Operadoresem breve');
+    const emBreve = screen.getByTestId('menu-em-breve-reajustes');
+    expect(emBreve).toHaveTextContent('Reajustesem breve');
     expect(emBreve).toHaveAttribute('aria-disabled', 'true');
     expect(emBreve).not.toHaveAttribute('tabindex');
   });
 
   test.each([
     ['nenhuma', ['Painel', 'Minhas permissões']],
-    ['conceder', ['Painel', 'Minhas permissões', 'Operadoresem breve']],
+    ['conceder', ['Painel', 'Minhas permissões', 'Operadores']],
     ['aprovarParametro', ['Painel', 'Minhas permissões', 'Parâmetrosem breve']],
     ['analisarCadastros', ['Painel', 'Minhas permissões']],
   ] as [PerfilPermissao, string[]][])('perfil %s: itens %j', (perfil, esperados) => {

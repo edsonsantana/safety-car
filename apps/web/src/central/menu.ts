@@ -46,9 +46,9 @@ export const ITENS_MENU: readonly ItemMenu[] = [
     id: 'operadores',
     rotulo: 'Operadores',
     caminho: '/central/operadores',
-    // GET /central/usuarios
+    // GET /central/usuarios e /central/usuarios/:id (etapa 4, só leitura)
     exige: alguma('conceder_permissao'),
-    pronto: false,
+    pronto: true,
   },
   {
     id: 'reajustes',
