@@ -18,6 +18,11 @@ export const CODIGOS_LOCAIS = {
   tempoEsgotado: 'tempo_esgotado',
   respostaInvalida: 'resposta_invalida',
   semSessao: 'sem_sessao',
+  // Confirmação do código do autenticador (step-up, etapa 6).
+  codigoBloqueado: 'codigo_bloqueado',
+  codigoCancelado: 'codigo_cancelado',
+  codigoFalhou: 'codigo_falhou',
+  sessaoTrocada: 'sessao_trocada',
 } as const;
 
 /** Texto único para todo 403 de acesso: não revela se falta permissão, operador ou registro. */
@@ -70,6 +75,13 @@ const MENSAGENS: Readonly<Record<string, string>> = {
   [CODIGOS_LOCAIS.tempoEsgotado]: MENSAGEM_INDISPONIVEL,
   [CODIGOS_LOCAIS.respostaInvalida]: MENSAGEM_INDISPONIVEL,
   [CODIGOS_LOCAIS.semSessao]: 'Sua sessão terminou. Entre de novo.',
+  [CODIGOS_LOCAIS.codigoBloqueado]:
+    'O navegador bloqueou a janela de confirmação do código. Tente de novo ou continue nesta janela.',
+  [CODIGOS_LOCAIS.codigoCancelado]: 'A confirmação do código foi cancelada. Nada foi enviado.',
+  [CODIGOS_LOCAIS.codigoFalhou]:
+    'Não foi possível confirmar o código. Tente de novo ou continue nesta janela.',
+  [CODIGOS_LOCAIS.sessaoTrocada]:
+    'O código foi confirmado com outra conta. Por segurança, a sessão foi encerrada e nada foi enviado. Saia e entre de novo com a sua conta.',
 };
 
 /**

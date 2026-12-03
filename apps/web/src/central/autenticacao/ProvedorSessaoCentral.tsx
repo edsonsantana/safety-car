@@ -77,7 +77,9 @@ export function ProvedorSessaoCentral({
   useEffect(() => {
     const cancelar = servico.aoMudarToken((novo) => {
       token.guardar(novo);
-      if (novo === undefined) setAcesso({ tipo: 'anonimo' });
+      if (novo === undefined) {
+        setAcesso((atual) => (atual.tipo === 'sessao_trocada' ? atual : { tipo: 'anonimo' }));
+      }
     });
     if (caminhoInicial !== CAMINHO_RETORNO_CENTRAL) {
       void servico.restaurar().then((recuperado) => {
@@ -113,6 +115,25 @@ export function ProvedorSessaoCentral({
         await consultarEu(false);
       },
       sair: () => servico.sair(),
+      confirmarCodigo(sinal) {
+        // Nada de await antes: o serviço abre o popup de forma síncrona, dentro do clique.
+        return servico.confirmarCodigo(sinal).then(async (r) => {
+          if (r.resultado === 'confirmado') {
+            token.guardar(r.token);
+            // O /eu de novo (otp.recente e validoAte), sem passar por "verificando".
+            await consultarEu(false);
+            return 'confirmado';
+          }
+          if (r.resultado === 'outra_conta') {
+            // O token em memória agora é de OUTRA conta: descarta antes de qualquer chamada.
+            token.guardar(undefined);
+            await servico.descartarSessaoLocal();
+            setAcesso({ tipo: 'sessao_trocada' });
+          }
+          return r.resultado;
+        });
+      },
+      confirmarCodigoNestaJanela: (destino) => servico.confirmarCodigoNestaJanela(destino),
     }),
     [cliente, token, servico, consultarEu],
   );

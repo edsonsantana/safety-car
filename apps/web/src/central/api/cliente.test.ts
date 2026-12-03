@@ -351,3 +351,84 @@ describe('registrarSessao (POST /central/sessao)', () => {
     expect(initDe(buscar, 1).method).toBe('POST');
   });
 });
+
+describe('concederPermissao (★ POST /central/usuarios/:id/permissoes)', () => {
+  const ALVO = uuidFicticio(0xa2);
+  const PEDIDO = { codigo: 'analisar_cadastros', motivo: 'Motivo fictício de teste' };
+  const CRIADA = { concessaoId: uuidFicticio(0xc1), codigo: 'analisar_cadastros' };
+
+  test('POST com JSON no corpo, Bearer e content-type; o motivo nunca na URL', async () => {
+    const buscar = fetchFalso({ status: 201, corpo: CRIADA });
+    const r = await cliente(buscar).concederPermissao(ALVO.toUpperCase(), PEDIDO);
+    expect(r).toEqual({ ok: true, valor: CRIADA });
+    expect(urlDe(buscar)).toBe(`/api/central/usuarios/${ALVO}/permissoes`);
+    expect(urlDe(buscar)).not.toContain('Motivo');
+    const init = initDe(buscar);
+    expect(init).toMatchObject({
+      method: 'POST',
+      cache: 'no-store',
+      credentials: 'omit',
+      redirect: 'error',
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+        authorization: `Bearer ${TOKEN_FICTICIO}`,
+      },
+    });
+    expect(JSON.parse(init.body as string)).toEqual(PEDIDO);
+  });
+
+  test.each([
+    ['concessaoId que não é UUID', { concessaoId: 'abc', codigo: 'analisar_cadastros' }],
+    [
+      'código diferente do enviado',
+      { concessaoId: uuidFicticio(0xc1), codigo: 'conceder_permissao' },
+    ],
+    ['sem concessaoId', { codigo: 'analisar_cadastros' }],
+  ])('201 com %s: resposta_invalida', async (_nome, corpo) => {
+    const r = await cliente(fetchFalso({ status: 201, corpo })).concederPermissao(ALVO, PEDIDO);
+    expect(r).toEqual({ ok: false, erro: { status: 201, codigo: 'resposta_invalida' } });
+  });
+
+  test('200 (em vez de 201): resposta_invalida', async () => {
+    const r = await cliente(fetchFalso({ status: 200, corpo: CRIADA })).concederPermissao(
+      ALVO,
+      PEDIDO,
+    );
+    expect(r).toEqual({ ok: false, erro: { status: 200, codigo: 'resposta_invalida' } });
+  });
+
+  test('401 otp_recente_exigido volta para a tela, SEM renovar o token', async () => {
+    const buscar = fetchFalso({ status: 401, corpo: corpoErroFicticio('otp_recente_exigido') });
+    const renovarToken = vi.fn(() => Promise.resolve('token-ficticio-renovado'));
+    const r = await cliente(buscar, { renovarToken }).concederPermissao(ALVO, PEDIDO);
+    expect(r).toEqual({ ok: false, erro: { status: 401, codigo: 'otp_recente_exigido' } });
+    expect(renovarToken).not.toHaveBeenCalled();
+    expect(buscar).toHaveBeenCalledOnce();
+  });
+
+  test.each([
+    [409, 'permissao_em_conflito'],
+    [409, 'operador_inativo'],
+    [403, 'acao_sobre_si_mesmo'],
+    [422, 'dados_invalidos'],
+    [404, 'nao_encontrado'],
+  ])('%i %s: status e código; a mensagem da API não chega', async (status, codigo) => {
+    const r = await cliente(
+      fetchFalso({ status, corpo: corpoErroFicticio(codigo, 'TEXTO-DA-API') }),
+    ).concederPermissao(ALVO, PEDIDO);
+    expect(r).toEqual({ ok: false, erro: { status, codigo } });
+  });
+
+  test('id que não é UUID ou código fora do formato: sem chamar a API', async () => {
+    const buscar = fetchFalso({ status: 201, corpo: CRIADA });
+    expect(await cliente(buscar).concederPermissao('../eu', PEDIDO)).toEqual({
+      ok: false,
+      erro: { status: null, codigo: 'nao_encontrado' },
+    });
+    expect(
+      await cliente(buscar).concederPermissao(ALVO, { ...PEDIDO, codigo: 'Fora Do Formato' }),
+    ).toEqual({ ok: false, erro: { status: null, codigo: 'requisicao_invalida' } });
+    expect(buscar).not.toHaveBeenCalled();
+  });
+});

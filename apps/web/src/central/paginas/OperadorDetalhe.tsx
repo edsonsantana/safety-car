@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { CartaoAviso } from '../../componentes/CartaoAviso.tsx';
 import { Titulo } from '../../paginas/Titulo.tsx';
@@ -11,6 +11,7 @@ import { useCarga } from '../componentes/useCarga.ts';
 import { Selo, SeloOperador, SeloStatusUsuario } from '../componentes/Selo.tsx';
 import { formatarDataHora, paginaDaUrl } from '../formatacao.ts';
 import { itemMenu } from '../menu.ts';
+import { ConcederPermissao } from './ConcederPermissao.tsx';
 
 const CAMINHO_OPERADORES = itemMenu('operadores').caminho;
 
@@ -27,13 +28,29 @@ const CAMINHO_OPERADORES = itemMenu('operadores').caminho;
  *   migrator) → "Concessão inicial."; revogadaPor nulo ⇔ origem 'manual' (ck_revogacao_origem:
  *   revogar_permissao_manual, do migrator) → "Revogação manual.". O rótulo de revogação só
  *   aparece com revogadaEm preenchido (a linha de revogação existe);
- * - nenhum botão de ação: as escritas chegam com o step-up (etapa 6).
+ * - "Conceder permissão" (etapa 6, a primeira escrita, com o step-up). As outras escritas chegam
+ *   depois. ?conceder=<codigo> (volta do redirect do step-up) é lido UMA vez, removido da URL com
+ *   replace e só vale se o código estiver entre as permissões oferecidas; o motivo nunca vai na
+ *   URL.
  */
 export function OperadorDetalhe() {
   const { id = '' } = useParams();
-  const [parametros] = useSearchParams();
+  const [parametros, setParametros] = useSearchParams();
   const paginaOrigem = paginaDaUrl(parametros.get('pagina')) ?? 1;
   const voltar = `${CAMINHO_OPERADORES}?pagina=${String(paginaOrigem)}`;
+  // Lido uma vez, para o operador da abertura (não passa para outro pelo "Ver quem concedeu").
+  const [retorno] = useState(() => ({ id, codigo: parametros.get('conceder') }));
+  useEffect(() => {
+    if (!parametros.has('conceder')) return;
+    setParametros(
+      (atuais) => {
+        const novos = new URLSearchParams(atuais);
+        novos.delete('conceder');
+        return novos;
+      },
+      { replace: true },
+    );
+  }, [parametros, setParametros]);
 
   return (
     <>
@@ -43,7 +60,12 @@ export function OperadorDetalhe() {
       </Link>
       {ehUuid(id) ? (
         // A chave reinicia o estado ao abrir outro operador (link "Ver quem concedeu").
-        <Conteudo key={id} id={id} paginaOrigem={paginaOrigem} />
+        <Conteudo
+          key={id}
+          id={id}
+          paginaOrigem={paginaOrigem}
+          codigoRetorno={retorno.id === id ? retorno.codigo : null}
+        />
       ) : (
         <p className="text-texto">{mensagemDoErro({ status: 404, codigo: 'nao_encontrado' })}</p>
       )}
@@ -51,8 +73,16 @@ export function OperadorDetalhe() {
   );
 }
 
-function Conteudo({ id, paginaOrigem }: { id: string; paginaOrigem: number }) {
-  const { cliente } = useSessaoCentral();
+function Conteudo({
+  id,
+  paginaOrigem,
+  codigoRetorno,
+}: {
+  id: string;
+  paginaOrigem: number;
+  codigoRetorno: string | null;
+}) {
+  const { cliente, acesso } = useSessaoCentral();
   const carregarOperador = useCallback(
     (sinal: AbortSignal) => cliente.operador(id, sinal),
     [cliente, id],
@@ -60,8 +90,32 @@ function Conteudo({ id, paginaOrigem }: { id: string; paginaOrigem: number }) {
   const carregarCatalogo = useCallback((sinal: AbortSignal) => cliente.catalogo(sinal), [cliente]);
   const { estado: operador, tentarDeNovo: tentarOperador } = useCarga(id, carregarOperador);
   const { estado: catalogo, tentarDeNovo: tentarCatalogo } = useCarga('catalogo', carregarCatalogo);
+  // Sucesso da concessão: o aviso fica aqui (o formulário é remontado no recarregamento) e o
+  // código da volta do redirect é consumido.
+  const [concedida, setConcedida] = useState(false);
+  const [codigoPendente, setCodigoPendente] = useState(codigoRetorno);
+  const aoConceder = useCallback(() => {
+    setConcedida(true);
+    setCodigoPendente(null);
+    tentarOperador();
+  }, [tentarOperador]);
+  const avisoConcedida = concedida && (
+    <p role="status" className="font-semibold text-texto">
+      Permissão concedida.
+    </p>
+  );
+  const podeConceder =
+    acesso.tipo === 'liberado' &&
+    acesso.eu.permissoes.some((p) => p.codigo === 'conceder_permissao');
 
-  if (operador.tipo === 'carregando') return <p role="status">Carregando operador…</p>;
+  if (operador.tipo === 'carregando') {
+    return (
+      <>
+        {avisoConcedida}
+        <p role="status">Carregando operador…</p>
+      </>
+    );
+  }
   if (operador.tipo === 'erro') {
     const naoEncontrado = operador.erro.status === 404 || operador.erro.codigo === 'nao_encontrado';
     return naoEncontrado ? (
@@ -78,11 +132,21 @@ function Conteudo({ id, paginaOrigem }: { id: string; paginaOrigem: number }) {
   const nomeDe = (codigo: string) => nomes.get(codigo) ?? codigo;
   const vigentes = dados.permissoes.filter((p) => p.vigente);
   const revogadas = dados.permissoes.filter((p) => !p.vigente);
+  const codigosVigentes = new Set(vigentes.map((p) => p.codigo));
+  const oferecidas =
+    catalogo.tipo === 'pronto'
+      ? catalogo.valor.filter((c) => c.ativo && !codigosVigentes.has(c.codigo))
+      : [];
+  // ?conceder só vale se o código estiver entre as oferecidas; senão, é ignorado.
+  const codigoInicial = oferecidas.some((c) => c.codigo === codigoPendente)
+    ? (codigoPendente ?? undefined)
+    : undefined;
 
   return (
     <>
-      <CartaoAviso titulo="Somente leitura">
-        <p>Conceder, revogar, ativar, desativar e cadastrar chegam na próxima entrega.</p>
+      {avisoConcedida}
+      <CartaoAviso titulo="Próximas entregas">
+        <p>Revogar, ativar, desativar e cadastrar chegam nas próximas entregas.</p>
       </CartaoAviso>
 
       <section aria-labelledby="dados-operador" className="flex flex-col gap-2">
@@ -140,6 +204,21 @@ function Conteudo({ id, paginaOrigem }: { id: string; paginaOrigem: number }) {
           />
         )}
       </section>
+
+      {podeConceder &&
+        (catalogo.tipo === 'pronto' ? (
+          <ConcederPermissao
+            operadorId={id}
+            oferecidas={oferecidas}
+            codigoInicial={codigoInicial}
+            paginaOrigem={paginaOrigem}
+            aoConceder={aoConceder}
+          />
+        ) : catalogo.tipo === 'erro' ? (
+          <p className="text-texto">
+            A concessão precisa do catálogo de permissões. Tente carregá-lo de novo acima.
+          </p>
+        ) : null)}
     </>
   );
 }

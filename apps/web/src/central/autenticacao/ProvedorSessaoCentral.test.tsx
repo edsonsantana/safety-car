@@ -1,5 +1,5 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
-import { useEffect } from 'react';
+import { useLayoutEffect } from 'react';
 import { describe, expect, test, vi } from 'vitest';
 import { EU_FICTICIO, TOKEN_FICTICIO } from '../../testes/central.ts';
 import { clienteCentralFalso, servicoCentralFalso } from '../../testes/sessaoCentral.tsx';
@@ -12,8 +12,10 @@ import { ProvedorSessaoCentral } from './ProvedorSessaoCentral.tsx';
 let sessaoAtual: ReturnType<typeof useSessaoCentral> | undefined;
 function Sonda() {
   const sessao = useSessaoCentral();
-  // Fora da renderização (no efeito), como manda a regra dos hooks.
-  useEffect(() => {
+  // Fora da renderização, como manda a regra dos hooks; no efeito de LAYOUT, que roda na
+  // própria confirmação da renderização (antes de o texto aparecer para o findByText). Com o
+  // useEffect comum, sob carga a sonda podia ficar com a sessão anterior.
+  useLayoutEffect(() => {
     sessaoAtual = sessao;
   });
   return <p>{`acesso: ${sessao.acesso.tipo}`}</p>;
@@ -211,5 +213,86 @@ describe('token e ações', () => {
     expect(servico.entrar).toHaveBeenNthCalledWith(1, '/central');
     expect(servico.entrar).toHaveBeenNthCalledWith(2, '/central/operadores');
     expect(servico.sair).toHaveBeenCalledOnce();
+  });
+});
+
+describe('confirmação do código (step-up)', () => {
+  const comSessao = (parcial: Partial<ServicoAutenticacaoCentral> = {}) =>
+    servicoCentralFalso({ restaurar: vi.fn(() => Promise.resolve(TOKEN_FICTICIO)), ...parcial });
+
+  test('confirmado: guarda o token novo e consulta o /eu de novo, sem passar por "verificando"', async () => {
+    const servico = comSessao({
+      confirmarCodigo: vi.fn(() =>
+        Promise.resolve({ resultado: 'confirmado' as const, token: 'token-ficticio-novo' }),
+      ),
+    });
+    const eu = euOk();
+    const { sessao, opcoes } = montar(servico, clienteCentralFalso({ eu }));
+    await screen.findByText('acesso: liberado');
+    let resultado: string | undefined;
+    const promessa = sessao().confirmarCodigo(new AbortController().signal);
+    // A chamada ao serviço é síncrona (o popup abre dentro do clique).
+    expect(servico.confirmarCodigo).toHaveBeenCalledOnce();
+    expect(sessao().acesso.tipo).toBe('liberado');
+    await act(async () => {
+      resultado = await promessa;
+    });
+    expect(resultado).toBe('confirmado');
+    expect(opcoes().obterToken()).toBe('token-ficticio-novo');
+    expect(eu).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('acesso: liberado')).toBeInTheDocument();
+  });
+
+  test('outra conta: descarta a sessão local, acesso "sessao_trocada", sem token', async () => {
+    let aviso: ((token: string | undefined) => void) | undefined;
+    const servico = comSessao({
+      confirmarCodigo: vi.fn(() => Promise.resolve({ resultado: 'outra_conta' as const })),
+      aoMudarToken: vi.fn((f: (token: string | undefined) => void) => {
+        aviso = f;
+        return () => undefined;
+      }),
+    });
+    const { sessao, opcoes } = montar(servico, clienteCentralFalso({ eu: euOk() }));
+    await screen.findByText('acesso: liberado');
+    let resultado: string | undefined;
+    await act(async () => {
+      resultado = await sessao().confirmarCodigo(new AbortController().signal);
+    });
+    expect(resultado).toBe('outra_conta');
+    expect(servico.descartarSessaoLocal).toHaveBeenCalledOnce();
+    expect(opcoes().obterToken()).toBeUndefined();
+    expect(screen.getByText('acesso: sessao_trocada')).toBeInTheDocument();
+    // O aviso do serviço (token removido) não desfaz o "sessao_trocada".
+    act(() => {
+      aviso?.(undefined);
+    });
+    expect(screen.getByText('acesso: sessao_trocada')).toBeInTheDocument();
+  });
+
+  test.each(['bloqueado', 'cancelado', 'falhou'] as const)(
+    '%s: repassa o resultado, sem mexer no token nem no acesso',
+    async (resultadoServico) => {
+      const servico = comSessao({
+        confirmarCodigo: vi.fn(() => Promise.resolve({ resultado: resultadoServico })),
+      });
+      const { sessao, opcoes } = montar(servico, clienteCentralFalso({ eu: euOk() }));
+      await screen.findByText('acesso: liberado');
+      let resultado: string | undefined;
+      await act(async () => {
+        resultado = await sessao().confirmarCodigo(new AbortController().signal);
+      });
+      expect(resultado).toBe(resultadoServico);
+      expect(opcoes().obterToken()).toBe(TOKEN_FICTICIO);
+      expect(servico.descartarSessaoLocal).not.toHaveBeenCalled();
+      expect(screen.getByText('acesso: liberado')).toBeInTheDocument();
+    },
+  );
+
+  test('confirmarCodigoNestaJanela repassa o destino ao serviço', async () => {
+    const servico = comSessao();
+    const { sessao } = montar(servico, clienteCentralFalso({ eu: euOk() }));
+    await screen.findByText('acesso: liberado');
+    await sessao().confirmarCodigoNestaJanela('/central/operadores');
+    expect(servico.confirmarCodigoNestaJanela).toHaveBeenCalledWith('/central/operadores');
   });
 });

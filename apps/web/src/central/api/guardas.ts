@@ -1,4 +1,5 @@
 import {
+  type ConcessaoCriada,
   type ConcessaoOperador,
   type Eu,
   type OperadorDetalhe,
@@ -42,6 +43,10 @@ const ehUuidOuNulo = (valor: unknown): valor is string | null => valor === null 
 /** Código de permissão como no catálogo (^[a-z][a-z0-9_]*$). */
 const CODIGO = /^[a-z][a-z0-9_]*$/;
 const ehCodigo = (valor: unknown): valor is string => ehTexto(valor) && CODIGO.test(valor);
+/** Código de permissão aceito pela API nas escritas (^[a-z][a-z0-9_]{0,62}$). */
+const CODIGO_ESCRITA = /^[a-z][a-z0-9_]{0,62}$/;
+export const ehCodigoPermissao = (valor: unknown): valor is string =>
+  ehTexto(valor) && CODIGO_ESCRITA.test(valor);
 
 const ehStatus = (valor: unknown): valor is StatusUsuario =>
   ehTexto(valor) && (STATUS_USUARIO as readonly string[]).includes(valor);
@@ -183,4 +188,18 @@ export function pagina<T>(
   const itens = lista(valor.itens, guarda);
   if (itens === undefined || itens.length > valor.limite) return undefined;
   return { pagina: valor.pagina, limite: valor.limite, total: valor.total, itens };
+}
+
+/**
+ * 201 da concessão: concessaoId é UUID e o código é EXATAMENTE o enviado (uma resposta de outra
+ * permissão é tratada como resposta inválida).
+ */
+export function concessaoCriada(
+  valor: unknown,
+  codigoEnviado: string,
+): ConcessaoCriada | undefined {
+  if (!ehObjeto(valor) || !ehUuid(valor.concessaoId) || valor.codigo !== codigoEnviado) {
+    return undefined;
+  }
+  return { concessaoId: valor.concessaoId, codigo: codigoEnviado };
 }

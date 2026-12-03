@@ -428,17 +428,18 @@ describe('Operadores: detalhe', () => {
     await screen.findByText('operador-01@exemplo.invalid');
   });
 
-  test('somente leitura: aviso fixo e nenhum botão de ação', async () => {
+  test('escritas: só "Conceder permissão" nesta entrega; as outras ainda não aparecem', async () => {
     const { cliente } = clienteDetalhe();
     abrir(`/central/operadores/${ID}`, cliente);
     await screen.findByText('operador-01@exemplo.invalid');
-    expect(screen.getByText('Somente leitura')).toBeInTheDocument();
+    expect(screen.getByText('Próximas entregas')).toBeInTheDocument();
     expect(
-      screen.getByText(
-        'Conceder, revogar, ativar, desativar e cadastrar chegam na próxima entrega.',
-      ),
+      screen.getByText('Revogar, ativar, desativar e cadastrar chegam nas próximas entregas.'),
     ).toBeInTheDocument();
-    expect(screen.queryAllByRole('button')).toEqual([]);
+    const botoes = screen.queryAllByRole('button').map((b) => b.textContent);
+    for (const proibido of ['Revogar', 'Ativar', 'Desativar', 'Cadastrar']) {
+      expect(botoes.some((b) => b.includes(proibido))).toBe(false);
+    }
   });
 
   test('catálogo falhou: as permissões aparecem pelo código, com o aviso e "Tentar de novo"', async () => {

@@ -76,3 +76,9 @@ export interface ConcessaoOperador {
 export interface OperadorDetalhe extends OperadorResumo {
   permissoes: ConcessaoOperador[];
 }
+
+/** 201 de POST /central/usuarios/:id/permissoes. */
+export interface ConcessaoCriada {
+  concessaoId: string;
+  codigo: string;
+}

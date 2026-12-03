@@ -98,6 +98,15 @@ describe('RotaCentralProtegida', () => {
     expect(sessao.sair).toHaveBeenCalledOnce();
   });
 
+  test('sessão trocada (popup com outra conta): texto do catálogo e só "Sair"', async () => {
+    const { sessao } = protegida({ tipo: 'sessao_trocada' });
+    expect(screen.getByRole('heading', { level: 1, name: 'Sessão encerrada' })).toBeInTheDocument();
+    expect(screen.getByText(/confirmado com outra conta/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Entrar/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Sair' }));
+    expect(sessao.sair).toHaveBeenCalledOnce();
+  });
+
   test('indisponível: texto do catálogo (nunca o da API) e "Tentar de novo"', async () => {
     const { sessao } = protegida({
       tipo: 'indisponivel',

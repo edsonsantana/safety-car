@@ -108,6 +108,17 @@ test('só variáveis VITE_* no bundle (nomes do .env.example; o .env não é lid
   }
 });
 
+test('o Zod (formulários da Central) fica só no pacote da Central, carregado sob demanda', () => {
+  const marca = /_zod|\$ZodType|\$ZodCheck/;
+  const comZod = doTipo('.js')
+    .filter((arquivo) => marca.test(ler(arquivo)))
+    .map((arquivo) => basename(arquivo));
+  assert.ok(comZod.length > 0, 'o Zod deveria estar em algum pacote');
+  for (const nome of comZod) {
+    assert.match(nome, /^AreaCentral-/, `Zod fora do pacote da Central: ${nome}`);
+  }
+});
+
 /** Porta livre do sistema (fechada antes de o preview usá-la). */
 function portaLivre() {
   return new Promise((resolver, rejeitar) => {

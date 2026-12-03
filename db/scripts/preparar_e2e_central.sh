@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# Banco DESCARTÁVEL para validar à mão, de ponta a ponta, as escritas da Central (etapa 6:
+# "Conceder permissão") SEM mexer no banco real nem no seu operador real.
+#
+#   SAFETYCAR_E2E_SUB=<ID do SEU usuário no Keycloak deste ambiente> \
+#     bash db/scripts/preparar_e2e_central.sh [--banco safetycar_e2e] [--simular]
+#   bash db/scripts/preparar_e2e_central.sh --apagar [--banco safetycar_e2e]
+#
+# O que faz (sem --simular):
+#   1. confere o contêiner, o papel safetycar_central e a variável SAFETYCAR_E2E_SUB (formato
+#      UUID; o valor NUNCA é impresso nem passa pela linha de comando: vai ao psql do contêiner
+#      por "docker exec -e" e \getenv);
+#   2. recusa banco fora de safetycar_e2e* (o real, safetycar, nunca) e banco que já existe;
+#   3. pede para DIGITAR o nome do banco antes de criar;
+#   4. cria o banco (dono safetycar_migrator), aplica todas as migrações (os GRANTs de banco do
+#      app e da Central vêm da 0007 e da 0014, com current_database());
+#   5. semente: o administrador (perfil central, e-mail fictício, o SEU sub) com a concessão
+#      inicial de conceder_permissao, e um operador-ALVO fictício (@exemplo.invalid,
+#      00000000-…), que não precisa de login: é só quem recebe a concessão;
+#   6. mostra como subir a API neste banco (API_DB_NOME, só no processo; o .env não muda);
+#   7. espera o fim do teste e apaga o banco quando você DIGITAR o nome de novo (Enter vazio
+#      mantém; apague depois com --apagar). Se algo falhar no meio, o banco criado é apagado.
+#
+# --simular: só confere (1 e 2) e mostra o que faria; não cria nada.
+# Saída: 0 = feito; 1 = erro ou recusa; 2 = confirmação não conferiu.
+set -euo pipefail
+source "$(dirname "$0")/_comum.sh"
+# O "docker compose exec -T" repassa a entrada padrão ao contêiner: todo comando que não precisa
+# dela recebe </dev/null, para não consumir as confirmações digitadas.
+
+BANCO=safetycar_e2e
+SIMULAR=0
+APAGAR=0
+
+uso() {
+  cat >&2 <<'TXT'
+Uso:
+  SAFETYCAR_E2E_SUB=<id do seu usuário no Keycloak> bash db/scripts/preparar_e2e_central.sh [--banco safetycar_e2e] [--simular]
+  bash db/scripts/preparar_e2e_central.sh --apagar [--banco safetycar_e2e]
+  --banco    safetycar_e2e ou safetycar_e2e_<sufixo> (minúsculas, dígitos e _)
+  --simular  só confere e mostra o que faria (nada é criado)
+  --apagar   apaga o banco descartável (pede o nome)
+TXT
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --banco) BANCO="${2:-}"; shift 2 ;;
+    --simular) SIMULAR=1; shift ;;
+    --apagar) APAGAR=1; shift ;;
+    -h|--help) uso; exit 0 ;;
+    *) echo "ERRO: argumento desconhecido: $1" >&2; uso; exit 1 ;;
+  esac
+done
+
+# Só bancos descartáveis desta finalidade; nunca o real nem os de outros testes.
+if [[ ! "$BANCO" =~ ^safetycar_e2e(_[a-z0-9_]{1,40})?$ ]]; then
+  echo "ERRO: banco inválido: '$BANCO'. Use safetycar_e2e ou safetycar_e2e_<sufixo>." >&2
+  exit 1
+fi
+
+exige_banco_saudavel
+
+existe() {
+  [[ "$(psql_como postgres postgres -tA -v banco="$BANCO" <<'SQL'
+SELECT count(*) FROM pg_database WHERE datname = :'banco';
+SQL
+)" == "1" ]]
+}
+
+confirmar_nome() {
+  local pergunta="$1" resposta
+  printf '%s' "$pergunta" >&2
+  IFS= read -r resposta || true
+  [[ "$resposta" == "$BANCO" ]]
+}
+
+apagar_banco() {
+  psql_como postgres postgres -c "DROP DATABASE IF EXISTS $BANCO WITH (FORCE);" </dev/null >/dev/null
+  echo "== $BANCO apagado"
+}
+
+if [[ "$APAGAR" == "1" ]]; then
+  if ! existe; then echo "Nada a apagar: $BANCO não existe."; exit 0; fi
+  if ! confirmar_nome "Digite o nome do banco para APAGAR ($BANCO): "; then
+    echo "Não conferiu. Nada foi apagado." >&2
+    exit 2
+  fi
+  apagar_banco
+  exit 0
+fi
+
+# A variável do sub: obrigatória e no formato UUID. O valor nunca é impresso.
+if [[ -z "${SAFETYCAR_E2E_SUB:-}" ]]; then
+  echo "ERRO: defina SAFETYCAR_E2E_SUB com o ID do SEU usuário no Keycloak deste ambiente" >&2
+  echo "      (console → Users → seu usuário → Details → ID). Ele não é gravado em arquivo." >&2
+  exit 1
+fi
+if [[ ! "${SAFETYCAR_E2E_SUB,,}" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+  echo "ERRO: SAFETYCAR_E2E_SUB não está no formato UUID (o valor não é mostrado)." >&2
+  exit 1
+fi
+export SAFETYCAR_E2E_SUB="${SAFETYCAR_E2E_SUB,,}"
+
+if [[ "$(psql_como postgres postgres -tA -c "SELECT count(*) FROM pg_roles WHERE rolname = 'safetycar_central'" </dev/null)" != "1" ]]; then
+  echo "ERRO: o papel safetycar_central não existe. Rode: bash db/scripts/criar_papeis.sh" >&2
+  exit 1
+fi
+if existe; then
+  echo "ERRO: $BANCO já existe. Apague antes: bash db/scripts/preparar_e2e_central.sh --apagar --banco $BANCO" >&2
+  exit 1
+fi
+
+echo "== Banco descartável: $BANCO"
+echo "   - cria o banco e aplica as migrações (o safetycar não é tocado);"
+echo "   - administrador: usuário central fictício (admin-e2e@exemplo.invalid) com o SEU sub"
+echo "     (da variável SAFETYCAR_E2E_SUB, não mostrado) e a concessão inicial de conceder_permissao;"
+echo "   - operador-alvo fictício: operador-alvo-e2e@exemplo.invalid, sem login."
+if [[ "$SIMULAR" == "1" ]]; then
+  echo "== Simulação: nada foi criado."
+  exit 0
+fi
+
+if ! confirmar_nome "Digite o nome do banco para CRIAR ($BANCO): "; then
+  echo "Não conferiu. Nada foi criado." >&2
+  exit 2
+fi
+
+CRIADO=0
+falhou() {
+  local status=$?
+  if [[ "$CRIADO" == "1" && "$status" != "0" ]]; then
+    echo "== Falhou no meio: apagando $BANCO" >&2
+    psql_como postgres postgres -c "DROP DATABASE IF EXISTS $BANCO WITH (FORCE);" </dev/null >/dev/null 2>&1 || true
+  fi
+}
+trap falhou EXIT
+
+psql_como postgres postgres <<SQL
+CREATE DATABASE $BANCO OWNER safetycar_migrator TEMPLATE template0 ENCODING 'UTF8';
+SQL
+CRIADO=1
+bash db/scripts/migrar.sh "$BANCO" </dev/null | tail -n 1
+
+# Semente. O sub entra por variável de ambiente do contêiner (-e, sem valor na linha de
+# comando) e \getenv; o psql não ecoa comandos (-q) e só o resumo final é impresso.
+exec_db -e SAFETYCAR_E2E_SUB -- psql -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse \
+  -U safetycar_migrator -d "$BANCO" -tA <<'SQL'
+\getenv sub SAFETYCAR_E2E_SUB
+\set admin '00000000-0000-4000-8000-0000000e2e01'
+\set alvo '00000000-0000-4000-8000-0000000e2e02'
+\set sub_alvo '00000000-0000-4000-8000-0000000e2f02'
+BEGIN;
+INSERT INTO usuario (id, keycloak_sub, email, perfil, status)
+VALUES (:'admin', :'sub', 'admin-e2e@exemplo.invalid', 'central', 'ativo');
+SELECT 1 FROM conceder_permissao_inicial(:'admin', '[TESTE E2E] administrador do banco descartável') \g /dev/null
+INSERT INTO usuario (id, keycloak_sub, email, perfil, status)
+VALUES (:'alvo', :'sub_alvo', 'operador-alvo-e2e@exemplo.invalid', 'central', 'ativo');
+SELECT 1 FROM cadastrar_operador(:'admin', :'alvo', '[TESTE E2E] operador-alvo fictício') \g /dev/null
+COMMIT;
+SELECT 'operadores: ' || count(*) FROM operador_central;
+SELECT 'concessões vigentes: ' || count(*) FROM vw_permissao_vigente;
+SQL
+
+trap - EXIT
+cat <<TXT
+
+== Pronto. Para testar (em outro terminal):
+   1. pare a API que estiver no ar e suba-a apontando para este banco (só no processo; o .env não muda):
+        cd apps/api && API_DB_NOME=$BANCO npm run dev
+   2. abra http://localhost:5173/central, entre com a SUA conta (código do autenticador);
+   3. Operadores → o operador "op•••@exemplo.invalid" que não é você → Conceder permissão.
+   No fim, pare a API e suba-a de novo sem API_DB_NOME (volta ao safetycar).
+
+TXT
+if confirmar_nome "Quando terminar o teste, digite o nome do banco para APAGÁ-LO ($BANCO), ou Enter para mantê-lo: "; then
+  apagar_banco
+else
+  echo "== $BANCO mantido. Apague depois com: bash db/scripts/preparar_e2e_central.sh --apagar --banco $BANCO"
+fi

@@ -18,7 +18,13 @@ export type AcessoCentral =
   | { tipo: 'liberado'; eu: Eu; verificadoEm: Date }
   | { tipo: 'restrito' }
   | { tipo: 'segundo_fator' }
-  | { tipo: 'indisponivel'; erro: ErroCentral };
+  | { tipo: 'indisponivel'; erro: ErroCentral }
+  /** O popup do step-up voltou com OUTRA conta: a sessão local foi descartada (etapa 6). */
+  | { tipo: 'sessao_trocada' };
+
+/** Resultado da confirmação do código, como as telas o recebem. */
+export type ResultadoConfirmacao =
+  'confirmado' | 'outra_conta' | 'bloqueado' | 'cancelado' | 'falhou';
 
 /** O que as telas da Central usam da sessão. */
 export interface SessaoCentral {
@@ -33,4 +39,12 @@ export interface SessaoCentral {
   recarregar: () => Promise<void>;
   /** Encerra a sessão no Keycloak (inclusive a do app no mesmo navegador). */
   sair: () => Promise<void>;
+  /**
+   * Step-up por popup. Chame DIRETO do clique: a janela abre de forma síncrona. Confirmado, o
+   * token novo é guardado e o /central/eu é consultado de novo (em silêncio). Outra conta: a
+   * sessão local é descartada e o acesso vira "sessao_trocada" (nada é repetido).
+   */
+  confirmarCodigo: (sinal: AbortSignal) => Promise<ResultadoConfirmacao>;
+  /** Alternativa por redirect: sai da página e volta ao destino (só /central…). */
+  confirmarCodigoNestaJanela: (destino: string) => Promise<void>;
 }

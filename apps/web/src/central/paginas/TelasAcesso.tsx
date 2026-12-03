@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from 'react';
 import { Botao } from '../../componentes/Botao.tsx';
 import { LayoutEscuro, LOGO, NomeMarca } from '../../layouts/LayoutEscuro.tsx';
-import { type ErroCentral, mensagemDoErro } from '../api/erros.ts';
+import { CODIGOS_LOCAIS, type ErroCentral, mensagemDoErro } from '../api/erros.ts';
 
 /**
  * Telas da Central fora do painel (fundo escuro, como a entrada do app): entrada, acesso
@@ -124,6 +124,18 @@ export function IndisponivelCentral({
       acoes={[{ texto: 'Tentar de novo', executar: tentarDeNovo }]}
     >
       <p>{mensagemDoErro(erro)}</p>
+    </TelaCentral>
+  );
+}
+
+/**
+ * O popup do step-up voltou com OUTRA conta: a sessão local foi descartada e nada foi enviado.
+ * Só "Sair" (encerra o SSO); "Entrar" levaria de volta à conta do popup sem pedir nada.
+ */
+export function SessaoTrocadaCentral({ sair }: { sair: () => Promise<void> }) {
+  return (
+    <TelaCentral titulo="Sessão encerrada" acoes={[{ texto: 'Sair', executar: sair }]}>
+      <p>{mensagemDoErro({ status: null, codigo: CODIGOS_LOCAIS.sessaoTrocada })}</p>
     </TelaCentral>
   );
 }

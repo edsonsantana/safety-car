@@ -2,6 +2,7 @@ import { API_BASE } from '../../api/config.ts';
 import { CODIGOS_LOCAIS, type ErroCentral } from './erros.ts';
 import * as guardas from './guardas.ts';
 import type {
+  ConcessaoCriada,
   Eu,
   OperadorDetalhe,
   OperadorResumo,
@@ -44,6 +45,16 @@ export interface ClienteCentral {
     sinal?: AbortSignal,
   ) => Promise<Resultado<Pagina<OperadorResumo>>>;
   operador: (id: string, sinal?: AbortSignal) => Promise<Resultado<OperadorDetalhe>>;
+  /**
+   * ★ POST /central/usuarios/:id/permissoes {codigo, motivo} → 201 {concessaoId, codigo}.
+   * Exige conceder_permissao e OTP recente: sem ele, 401 otp_recente_exigido, que volta para a
+   * tela (a renovação de token NÃO resolve). O motivo só vai no corpo (nunca na URL nem no log).
+   */
+  concederPermissao: (
+    id: string,
+    pedido: { codigo: string; motivo: string },
+    sinal?: AbortSignal,
+  ) => Promise<Resultado<ConcessaoCriada>>;
 }
 
 const TEMPO_LIMITE_PADRAO_MS = 10_000;
@@ -90,7 +101,7 @@ async function lerJson(resposta: Response): Promise<Json> {
 }
 
 /**
- * Cliente da Central (leituras e o registro de sessão).
+ * Cliente da Central (leituras, o registro de sessão e a concessão de permissão).
  * - Bearer, `cache: 'no-store'`, sem cookies (`credentials: 'omit'`) e sem seguir
  *   redirecionamento (`redirect: 'error'`): o token só vai para a própria API.
  * - Resposta 200 só vale com JSON no formato esperado (guardas.ts); fora dele,
@@ -109,6 +120,7 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
     caminho: string,
     token: string,
     sinal: AbortSignal | undefined,
+    corpo: string | undefined,
   ): Promise<{ ok: true; resposta: Response } | { ok: false; erro: ErroCentral }> {
     const tempo = AbortSignal.timeout(tempoLimiteMs);
     const signal = sinal ? AbortSignal.any([sinal, tempo]) : tempo;
@@ -119,7 +131,12 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
         cache: 'no-store',
         credentials: 'omit',
         redirect: 'error',
-        headers: { accept: 'application/json', authorization: `Bearer ${token}` },
+        headers: {
+          accept: 'application/json',
+          authorization: `Bearer ${token}`,
+          ...(corpo === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        ...(corpo === undefined ? {} : { body: corpo }),
       });
       return { ok: true, resposta };
     } catch (erro) {
@@ -136,13 +153,14 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
     caminho: string,
     aceitar: (resposta: Response, json: Json) => { valor: T } | undefined,
     sinal: AbortSignal | undefined,
+    corpo?: string,
   ): Promise<Resultado<T>> {
     let token = opcoes.obterToken();
     if (token === undefined) return local(CODIGOS_LOCAIS.semSessao);
 
     let renovado = false;
     for (;;) {
-      const tentativa = await tentar(metodo, caminho, token, sinal);
+      const tentativa = await tentar(metodo, caminho, token, sinal, corpo);
       if (!tentativa.ok) return tentativa;
       const { resposta } = tentativa;
       const json = await lerJson(resposta);
@@ -225,6 +243,23 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
             : undefined;
         },
         sinal,
+      );
+    },
+
+    concederPermissao(id, { codigo, motivo }, sinal) {
+      // Só UUID no caminho e só código no formato do catálogo; o resto o banco confere.
+      if (!guardas.ehUuid(id)) return Promise.resolve(local('nao_encontrado'));
+      if (!guardas.ehCodigoPermissao(codigo)) return Promise.resolve(local('requisicao_invalida'));
+      return requisitar(
+        'POST',
+        `/usuarios/${id.toLowerCase()}/permissoes`,
+        (resposta, json) => {
+          if (resposta.status !== 201 || !json.ok) return undefined;
+          const valor = guardas.concessaoCriada(json.corpo, codigo);
+          return valor === undefined ? undefined : { valor };
+        },
+        sinal,
+        JSON.stringify({ codigo, motivo }),
       );
     },
 

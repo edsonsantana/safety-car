@@ -7,8 +7,12 @@ import { vi } from 'vitest';
 import type { ClienteCentral } from '../central/api/cliente.ts';
 import type { Eu } from '../central/api/tipos.ts';
 import { ContextoSessaoCentral } from '../central/autenticacao/contexto.ts';
-import type { ServicoAutenticacaoCentral } from '../central/autenticacao/oidc.ts';
-import type { AcessoCentral, SessaoCentral } from '../central/autenticacao/tipos.ts';
+import type { ResultadoCodigo, ServicoAutenticacaoCentral } from '../central/autenticacao/oidc.ts';
+import type {
+  AcessoCentral,
+  ResultadoConfirmacao,
+  SessaoCentral,
+} from '../central/autenticacao/tipos.ts';
 import { EU_FICTICIO, TOKEN_FICTICIO } from './central.ts';
 
 export function servicoCentralFalso(
@@ -21,6 +25,11 @@ export function servicoCentralFalso(
     sair: vi.fn(() => Promise.resolve()),
     renovar: vi.fn(() => Promise.resolve<string | undefined>(undefined)),
     aoMudarToken: vi.fn(() => () => undefined),
+    confirmarCodigo: vi.fn(() =>
+      Promise.resolve<ResultadoCodigo>({ resultado: 'confirmado', token: TOKEN_FICTICIO }),
+    ),
+    confirmarCodigoNestaJanela: vi.fn(() => Promise.resolve()),
+    descartarSessaoLocal: vi.fn(() => Promise.resolve()),
     ...parcial,
   };
 }
@@ -35,6 +44,7 @@ export function clienteCentralFalso(parcial: Partial<ClienteCentral> = {}): Clie
     catalogo: vi.fn(naoUsado),
     operadores: vi.fn(naoUsado),
     operador: vi.fn(naoUsado),
+    concederPermissao: vi.fn(naoUsado),
     ...parcial,
   };
 }
@@ -53,6 +63,8 @@ export function sessaoCentralFalsa(parcial: Partial<SessaoCentral> = {}): Sessao
     concluirEntrada: vi.fn(() => Promise.resolve('/central')),
     recarregar: vi.fn(() => Promise.resolve()),
     sair: vi.fn(() => Promise.resolve()),
+    confirmarCodigo: vi.fn(() => Promise.resolve<ResultadoConfirmacao>('confirmado')),
+    confirmarCodigoNestaJanela: vi.fn(() => Promise.resolve()),
     ...parcial,
   };
 }

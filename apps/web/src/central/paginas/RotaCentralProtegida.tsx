@@ -6,6 +6,7 @@ import {
   IndisponivelCentral,
   RestritoCentral,
   SegundoFatorCentral,
+  SessaoTrocadaCentral,
 } from './TelasAcesso.tsx';
 
 /**
@@ -31,5 +32,7 @@ export function RotaCentralProtegida() {
       return <SegundoFatorCentral entrar={() => entrar(destino)} sair={sair} />;
     case 'indisponivel':
       return <IndisponivelCentral erro={acesso.erro} tentarDeNovo={recarregar} />;
+    case 'sessao_trocada':
+      return <SessaoTrocadaCentral sair={sair} />;
   }
 }
