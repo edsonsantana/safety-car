@@ -283,7 +283,7 @@ npm run preview               # serve o dist/ com a CSP de produção, na porta 
 - **Botão principal:** pílula verde-limão com texto azul-marinho em caixa-alta (`Botao` e `classesBotao('principal')`), só sobre fundo escuro.
 - **Segurança do navegador (CSP e cabeçalhos):** ver a seção abaixo.
 - **ESLint 10:** o `eslint-plugin-jsx-a11y` ainda não declara suporte; o `overrides` do `package.json` só relaxa esse peer (as regras foram conferidas funcionando).
-- **`npm audit`:** sem vulnerabilidades (conferido em 2026-11-21). Licenças das dependências do login: `oidc-client-ts` 3.5.0 (Apache-2.0, com `jwt-decode` 4.0.0, MIT) e `@fontsource/playfair-display` 5.3.0 (fonte sob OFL-1.1).
+- **`npm audit`:** sem vulnerabilidades (conferido em 2026-12-03). Antes, uma crítica no `cross-spawn` 7.0.6 (injeção de comando no Windows ao executar arquivos `.bat`, GHSA-ghv9-86vm-4v8m), dependência só de desenvolvimento, puxada pelo `eslint`; corrigida com `npm audit fix` (sem `--force`), que levou o lock para a 7.1.2, dentro da faixa `^7.0.6` que o `eslint` já declara. O `package.json` não mudou, e o `cross-spawn` nunca entrou no `dist/`. Licenças das dependências do login: `oidc-client-ts` 3.5.0 (Apache-2.0, com `jwt-decode` 4.0.0, MIT) e `@fontsource/playfair-display` 5.3.0 (fonte sob OFL-1.1).
 
 ### Segurança do navegador (CSP e cabeçalhos)
 
