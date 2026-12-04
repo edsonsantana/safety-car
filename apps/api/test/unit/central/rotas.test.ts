@@ -50,7 +50,7 @@ function montar(agora: () => number = Date.now) {
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
 describe('GET /central/eu', () => {
-  test('permissões efetivas e OTP recente; sem id, sub nem e-mail na resposta', async () => {
+  test('id do próprio operador, permissões efetivas e OTP recente; sem sub nem e-mail', async () => {
     const agora = Date.now();
     const { app } = montar(() => agora);
     const authTime = Math.floor(agora / 1000) - 100;
@@ -63,13 +63,29 @@ describe('GET /central/eu', () => {
     assert.equal(resposta.statusCode, 200);
     assert.equal(resposta.headers['cache-control'], 'no-store');
     assert.deepEqual(resposta.json(), {
+      operadorId: ATOR,
       permissoes: [
         { codigo: 'aprovar_reajuste_taxa', sensivel: true },
         { codigo: 'solicitar_reajuste_taxa', sensivel: false },
       ],
       otp: { recente: true, validoAte: new Date((authTime + 600) * 1000).toISOString() },
     });
-    assert.ok(!resposta.body.includes(SUB) && !resposta.body.includes(ATOR));
+    assert.ok(!resposta.body.includes(SUB));
+    // O id aparece uma vez só, no campo operadorId.
+    assert.equal(resposta.body.split(ATOR).length - 1, 1);
+  });
+
+  test('sub sem operador ativo: o mesmo 403 de sempre, sem id nem permissões', async () => {
+    const { app } = montar();
+    const token = await tokenCentral(chaves, uuidTeste(0xb2));
+    const resposta = await app.inject({
+      method: 'GET',
+      url: '/central/eu',
+      headers: bearer(token),
+    });
+    assert.equal(resposta.statusCode, 403);
+    assert.deepEqual(corpoErro(resposta), { codigo: 'acesso_negado', mensagem: 'Acesso negado.' });
+    assert.ok(!resposta.body.includes(ATOR) && !resposta.body.includes('operadorId'));
   });
 
   test('OTP vencido: recente false e validoAte null (a leitura continua liberada)', async () => {

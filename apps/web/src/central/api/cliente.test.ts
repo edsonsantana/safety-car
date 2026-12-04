@@ -111,6 +111,10 @@ describe('respostas 200', () => {
     ],
     ['JSON quebrado', { status: 200, corpo: '{"permissoes":', tipo: JSON_UTF8 }],
     ['204 sem corpo', { status: 204 }],
+    [
+      'sem operadorId (API anterior à etapa 7-0)',
+      { status: 200, corpo: { permissoes: EU_FICTICIO.permissoes, otp: EU_FICTICIO.otp } },
+    ],
   ])('%s: resposta_invalida', async (_nome, r: Resposta) => {
     const resultado = await cliente(fetchFalso(r)).eu();
     expect(resultado.ok).toBe(false);

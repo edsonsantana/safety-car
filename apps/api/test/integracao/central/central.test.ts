@@ -188,15 +188,19 @@ describe('rotas da Central com o banco real', () => {
       headers: await bearer(ADMIN),
     });
     assert.equal(admin.statusCode, 200);
-    assert.deepEqual(admin.json<{ permissoes: unknown }>().permissoes, [
-      { codigo: 'conceder_permissao', sensivel: true },
-    ]);
+    const corpoAdmin = admin.json<Record<string, unknown>>();
+    // operadorId é o usuario.id do ator, e é o único campo novo (sem sub, e-mail nem nome).
+    assert.deepEqual(Object.keys(corpoAdmin).sort(), ['operadorId', 'otp', 'permissoes']);
+    assert.equal(corpoAdmin.operadorId, id(ADMIN));
+    assert.ok(!admin.body.includes(sub(ADMIN)) && !admin.body.includes('@'));
+    assert.deepEqual(corpoAdmin.permissoes, [{ codigo: 'conceder_permissao', sensivel: true }]);
     const semPermissao = await app.inject({
       method: 'GET',
       url: '/central/eu',
       headers: await bearer(SEM_PERMISSAO),
     });
     assert.deepEqual(semPermissao.json<{ permissoes: unknown }>().permissoes, []);
+    assert.equal(semPermissao.json<{ operadorId: unknown }>().operadorId, id(SEM_PERMISSAO));
   });
 
   test('suspenso e sem cadastro de operador: o mesmo 403', async () => {

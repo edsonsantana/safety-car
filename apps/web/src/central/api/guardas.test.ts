@@ -26,6 +26,11 @@ describe('eu', () => {
     expect(conferido).not.toHaveProperty('sub');
   });
 
+  test('operadorId em maiúsculas é guardado em minúsculas', () => {
+    const maiusculas = { ...EU_FICTICIO, operadorId: EU_FICTICIO.operadorId.toUpperCase() };
+    expect(guardas.eu(maiusculas)?.operadorId).toBe(EU_FICTICIO.operadorId);
+  });
+
   test('OTP vencido: recente false com validoAte null', () => {
     const vencido = { ...EU_FICTICIO, otp: { recente: false, validoAte: null } };
     expect(guardas.eu(vencido)).toEqual(vencido);
@@ -33,6 +38,10 @@ describe('eu', () => {
 
   test.each([
     ['sem otp', com(EU_FICTICIO, 'otp', undefined)],
+    ['sem operadorId (API antiga)', com(EU_FICTICIO, 'operadorId', undefined)],
+    ['operadorId nulo', com(EU_FICTICIO, 'operadorId', null)],
+    ['operadorId fora do formato UUID', com(EU_FICTICIO, 'operadorId', 'operador-1')],
+    ['operadorId número', com(EU_FICTICIO, 'operadorId', 1)],
     ['permissões não lista', com(EU_FICTICIO, 'permissoes', {})],
     ['código fora do formato', com(EU_FICTICIO, 'permissoes', [{ codigo: 'X Y', sensivel: true }])],
     ['sensível não booleano', com(EU_FICTICIO, 'permissoes', [{ codigo: 'a', sensivel: 'sim' }])],

@@ -8,6 +8,8 @@ export const uuidFicticio = (n: number) =>
 export const TOKEN_FICTICIO = 'token-ficticio-da-central';
 
 export const EU_FICTICIO = {
+  // Diferente do OPERADOR_FICTICIO: nos testes, o operador aberto não é "você".
+  operadorId: uuidFicticio(0xe0),
   permissoes: [
     { codigo: 'conceder_permissao', sensivel: true },
     { codigo: 'solicitar_reajuste_taxa', sensivel: false },

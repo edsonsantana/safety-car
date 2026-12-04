@@ -74,7 +74,7 @@ export function permissaoVigente(valor: unknown): PermissaoVigente | undefined {
 }
 
 export function eu(valor: unknown): Eu | undefined {
-  if (!ehObjeto(valor) || !ehObjeto(valor.otp)) return undefined;
+  if (!ehObjeto(valor) || !ehObjeto(valor.otp) || !ehUuid(valor.operadorId)) return undefined;
   const permissoes = lista(valor.permissoes, permissaoVigente);
   const { recente, validoAte } = valor.otp;
   if (permissoes === undefined || !ehBooleano(recente) || !ehInstanteOuNulo(validoAte)) {
@@ -82,7 +82,8 @@ export function eu(valor: unknown): Eu | undefined {
   }
   // Coerência: OTP recente tem prazo; vencido não tem.
   if (recente !== (validoAte !== null)) return undefined;
-  return { permissoes, otp: { recente, validoAte } };
+  // Minúsculas: a comparação com os ids das outras respostas (e da URL) é exata.
+  return { operadorId: valor.operadorId.toLowerCase(), permissoes, otp: { recente, validoAte } };
 }
 
 export function permissoes(valor: unknown): PermissaoVigente[] | undefined {

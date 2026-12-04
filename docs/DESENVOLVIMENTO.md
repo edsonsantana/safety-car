@@ -80,7 +80,7 @@ Reverter a 0023 ou a 0024 é uma migração nova (migração aplicada não se ed
 
 | Rota | Permissão | Resposta |
 |---|---|---|
-| `GET /central/eu` | só a sessão | `200 {"permissoes":[{"codigo","sensivel"}],"otp":{"recente":true,"validoAte":"<ISO>"}}`. Com o OTP vencido, `recente:false` e `validoAte:null`. Sem id, `sub`, e-mail nem nome |
+| `GET /central/eu` | só a sessão | `200 {"operadorId":"<uuid>","permissoes":[{"codigo","sensivel"}],"otp":{"recente":true,"validoAte":"<ISO>"}}`. `operadorId` é o `usuario.id` do próprio operador (o ator, o mesmo id da URL do detalhe), para a tela reconhecer "este é você" (etapa 7-0). Com o OTP vencido, `recente:false` e `validoAte:null`. Sem `sub`, e-mail nem nome. Quem não é operador ativo recebe o mesmo `403`, sem id |
 | `POST /central/sessao` | só a sessão | `204`, sem corpo. Grava o `central_acesso` (último acesso). A repetição do mesmo login (mesmo `sub` e `auth_time`) é ignorada; se a gravação falhar, a próxima chamada grava |
 | `GET /central/permissoes` | só a sessão | `200 {"itens":[{"codigo","sensivel"}]}`: as permissões efetivas do próprio ator (`ler_permissoes_ator`), em ordem de código. O mesmo dado do `/eu` |
 | `GET /central/permissoes/catalogo` | só a sessão | `200 {"itens":[{"codigo","nome","descricao","sensivel","ativo"}]}`: o catálogo de permissões (`ler_catalogo_permissoes`), inclusive as inativas, em ordem de código |
@@ -353,6 +353,7 @@ A área `/central/*` (código em `apps/web/src/central`, carregado sob demanda) 
 - **Renovação:** no F5, iframe com `prompt=none` em `/renovar-sessao.html`, a mesma página do app: ela só repassa a URL de retorno à janela que a abriu, sem depender do client (há teste). Com a página aberta, a renovação usa o refresh token, um pouco antes de o token de 5 minutos vencer. Num `401` de token, o cliente da API renova uma vez e repete a chamada.
 - **Sair:** encerra a sessão no Keycloak (o SSO inteiro, decidido), inclusive a do app no mesmo navegador, e volta para `/central`.
 - **Layout (`src/central/layout/LayoutCentral.tsx`):** cabeçalho (marca, "Central" e **Sair**), menu lateral e conteúdo (`banner`, `navigation "Menu da Central"`, `main`). Em tela estreita o menu vira gaveta: ao abrir, o foco vai ao primeiro item; Esc ou um clique fora fecham e devolvem o foco ao botão; escolher um item fecha.
+- **"Este é você" (etapa 7-0):** o guarda do `/central/eu` exige `operadorId` em formato UUID (guardado em minúsculas); uma resposta sem ele, de uma API anterior à 7-0, é `resposta_invalida` ("Central indisponível"). Por isso a API deve ser atualizada junto com o web. Nenhuma tela usa o id ainda: a 7a usa para o aviso forte ao revogar a própria permissão e para esconder o que o banco recusaria sobre si mesmo (SC017).
 - **Menu por permissão (`src/central/menu.ts`, a única fonte da ordem e do mapa):** as permissões vêm do `GET /central/eu`, em memória. É só experiência de uso: quem protege é a API e o banco.
 
   | Item | Caminho | Aparece com |

@@ -10,8 +10,10 @@ export interface PermissaoVigente {
   sensivel: boolean;
 }
 
-/** GET /central/eu: sem id, sub, e-mail nem nome. */
+/** GET /central/eu: o id do próprio operador; sem sub, e-mail nem nome. */
 export interface Eu {
+  /** usuario.id do operador logado (minúsculas), para reconhecer "este é você". */
+  operadorId: string;
   permissoes: PermissaoVigente[];
   otp: {
     /** auth_time dentro da janela de OTP recente (ações ★ liberadas sem novo código). */
