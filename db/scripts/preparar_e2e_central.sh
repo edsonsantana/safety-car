@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Banco DESCARTÁVEL para validar à mão, de ponta a ponta, as escritas da Central (etapa 6:
-# "Conceder permissão") SEM mexer no banco real nem no seu operador real.
+# "Conceder permissão"; etapa 7a: revogar, desativar e ativar) SEM mexer no banco real nem no
+# seu operador real. A validação manual dessas escritas é SEMPRE aqui, nunca no banco real.
 #
 #   SAFETYCAR_E2E_SUB=<ID do SEU usuário no Keycloak deste ambiente> \
 #     bash db/scripts/preparar_e2e_central.sh [--banco safetycar_e2e] [--simular]
@@ -15,8 +16,15 @@
 #   4. cria o banco (dono safetycar_migrator), aplica todas as migrações (os GRANTs de banco do
 #      app e da Central vêm da 0007 e da 0014, com current_database());
 #   5. semente: o administrador (perfil central, e-mail fictício, o SEU sub) com a concessão
-#      inicial de conceder_permissao, e um operador-ALVO fictício (@exemplo.invalid,
-#      00000000-…), que não precisa de login: é só quem recebe a concessão;
+#      inicial de conceder_permissao, e operadores fictícios (@exemplo.invalid, 00000000-…),
+#      sem login, chamando as funções do banco como migrator (o ator é o administrador):
+#        - operador-alvo: ativo, sem permissões (conceder);
+#        - alvo-revogar: ativo, com analisar_cadastros, administrar_parametros (sensível) e
+#          conceder_permissao (revogar; depois de revogar a dele, revogar a SUA dá
+#          "último titular");
+#        - alvo-situacao: ativo, sem permissões (desativar e ativar);
+#        - alvo-inativo: desativado, com analisar_cadastros e aprovar_reajuste_taxa (sensível)
+#          vigentes (ativar: as que voltam a valer; conceder: "operador inativo");
 #   6. mostra como subir a API neste banco (API_DB_NOME, só no processo; o .env não muda);
 #   7. espera o fim do teste e apaga o banco quando você DIGITAR o nome de novo (Enter vazio
 #      mantém; apague depois com --apagar). Se algo falhar no meio, o banco criado é apagado.
@@ -115,7 +123,8 @@ echo "== Banco descartável: $BANCO"
 echo "   - cria o banco e aplica as migrações (o safetycar não é tocado);"
 echo "   - administrador: usuário central fictício (admin-e2e@exemplo.invalid) com o SEU sub"
 echo "     (da variável SAFETYCAR_E2E_SUB, não mostrado) e a concessão inicial de conceder_permissao;"
-echo "   - operador-alvo fictício: operador-alvo-e2e@exemplo.invalid, sem login."
+echo "   - operadores fictícios, sem login (@exemplo.invalid): operador-alvo (conceder),"
+echo "     alvo-revogar (3 permissões), alvo-situacao (desativar/ativar) e alvo-inativo."
 if [[ "$SIMULAR" == "1" ]]; then
   echo "== Simulação: nada foi criado."
   exit 0
@@ -150,15 +159,30 @@ exec_db -e SAFETYCAR_E2E_SUB -- psql -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse
 \set admin '00000000-0000-4000-8000-0000000e2e01'
 \set alvo '00000000-0000-4000-8000-0000000e2e02'
 \set sub_alvo '00000000-0000-4000-8000-0000000e2f02'
+\set revogar '00000000-0000-4000-8000-0000000e2e03'
+\set situacao '00000000-0000-4000-8000-0000000e2e04'
+\set inativo '00000000-0000-4000-8000-0000000e2e05'
 BEGIN;
 INSERT INTO usuario (id, keycloak_sub, email, perfil, status)
 VALUES (:'admin', :'sub', 'admin-e2e@exemplo.invalid', 'central', 'ativo');
 SELECT 1 FROM conceder_permissao_inicial(:'admin', '[TESTE E2E] administrador do banco descartável') \g /dev/null
-INSERT INTO usuario (id, keycloak_sub, email, perfil, status)
-VALUES (:'alvo', :'sub_alvo', 'operador-alvo-e2e@exemplo.invalid', 'central', 'ativo');
+INSERT INTO usuario (id, keycloak_sub, email, perfil, status) VALUES
+  (:'alvo', :'sub_alvo', 'operador-alvo-e2e@exemplo.invalid', 'central', 'ativo'),
+  (:'revogar', '00000000-0000-4000-8000-0000000e2f03', 'revogar-e2e@exemplo.invalid', 'central', 'ativo'),
+  (:'situacao', '00000000-0000-4000-8000-0000000e2f04', 'situacao-e2e@exemplo.invalid', 'central', 'ativo'),
+  (:'inativo', '00000000-0000-4000-8000-0000000e2f05', 'inativo-e2e@exemplo.invalid', 'central', 'ativo');
 SELECT 1 FROM cadastrar_operador(:'admin', :'alvo', '[TESTE E2E] operador-alvo fictício') \g /dev/null
+SELECT 1 FROM cadastrar_operador(:'admin', :'revogar', '[TESTE E2E] alvo de revogação') \g /dev/null
+SELECT 1 FROM cadastrar_operador(:'admin', :'situacao', '[TESTE E2E] alvo de desativar e ativar') \g /dev/null
+SELECT 1 FROM cadastrar_operador(:'admin', :'inativo', '[TESTE E2E] alvo já inativo') \g /dev/null
+SELECT 1 FROM conceder_permissao(:'admin', :'revogar', 'analisar_cadastros', '[TESTE E2E] para revogar') \g /dev/null
+SELECT 1 FROM conceder_permissao(:'admin', :'revogar', 'administrar_parametros', '[TESTE E2E] sensível, para revogar') \g /dev/null
+SELECT 1 FROM conceder_permissao(:'admin', :'revogar', 'conceder_permissao', '[TESTE E2E] segundo titular, para revogar') \g /dev/null
+SELECT 1 FROM conceder_permissao(:'admin', :'inativo', 'analisar_cadastros', '[TESTE E2E] volta ao ativar') \g /dev/null
+SELECT 1 FROM conceder_permissao(:'admin', :'inativo', 'aprovar_reajuste_taxa', '[TESTE E2E] sensível, volta ao ativar') \g /dev/null
+SELECT 1 FROM definir_operador_ativo(:'admin', :'inativo', false, '[TESTE E2E] já começa inativo') \g /dev/null
 COMMIT;
-SELECT 'operadores: ' || count(*) FROM operador_central;
+SELECT 'operadores: ' || count(*) || ' (inativos: ' || count(*) FILTER (WHERE NOT ativo) || ')' FROM operador_central;
 SELECT 'concessões vigentes: ' || count(*) FROM vw_permissao_vigente;
 SQL
 
@@ -169,7 +193,12 @@ cat <<TXT
    1. pare a API que estiver no ar e suba-a apontando para este banco (só no processo; o .env não muda):
         cd apps/api && API_DB_NOME=$BANCO npm run dev
    2. abra http://localhost:5173/central, entre com a SUA conta (código do autenticador);
-   3. Operadores → o operador "op•••@exemplo.invalid" que não é você → Conceder permissão.
+   3. Operadores (o seu, ad•••, tem o selo "Você"); cada um pelo e-mail fictício abreviado:
+      - op•••: Conceder permissão;
+      - re•••: Revogar (comum, sensível e "Administrar permissões"); depois tente revogar a SUA
+        "Administrar permissões": "último titular";
+      - si•••: Desativar operador e, em seguida, Ativar operador;
+      - in•••: Ativar operador (as permissões que voltam, com a sensível).
    No fim, pare a API e suba-a de novo sem API_DB_NOME (volta ao safetycar).
 
 TXT

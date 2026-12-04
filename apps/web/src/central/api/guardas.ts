@@ -7,6 +7,7 @@ import {
   type Pagina,
   type PermissaoCatalogo,
   type PermissaoVigente,
+  type RevogacaoCriada,
   STATUS_USUARIO,
   type StatusUsuario,
 } from './tipos.ts';
@@ -203,4 +204,15 @@ export function concessaoCriada(
     return undefined;
   }
   return { concessaoId: valor.concessaoId, codigo: codigoEnviado };
+}
+
+/** 201 da revogação: revogacaoId é UUID e o código é EXATAMENTE o enviado. */
+export function revogacaoCriada(
+  valor: unknown,
+  codigoEnviado: string,
+): RevogacaoCriada | undefined {
+  if (!ehObjeto(valor) || !ehUuid(valor.revogacaoId) || valor.codigo !== codigoEnviado) {
+    return undefined;
+  }
+  return { revogacaoId: valor.revogacaoId, codigo: codigoEnviado };
 }

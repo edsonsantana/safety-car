@@ -1,0 +1,195 @@
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { Botao } from '../../../componentes/Botao.tsx';
+import { CartaoAviso } from '../../../componentes/CartaoAviso.tsx';
+import type { Resultado } from '../../api/cliente.ts';
+import {
+  type AcaoOperador,
+  CODIGOS_DESATUALIZADO,
+  type ErroCentral,
+  mensagemDaAcao,
+} from '../../api/erros.ts';
+import { type ErroMotivo, validarMotivo } from '../../formularios/motivo.ts';
+import { useAcaoComCodigo } from '../../passoCodigo/useAcaoComCodigo.ts';
+import { CampoMotivo } from './CampoMotivo.tsx';
+import { EstadoDoEnvio } from './EstadoDoEnvio.tsx';
+import { type ItemResumo, RevisaoAcao } from './RevisaoAcao.tsx';
+
+/** Situação do painel que a página precisa saber (um painel aberto por vez). */
+export interface SituacaoPainel {
+  /** Há motivo digitado (abrir outro painel o descartaria). */
+  sujo: boolean;
+  /** Envio ou confirmação do código em andamento (nada mais abre). */
+  ocupado: boolean;
+}
+
+const ehDesatualizado = (erro: ErroCentral) => CODIGOS_DESATUALIZADO.includes(erro.codigo);
+
+/**
+ * Uma escrita ★ da Central em dois passos, dentro da página (sem modal): editar (campos
+ * próprios + motivo) → revisar (resumo, avisos, "Entendo" quando pedida) → confirmar, pelo
+ * step-up do useAcaoComCodigo (preventivo e reativo, repetição única, outra conta, abort ao
+ * desmontar, exceção vira erro, um envio por vez).
+ *
+ * - O motivo fica só no estado deste componente: nunca no log, no storage, na URL, no título
+ *   nem em aviso ao leitor de tela. Some no sucesso e ao fechar.
+ * - `X` são os campos próprios da ação (ex.: o código da permissão na concessão); quem usa o
+ *   painel os controla e os valida em `validarCampos`, mostrando os próprios erros.
+ * - Erro de tela desatualizada (CODIGOS_DESATUALIZADO): o painel não o mostra; avisa a página
+ *   (`aoDesatualizado`), que mostra o texto da ação e recarrega o detalhe.
+ */
+export function PainelAcao<X extends object, T>({
+  acao,
+  campos,
+  validarCampos,
+  tituloRevisao,
+  resumo,
+  avisos,
+  registro,
+  ciencia,
+  rotuloConfirmar,
+  enviar,
+  destinoDoRedirect,
+  mantidoNoRedirect,
+  aoSucesso,
+  aoDesatualizado,
+  retomado,
+  textoRetomado,
+  aoFechar,
+  aoMudarSituacao,
+}: {
+  acao: AcaoOperador;
+  campos?: ReactNode;
+  validarCampos?: () => { ok: true; valor: X } | { ok: false };
+  tituloRevisao: string;
+  resumo: (pedido: X) => ItemResumo[];
+  avisos?: (pedido: X) => ReactNode;
+  registro: string;
+  ciencia?: (pedido: X) => string | undefined;
+  rotuloConfirmar: string;
+  enviar: (pedido: X & { motivo: string }) => Promise<Resultado<T>>;
+  destinoDoRedirect: (pedido: X) => string;
+  mantidoNoRedirect: string;
+  aoSucesso: (valor: T) => void;
+  aoDesatualizado: (erro: ErroCentral) => void;
+  /** Volta do redirect do step-up: aviso para digitar o motivo de novo. */
+  retomado: boolean;
+  textoRetomado: string;
+  /** Botão "Fechar" no primeiro passo (painéis que não ficam abertos por padrão). */
+  aoFechar?: () => void;
+  aoMudarSituacao?: ((situacao: SituacaoPainel) => void) | undefined;
+}) {
+  const [passo, setPasso] = useState<'editar' | 'revisar'>('editar');
+  const [motivo, setMotivo] = useState('');
+  const [erroMotivo, setErroMotivo] = useState<ErroMotivo | undefined>();
+  const [avisoRetorno, setAvisoRetorno] = useState(retomado);
+  // O pedido revisado (o motivo já aparado); só em memória.
+  const [pedido, setPedido] = useState<(X & { motivo: string }) | undefined>();
+
+  const executarAcao = useCallback(async () => {
+    if (pedido === undefined) throw new Error('escrita sem revisão');
+    const resultado = await enviar(pedido);
+    if (!resultado.ok && ehDesatualizado(resultado.erro)) aoDesatualizado(resultado.erro);
+    return resultado;
+  }, [aoDesatualizado, enviar, pedido]);
+
+  const destino = useCallback(() => {
+    if (pedido === undefined) throw new Error('redirect sem revisão');
+    return destinoDoRedirect(pedido);
+  }, [destinoDoRedirect, pedido]);
+
+  const sucesso = useCallback(
+    (valor: T) => {
+      // O motivo some da memória do painel.
+      setPedido(undefined);
+      setMotivo('');
+      setErroMotivo(undefined);
+      setPasso('editar');
+      setAvisoRetorno(false);
+      aoSucesso(valor);
+    },
+    [aoSucesso],
+  );
+
+  const { estado, executar, confirmarEEnviar, cancelar, continuarNestaJanela, reiniciar } =
+    useAcaoComCodigo(executarAcao, destino, { aoSucesso: sucesso });
+
+  const ocupado = estado.tipo === 'enviando' || estado.tipo === 'confirmando_codigo';
+  const sujo = motivo.trim() !== '';
+  useEffect(() => {
+    aoMudarSituacao?.({ sujo, ocupado });
+  }, [aoMudarSituacao, sujo, ocupado]);
+  useEffect(
+    () => () => {
+      aoMudarSituacao?.({ sujo: false, ocupado: false });
+    },
+    [aoMudarSituacao],
+  );
+
+  function revisar(evento: { preventDefault: () => void }) {
+    evento.preventDefault();
+    // Valida tudo (para mostrar todos os erros de uma vez).
+    const proprios = validarCampos ? validarCampos() : { ok: true as const, valor: {} as X };
+    const doMotivo = validarMotivo(motivo);
+    setErroMotivo(doMotivo.ok ? undefined : doMotivo.erro);
+    if (!proprios.ok || !doMotivo.ok) return;
+    setPedido({ ...proprios.valor, motivo: doMotivo.motivo });
+    reiniciar();
+    setPasso('revisar');
+  }
+
+  const mensagem = useCallback((erro: ErroCentral) => mensagemDaAcao(acao, erro), [acao]);
+
+  return (
+    <div className="flex flex-col gap-3">
+      {passo === 'editar' && (
+        <>
+          {avisoRetorno && (
+            <CartaoAviso titulo="Código confirmado">
+              <p>{textoRetomado}</p>
+            </CartaoAviso>
+          )}
+          <form noValidate onSubmit={revisar} className="flex flex-col gap-3">
+            {campos}
+            <CampoMotivo valor={motivo} aoMudar={setMotivo} erro={erroMotivo} />
+            <div className="flex flex-wrap gap-3">
+              <Botao type="submit">Revisar</Botao>
+              {aoFechar && (
+                <Botao variante="secundario" onClick={aoFechar}>
+                  Fechar
+                </Botao>
+              )}
+            </div>
+          </form>
+        </>
+      )}
+
+      {passo === 'revisar' && pedido && (
+        <RevisaoAcao
+          titulo={tituloRevisao}
+          itens={resumo(pedido)}
+          motivo={pedido.motivo}
+          avisos={avisos?.(pedido)}
+          registro={registro}
+          ciencia={ciencia?.(pedido)}
+          rotuloConfirmar={rotuloConfirmar}
+          ocupado={ocupado}
+          executar={executar}
+          voltar={() => {
+            reiniciar();
+            setPasso('editar');
+          }}
+        >
+          <EstadoDoEnvio
+            estado={estado}
+            mensagem={mensagem}
+            ocultarErro={ehDesatualizado}
+            mantido={mantidoNoRedirect}
+            confirmarEEnviar={confirmarEEnviar}
+            cancelar={cancelar}
+            continuarNestaJanela={continuarNestaJanela}
+          />
+        </RevisaoAcao>
+      )}
+    </div>
+  );
+}

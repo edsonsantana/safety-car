@@ -1,48 +1,32 @@
 import * as z from 'zod/mini';
+import { type ErroMotivo, erroMotivoDe, esquemaMotivo, TEXTO_ERRO_MOTIVO } from './motivo.ts';
 
 /**
- * Formulário "Conceder permissão" (etapa 6), com as MESMAS regras da API
- * (apps/api/src/central/rotas/esquemas.ts): o navegador só antecipa a recusa; quem decide é a
- * API (400) e o banco. Zod na forma zod/mini (decidido: 5,8 kB gzip, só no pacote da Central).
- *
- * O motivo é texto livre que vai para o histórico e a auditoria: NÃO pode ter dado pessoal. Ele
- * nunca é logado, guardado no navegador, posto na URL nem repetido em aviso.
+ * Formulário "Conceder permissão" (etapa 6): o código da permissão e o motivo, com as MESMAS
+ * regras da API. As regras do motivo são comuns a todas as escritas (motivo.ts).
  */
 
-export const MOTIVO_MINIMO = 10;
-export const MOTIVO_MAXIMO = 500;
+export { type ErroMotivo, MOTIVO_MAXIMO, MOTIVO_MINIMO, tamanhoMotivo } from './motivo.ts';
 
-/** Caracteres de controle (C0, DEL e C1), exceto a quebra de linha \n (como na API). */
-// eslint-disable-next-line no-control-regex
-const CONTROLE = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/u;
-/** Metade de par substituto sozinha (UTF-16 malformado). */
-const SUBSTITUTO_SOLTO = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
-
-/** Tamanho como a API conta: code points, depois do trim. */
-export const tamanhoMotivo = (texto: string) => Array.from(texto.trim()).length;
-
-export type ErroMotivo = 'motivo_curto' | 'motivo_longo' | 'motivo_invalido';
 export type ErroCodigo = 'codigo_ausente';
-
-const motivo = z.string().check(
-  z.refine((texto) => tamanhoMotivo(texto) >= MOTIVO_MINIMO, { error: 'motivo_curto' }),
-  z.refine((texto) => tamanhoMotivo(texto) <= MOTIVO_MAXIMO, { error: 'motivo_longo' }),
-  z.refine((texto) => !CONTROLE.test(texto) && !SUBSTITUTO_SOLTO.test(texto), {
-    error: 'motivo_invalido',
-  }),
-  z.trim(),
-);
 
 const codigo = z.string().check(z.regex(/^[a-z][a-z0-9_]{0,62}$/, { error: 'codigo_ausente' }));
 
-export const esquemaConcessao = z.strictObject({ codigo, motivo });
+export const esquemaConcessao = z.strictObject({ codigo, motivo: esquemaMotivo });
+
+/** Só o código da permissão (o motivo é validado pelo painel comum). */
+export function validarCodigo(
+  texto: string,
+): { ok: true; codigo: string } | { ok: false; erro: ErroCodigo } {
+  return z.safeParse(codigo, texto).success
+    ? { ok: true, codigo: texto }
+    : { ok: false, erro: 'codigo_ausente' };
+}
 
 /** Textos dos erros do formulário (do front; a mensagem da API nunca aparece). */
 export const TEXTO_ERRO_FORMULARIO: Readonly<Record<ErroMotivo | ErroCodigo, string>> = {
   codigo_ausente: 'Escolha a permissão.',
-  motivo_curto: `O motivo precisa ter pelo menos ${String(MOTIVO_MINIMO)} caracteres.`,
-  motivo_longo: `O motivo pode ter no máximo ${String(MOTIVO_MAXIMO)} caracteres.`,
-  motivo_invalido: 'O motivo tem caracteres que não são aceitos.',
+  ...TEXTO_ERRO_MOTIVO,
 };
 
 export type ResultadoValidacao =
@@ -57,10 +41,7 @@ export function validarConcessao(entrada: { codigo: string; motivo: string }): R
   for (const problema of resultado.error.issues) {
     const campo = problema.path[0];
     if (campo === 'codigo') erros.codigo ??= 'codigo_ausente';
-    if (campo === 'motivo') {
-      const chave = problema.message as ErroMotivo;
-      erros.motivo ??= chave in TEXTO_ERRO_FORMULARIO ? chave : 'motivo_invalido';
-    }
+    if (campo === 'motivo') erros.motivo ??= erroMotivoDe(problema.message);
   }
   return { ok: false, erros };
 }

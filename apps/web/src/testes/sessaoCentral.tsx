@@ -45,6 +45,8 @@ export function clienteCentralFalso(parcial: Partial<ClienteCentral> = {}): Clie
     operadores: vi.fn(naoUsado),
     operador: vi.fn(naoUsado),
     concederPermissao: vi.fn(naoUsado),
+    revogarPermissao: vi.fn(naoUsado),
+    definirOperadorAtivo: vi.fn(naoUsado),
     ...parcial,
   };
 }

@@ -84,6 +84,55 @@ const MENSAGENS: Readonly<Record<string, string>> = {
     'O código foi confirmado com outra conta. Por segurança, a sessão foi encerrada e nada foi enviado. Saia e entre de novo com a sua conta.',
 };
 
+/** Escritas de operadores com textos próprios para alguns códigos (etapa 7a). */
+export type AcaoOperador = 'conceder' | 'revogar' | 'desativar' | 'ativar';
+
+const ULTIMO_TITULAR_ANTES = 'Conceda "Administrar permissões" a outro operador antes.';
+
+/**
+ * Textos por ação, só para os códigos em que a ação muda o sentido (os demais, inclusive o 403
+ * uniforme e o 429, vêm do catálogo geral). Nenhum repete o motivo nem dado do operador.
+ */
+const MENSAGENS_DA_ACAO: Readonly<Record<AcaoOperador, Readonly<Record<string, string>>>> = {
+  conceder: {},
+  revogar: {
+    ultimo_titular: `Não é possível revogar: este operador é o único com "Administrar permissões". ${ULTIMO_TITULAR_ANTES}`,
+    permissao_em_conflito: 'Esta permissão já não estava vigente.',
+    nao_encontrado: 'Operador ou permissão não encontrado.',
+  },
+  desativar: {
+    ultimo_titular: `Não é possível desativar: este operador é o único com "Administrar permissões" valendo. ${ULTIMO_TITULAR_ANTES}`,
+    situacao_ja_aplicada: 'O operador já estava inativo.',
+    acao_sobre_si_mesmo: 'Você não pode desativar o próprio cadastro de operador.',
+  },
+  ativar: {
+    situacao_ja_aplicada: 'O operador já estava ativo.',
+    acao_sobre_si_mesmo: 'Você não pode ativar o próprio cadastro de operador.',
+  },
+};
+
+/**
+ * Códigos que indicam tela desatualizada (outra aba ou outro operador mudou o estado): a tela
+ * mostra o texto e recarrega o detalhe.
+ */
+export const CODIGOS_DESATUALIZADO: readonly string[] = [
+  'permissao_em_conflito',
+  'situacao_ja_aplicada',
+  'operador_inativo',
+];
+
+/** Texto de um erro numa escrita de operador: o da ação, se houver, senão o do catálogo. */
+export function mensagemDaAcao(acao: AcaoOperador, erro: ErroCentral): string {
+  const propria = MENSAGENS_DA_ACAO[acao];
+  // 429 e 403 que não é "sobre si mesmo" nunca mudam por ação.
+  const podeTrocar =
+    erro.status !== 429 && (erro.status !== 403 || erro.codigo === 'acao_sobre_si_mesmo');
+  if (podeTrocar && Object.hasOwn(propria, erro.codigo)) {
+    return propria[erro.codigo] ?? mensagemDoErro(erro);
+  }
+  return mensagemDoErro(erro);
+}
+
 /**
  * Texto para a tela. Regras:
  * - 403 é sempre o texto uniforme, salvo acao_sobre_si_mesmo (não revela nada de terceiros);

@@ -10,6 +10,7 @@ import type {
   Paginacao,
   PermissaoCatalogo,
   PermissaoVigente,
+  RevogacaoCriada,
 } from './tipos.ts';
 
 export type Resultado<T> = { ok: true; valor: T } | { ok: false; erro: ErroCentral };
@@ -55,6 +56,27 @@ export interface ClienteCentral {
     pedido: { codigo: string; motivo: string },
     sinal?: AbortSignal,
   ) => Promise<Resultado<ConcessaoCriada>>;
+  /**
+   * ★ POST /central/usuarios/:id/permissoes/:codigo/revogacao {motivo} → 201 {revogacaoId,
+   * codigo}. Exige conceder_permissao e OTP recente. Revogar a própria permissão é permitido
+   * pelo banco (só reduz poder); a tela avisa e pede ciência.
+   */
+  revogarPermissao: (
+    id: string,
+    codigo: string,
+    pedido: { motivo: string },
+    sinal?: AbortSignal,
+  ) => Promise<Resultado<RevogacaoCriada>>;
+  /**
+   * ★ POST /central/usuarios/:id/desativacao ou /ativacao {motivo} → 204, sem corpo.
+   * Sobre si mesmo, o banco recusa (SC017); a tela nem oferece.
+   */
+  definirOperadorAtivo: (
+    id: string,
+    ativo: boolean,
+    pedido: { motivo: string },
+    sinal?: AbortSignal,
+  ) => Promise<Resultado<undefined>>;
 }
 
 const TEMPO_LIMITE_PADRAO_MS = 10_000;
@@ -101,7 +123,7 @@ async function lerJson(resposta: Response): Promise<Json> {
 }
 
 /**
- * Cliente da Central (leituras, o registro de sessão e a concessão de permissão).
+ * Cliente da Central (leituras, o registro de sessão e as escritas de operadores).
  * - Bearer, `cache: 'no-store'`, sem cookies (`credentials: 'omit'`) e sem seguir
  *   redirecionamento (`redirect: 'error'`): o token só vai para a própria API.
  * - Resposta 200 só vale com JSON no formato esperado (guardas.ts); fora dele,
@@ -214,6 +236,32 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
     );
   }
 
+  /**
+   * Escrita ★ com corpo JSON. Só UUID e código no formato do catálogo vão para o caminho (nada
+   * de texto livre na URL); o motivo vai só no corpo. `aceitar` decide qual 2xx vale.
+   */
+  function escrever<T>(
+    caminho: string,
+    corpo: Record<string, unknown>,
+    aceitar: (resposta: Response, json: Json) => { valor: T } | undefined,
+    sinal: AbortSignal | undefined,
+  ): Promise<Resultado<T>> {
+    return requisitar('POST', caminho, aceitar, sinal, JSON.stringify(corpo));
+  }
+
+  /** O 201 com o corpo conferido pela guarda. */
+  const criado =
+    <T>(guarda: (corpo: unknown) => T | undefined) =>
+    (resposta: Response, json: Json): { valor: T } | undefined => {
+      if (resposta.status !== 201 || !json.ok) return undefined;
+      const valor = guarda(json.corpo);
+      return valor === undefined ? undefined : { valor };
+    };
+
+  /** Só o 204 vale (sem corpo); 200 ou 201 é resposta inválida. */
+  const semConteudo = (resposta: Response): { valor: undefined } | undefined =>
+    resposta.status === 204 ? { valor: undefined } : undefined;
+
   return {
     eu: (sinal) => ler('/eu', guardas.eu, sinal),
     registrarSessao: (sinal) =>
@@ -250,16 +298,32 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
       // Só UUID no caminho e só código no formato do catálogo; o resto o banco confere.
       if (!guardas.ehUuid(id)) return Promise.resolve(local('nao_encontrado'));
       if (!guardas.ehCodigoPermissao(codigo)) return Promise.resolve(local('requisicao_invalida'));
-      return requisitar(
-        'POST',
+      return escrever(
         `/usuarios/${id.toLowerCase()}/permissoes`,
-        (resposta, json) => {
-          if (resposta.status !== 201 || !json.ok) return undefined;
-          const valor = guardas.concessaoCriada(json.corpo, codigo);
-          return valor === undefined ? undefined : { valor };
-        },
+        { codigo, motivo },
+        criado((corpo) => guardas.concessaoCriada(corpo, codigo)),
         sinal,
-        JSON.stringify({ codigo, motivo }),
+      );
+    },
+
+    revogarPermissao(id, codigo, { motivo }, sinal) {
+      if (!guardas.ehUuid(id)) return Promise.resolve(local('nao_encontrado'));
+      if (!guardas.ehCodigoPermissao(codigo)) return Promise.resolve(local('requisicao_invalida'));
+      return escrever(
+        `/usuarios/${id.toLowerCase()}/permissoes/${codigo}/revogacao`,
+        { motivo },
+        criado((corpo) => guardas.revogacaoCriada(corpo, codigo)),
+        sinal,
+      );
+    },
+
+    definirOperadorAtivo(id, ativo, { motivo }, sinal) {
+      if (!guardas.ehUuid(id)) return Promise.resolve(local('nao_encontrado'));
+      return escrever(
+        `/usuarios/${id.toLowerCase()}/${ativo ? 'ativacao' : 'desativacao'}`,
+        { motivo },
+        semConteudo,
+        sinal,
       );
     },
 

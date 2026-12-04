@@ -5,7 +5,7 @@ import type { OperadorResumo, Pagina } from '../api/tipos.ts';
 import { useSessaoCentral } from '../autenticacao/contexto.ts';
 import { ErroCarga } from '../componentes/ErroCarga.tsx';
 import { useCarga } from '../componentes/useCarga.ts';
-import { SeloOperador, SeloStatusUsuario } from '../componentes/Selo.tsx';
+import { Selo, SeloOperador, SeloStatusUsuario } from '../componentes/Selo.tsx';
 import { formatarDataHora, paginaDaUrl } from '../formatacao.ts';
 import { itemMenu } from '../menu.ts';
 import { mascararEmail } from '../privacidade.ts';
@@ -107,6 +107,9 @@ function ConteudoPagina({
   dados: Pagina<OperadorResumo>;
   totalPaginas: number;
 }) {
+  const { acesso } = useSessaoCentral();
+  // "Você": o operador logado (operadorId do /eu, etapa 7-0).
+  const voce = acesso.tipo === 'liberado' ? acesso.eu.operadorId : undefined;
   if (dados.total === 0) {
     return <p className="text-texto">Nenhum operador cadastrado.</p>;
   }
@@ -151,12 +154,15 @@ function ConteudoPagina({
             {dados.itens.map((operador) => (
               <tr key={operador.id} className="border-t border-borda">
                 <td className="px-3 py-2">
-                  <Link
-                    to={`${CAMINHO_OPERADORES}/${operador.id}?pagina=${String(pagina)}`}
-                    className="text-link underline underline-offset-2"
-                  >
-                    {mascararEmail(operador.email)}
-                  </Link>
+                  <span className="flex flex-wrap items-center gap-2">
+                    <Link
+                      to={`${CAMINHO_OPERADORES}/${operador.id}?pagina=${String(pagina)}`}
+                      className="text-link underline underline-offset-2"
+                    >
+                      {mascararEmail(operador.email)}
+                    </Link>
+                    {operador.id.toLowerCase() === voce && <Selo texto="Você" tom="neutro" />}
+                  </span>
                 </td>
                 <td className="px-3 py-2">
                   <SeloStatusUsuario status={operador.status} />

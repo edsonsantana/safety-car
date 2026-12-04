@@ -84,3 +84,9 @@ export interface ConcessaoCriada {
   concessaoId: string;
   codigo: string;
 }
+
+/** 201 de POST /central/usuarios/:id/permissoes/:codigo/revogacao. */
+export interface RevogacaoCriada {
+  revogacaoId: string;
+  codigo: string;
+}

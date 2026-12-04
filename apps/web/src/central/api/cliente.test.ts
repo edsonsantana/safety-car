@@ -436,3 +436,111 @@ describe('concederPermissao (★ POST /central/usuarios/:id/permissoes)', () => 
     expect(buscar).not.toHaveBeenCalled();
   });
 });
+
+describe('revogarPermissao (★ POST /central/usuarios/:id/permissoes/:codigo/revogacao)', () => {
+  const ALVO = uuidFicticio(0xa2);
+  const MOTIVO = 'Motivo fictício de teste da revogação';
+  const CRIADA = { revogacaoId: uuidFicticio(0xd1), codigo: 'analisar_cadastros' };
+
+  test('POST com o motivo só no corpo; código e id (minúsculo) no caminho', async () => {
+    const buscar = fetchFalso({ status: 201, corpo: CRIADA });
+    const r = await cliente(buscar).revogarPermissao(ALVO.toUpperCase(), 'analisar_cadastros', {
+      motivo: MOTIVO,
+    });
+    expect(r).toEqual({ ok: true, valor: CRIADA });
+    expect(urlDe(buscar)).toBe(
+      `/api/central/usuarios/${ALVO}/permissoes/analisar_cadastros/revogacao`,
+    );
+    expect(urlDe(buscar)).not.toContain('Motivo');
+    const init = initDe(buscar);
+    expect(init).toMatchObject({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN_FICTICIO}` },
+    });
+    expect(JSON.parse(init.body as string)).toEqual({ motivo: MOTIVO });
+  });
+
+  test.each([
+    ['revogacaoId que não é UUID', { revogacaoId: 'abc', codigo: 'analisar_cadastros' }],
+    ['código diferente do enviado', { revogacaoId: uuidFicticio(0xd1), codigo: 'outro' }],
+    ['sem revogacaoId', { codigo: 'analisar_cadastros' }],
+  ])('201 com %s: resposta_invalida', async (_nome, corpo) => {
+    const r = await cliente(fetchFalso({ status: 201, corpo })).revogarPermissao(
+      ALVO,
+      'analisar_cadastros',
+      { motivo: MOTIVO },
+    );
+    expect(r).toEqual({ ok: false, erro: { status: 201, codigo: 'resposta_invalida' } });
+  });
+
+  test.each([
+    [409, 'ultimo_titular'],
+    [409, 'permissao_em_conflito'],
+    [404, 'nao_encontrado'],
+    [401, 'otp_recente_exigido'],
+  ])('%i %s: status e código (a mensagem da API não chega)', async (status, codigo) => {
+    const r = await cliente(
+      fetchFalso({ status, corpo: corpoErroFicticio(codigo, 'TEXTO-DA-API') }),
+    ).revogarPermissao(ALVO, 'analisar_cadastros', { motivo: MOTIVO });
+    expect(r).toEqual({ ok: false, erro: { status, codigo } });
+  });
+
+  test('id que não é UUID ou código fora do formato: sem chamar a API', async () => {
+    const buscar = fetchFalso({ status: 201, corpo: CRIADA });
+    expect(
+      await cliente(buscar).revogarPermissao('../eu', 'analisar_cadastros', { motivo: MOTIVO }),
+    ).toEqual({ ok: false, erro: { status: null, codigo: 'nao_encontrado' } });
+    expect(await cliente(buscar).revogarPermissao(ALVO, '../x', { motivo: MOTIVO })).toEqual({
+      ok: false,
+      erro: { status: null, codigo: 'requisicao_invalida' },
+    });
+    expect(buscar).not.toHaveBeenCalled();
+  });
+});
+
+describe('definirOperadorAtivo (★ POST /central/usuarios/:id/desativacao e /ativacao)', () => {
+  const ALVO = uuidFicticio(0xa2);
+  const MOTIVO = 'Motivo fictício de teste da situação';
+
+  test.each([
+    [false, 'desativacao'],
+    [true, 'ativacao'],
+  ])('ativo=%s → /%s, 204 sem corpo; o motivo só no corpo', async (ativo, caminho) => {
+    const buscar = fetchFalso({ status: 204 });
+    const r = await cliente(buscar).definirOperadorAtivo(ALVO, ativo, { motivo: MOTIVO });
+    expect(r).toEqual({ ok: true, valor: undefined });
+    expect(urlDe(buscar)).toBe(`/api/central/usuarios/${ALVO}/${caminho}`);
+    expect(JSON.parse(initDe(buscar).body as string)).toEqual({ motivo: MOTIVO });
+  });
+
+  test.each([
+    ['200 com corpo', { status: 200, corpo: {} }],
+    ['201', { status: 201, corpo: {} }],
+  ])('%s (em vez de 204): resposta_invalida', async (_nome, r: Resposta) => {
+    const resultado = await cliente(fetchFalso(r)).definirOperadorAtivo(ALVO, false, {
+      motivo: MOTIVO,
+    });
+    expect(resultado.ok).toBe(false);
+    if (!resultado.ok) expect(resultado.erro.codigo).toBe('resposta_invalida');
+  });
+
+  test.each([
+    [409, 'situacao_ja_aplicada'],
+    [409, 'ultimo_titular'],
+    [403, 'acao_sobre_si_mesmo'],
+  ])('%i %s: status e código', async (status, codigo) => {
+    const r = await cliente(
+      fetchFalso({ status, corpo: corpoErroFicticio(codigo, 'TEXTO-DA-API') }),
+    ).definirOperadorAtivo(ALVO, false, { motivo: MOTIVO });
+    expect(r).toEqual({ ok: false, erro: { status, codigo } });
+  });
+
+  test('id que não é UUID: sem chamar a API', async () => {
+    const buscar = fetchFalso({ status: 204 });
+    expect(await cliente(buscar).definirOperadorAtivo('x', true, { motivo: MOTIVO })).toEqual({
+      ok: false,
+      erro: { status: null, codigo: 'nao_encontrado' },
+    });
+    expect(buscar).not.toHaveBeenCalled();
+  });
+});

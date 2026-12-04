@@ -428,16 +428,20 @@ describe('Operadores: detalhe', () => {
     await screen.findByText('operador-01@exemplo.invalid');
   });
 
-  test('escritas: só "Conceder permissão" nesta entrega; as outras ainda não aparecem', async () => {
+  test('escritas da 7a: "Revogar" por vigente e "Desativar operador"; status e cadastro ainda não', async () => {
     const { cliente } = clienteDetalhe();
     abrir(`/central/operadores/${ID}`, cliente);
     await screen.findByText('operador-01@exemplo.invalid');
     expect(screen.getByText('Próximas entregas')).toBeInTheDocument();
     expect(
-      screen.getByText('Revogar, ativar, desativar e cadastrar chegam nas próximas entregas.'),
+      screen.getByText('O status da conta e o cadastro de operadores chegam na próxima entrega.'),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Revogar Administrar permissões' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Desativar operador' })).toBeInTheDocument();
     const botoes = screen.queryAllByRole('button').map((b) => b.textContent);
-    for (const proibido of ['Revogar', 'Ativar', 'Desativar', 'Cadastrar']) {
+    for (const proibido of ['Cadastrar', 'Suspender', 'Bloquear']) {
       expect(botoes.some((b) => b.includes(proibido))).toBe(false);
     }
   });
@@ -508,4 +512,38 @@ describe('Operadores: guarda (conceder_permissao)', () => {
       expect(catalogo).not.toHaveBeenCalled();
     },
   );
+});
+
+describe('selo "Você" (operadorId do /eu, etapa 7-0)', () => {
+  test('na lista, só na linha do operador logado', async () => {
+    const { cliente } = clienteLista(5);
+    const voce = operadorFicticio(3).id;
+    // O /eu traz o id em minúsculas (guarda); a comparação é exata.
+    const sessao = sessaoCentralFalsa({
+      acesso: liberado({ ...euCom('conceder'), operadorId: voce }),
+      cliente,
+    });
+    renderizarCentral(
+      <Routes>
+        <Route path="central/operadores" element={<Operadores />} />
+      </Routes>,
+      { sessao, caminho: '/central/operadores?pagina=1' },
+    );
+    const linhas = (await screen.findAllByRole('row')).slice(1);
+    const comSelo = linhas.filter((l) => within(l).queryByText('Você') !== null);
+    expect(comSelo).toHaveLength(1);
+    const linha = comSelo.at(0);
+    if (linha === undefined) throw new Error('sem a linha do operador logado');
+    expect(within(linha).getByRole('link')).toHaveAttribute(
+      'href',
+      `/central/operadores/${voce}?pagina=1`,
+    );
+  });
+
+  test('no detalhe de outro operador, sem selo', async () => {
+    const { cliente } = clienteDetalhe();
+    abrir(`/central/operadores/${operadorFicticio(2).id}`, cliente);
+    await screen.findByText('operador-02@exemplo.invalid');
+    expect(screen.queryByText('Você')).not.toBeInTheDocument();
+  });
 });

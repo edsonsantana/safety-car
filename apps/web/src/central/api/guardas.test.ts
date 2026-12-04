@@ -142,3 +142,22 @@ describe('operadores', () => {
     }
   });
 });
+
+describe('revogacaoCriada (201 da revogação)', () => {
+  const ID = uuidFicticio(0xd1);
+  test('UUID e o código enviado: objeto novo, sem campos extras', () => {
+    expect(
+      guardas.revogacaoCriada(
+        { revogacaoId: ID, codigo: 'analisar_cadastros', extra: 1 },
+        'analisar_cadastros',
+      ),
+    ).toEqual({ revogacaoId: ID, codigo: 'analisar_cadastros' });
+  });
+  test.each([
+    ['id fora do formato', { revogacaoId: 'x', codigo: 'analisar_cadastros' }],
+    ['outro código', { revogacaoId: ID, codigo: 'conceder_permissao' }],
+    ['nulo', null],
+  ])('recusa: %s', (_nome, valor) => {
+    expect(guardas.revogacaoCriada(valor, 'analisar_cadastros')).toBeUndefined();
+  });
+});

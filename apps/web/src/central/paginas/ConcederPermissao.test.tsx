@@ -334,7 +334,7 @@ describe('step-up (código do autenticador)', () => {
     expect(alerta).toHaveTextContent('O motivo digitado será perdido');
     await userEvent.click(screen.getByRole('button', { name: 'Continuar nesta janela' }));
     expect(confirmarCodigoNestaJanela).toHaveBeenCalledWith(
-      `/central/operadores/${ID}?pagina=2&conceder=aprovar_reajuste_taxa`,
+      `/central/operadores/${ID}?pagina=2&retomar=conceder:aprovar_reajuste_taxa`,
     );
     expect(JSON.stringify(confirmarCodigoNestaJanela.mock.calls)).not.toContain('Motivo');
     // "Tentar de novo" abre o popup outra vez e envia.
@@ -379,9 +379,9 @@ describe('step-up (código do autenticador)', () => {
   });
 });
 
-describe('volta do redirect (?conceder=)', () => {
+describe('volta do redirect (?retomar=conceder:<codigo>)', () => {
   test('código oferecido: já escolhido, aviso, e o parâmetro sai da URL (replace)', async () => {
-    abrir({ caminho: `/central/operadores/${ID}?pagina=2&conceder=analisar_cadastros` });
+    abrir({ caminho: `/central/operadores/${ID}?pagina=2&retomar=conceder:analisar_cadastros` });
     expect(await screen.findByText('Código confirmado')).toBeInTheDocument();
     expect(screen.getByLabelText('Permissão')).toHaveValue('analisar_cadastros');
     expect(screen.getByLabelText('Motivo')).toHaveValue('');
@@ -400,7 +400,7 @@ describe('volta do redirect (?conceder=)', () => {
     };
     abrir({
       detalhe,
-      caminho: `/central/operadores/${ID}?pagina=2&conceder=${encodeURIComponent(codigo)}`,
+      caminho: `/central/operadores/${ID}?pagina=2&retomar=${encodeURIComponent(`conceder:${codigo}`)}`,
     });
     expect(await screen.findByLabelText('Permissão')).toHaveValue('');
     expect(screen.queryByText('Código confirmado')).not.toBeInTheDocument();

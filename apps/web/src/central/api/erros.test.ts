@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { CODIGOS_LOCAIS, MENSAGEM_ACESSO_NEGADO, mensagemDoErro } from './erros.ts';
+import { CODIGOS_LOCAIS, MENSAGEM_ACESSO_NEGADO, mensagemDaAcao, mensagemDoErro } from './erros.ts';
 
 describe('mensagemDoErro', () => {
   test('todo 403 de acesso tem o mesmo texto, qualquer que seja o código', () => {
@@ -57,5 +57,43 @@ describe('mensagemDoErro', () => {
   test('não usa propriedades herdadas como mensagem', () => {
     expect(mensagemDoErro({ status: 400, codigo: 'constructor' })).toMatch(/Dados inválidos/);
     expect(mensagemDoErro({ status: 400, codigo: 'toString' })).toMatch(/Dados inválidos/);
+  });
+});
+
+describe('mensagemDaAcao (textos por escrita de operador, etapa 7a)', () => {
+  test.each([
+    ['revogar', 'ultimo_titular', /Não é possível revogar: .*único com "Administrar permissões"/],
+    ['desativar', 'ultimo_titular', /Não é possível desativar: .*único/],
+    ['desativar', 'situacao_ja_aplicada', /já estava inativo/],
+    ['ativar', 'situacao_ja_aplicada', /já estava ativo/],
+    ['revogar', 'permissao_em_conflito', /já não estava vigente/],
+  ] as const)('%s + %s: texto próprio', (acao, codigo, esperado) => {
+    expect(mensagemDaAcao(acao, { status: 409, codigo })).toMatch(esperado);
+  });
+
+  test('sobre si mesmo: texto próprio da ação', () => {
+    expect(mensagemDaAcao('desativar', { status: 403, codigo: 'acao_sobre_si_mesmo' })).toBe(
+      'Você não pode desativar o próprio cadastro de operador.',
+    );
+  });
+
+  test('conceder mantém os textos do catálogo', () => {
+    const erro = { status: 409, codigo: 'permissao_em_conflito' };
+    expect(mensagemDaAcao('conceder', erro)).toBe(mensagemDoErro(erro));
+  });
+
+  test('429 e 403 uniforme nunca mudam por ação; código sem texto próprio usa o catálogo', () => {
+    const limite = { status: 429, codigo: 'ultimo_titular', esperaSegundos: 5 };
+    expect(mensagemDaAcao('revogar', limite)).toBe('Muitas tentativas. Tente de novo em 5 s.');
+    expect(mensagemDaAcao('revogar', { status: 403, codigo: 'acesso_negado' })).toBe(
+      MENSAGEM_ACESSO_NEGADO,
+    );
+    expect(mensagemDaAcao('ativar', { status: 404, codigo: 'nao_encontrado' })).toBe(
+      'Não encontrado.',
+    );
+    // Nome herdado de Object (não vale como texto próprio).
+    expect(mensagemDaAcao('revogar', { status: 409, codigo: 'constructor' })).toBe(
+      mensagemDoErro({ status: 409, codigo: 'constructor' }),
+    );
   });
 });
