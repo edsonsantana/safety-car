@@ -70,9 +70,11 @@ export const ITENS_MENU: readonly ItemMenu[] = [
     id: 'parametros',
     rotulo: 'Parâmetros',
     caminho: '/central/parametros',
-    // GET /central/parametros/:chave/historico e /central/parametro-alteracoes (0024)
+    // GET /central/parametros (lista, etapa 8a), /parametros/:chave/historico e
+    // /parametro-alteracoes (0024). A API deixa quem pede ou aprova reajuste ler a lista, mas o
+    // item não aparece para essa pessoa (decidido; ver o topo deste arquivo).
     exige: alguma('administrar_parametros', 'aprovar_alteracao_parametro'),
-    pronto: false,
+    pronto: true,
   },
 ];
 

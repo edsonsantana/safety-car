@@ -110,3 +110,120 @@ export interface RevogacaoCriada {
   revogacaoId: string;
   codigo: string;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Parâmetros de negócio (etapa 8a): GET /central/parametros, /parametros/:chave/historico,
+// /parametro-alteracoes e /:id, e as escritas da 6c. O VALOR é sempre TEXTO decimal (como o
+// banco o devolve, valor::text), nos dois sentidos: nunca vira number no navegador.
+// ---------------------------------------------------------------------------------------------
+
+export const TIPOS_PARAMETRO = ['percentual', 'dias'] as const;
+/** percentual (em %, 20 = 20%; não pontos-base) ou dias (inteiro). */
+export type TipoParametro = (typeof TIPOS_PARAMETRO)[number];
+
+/** Caminho da mudança, pelo catálogo: comum é direto; sensível é pedido e aprovação. */
+export type CaminhoParametro = 'direto' | 'pedido';
+
+/** Item de GET /central/parametros. */
+export interface ParametroVigente {
+  chave: string;
+  descricao: string;
+  tipo: TipoParametro;
+  /** Texto decimal. */
+  minimo: string;
+  maximo: string;
+  sensivel: boolean;
+  caminho: CaminhoParametro;
+  /** Texto decimal; null se não há valor vigente ("a definir"). */
+  valor: string | null;
+  vigenteDesde: string | null;
+  /** Há pedido sem decisão? (o id do pedido só nas rotas de pedidos) */
+  pedidoEmAberto: boolean;
+}
+
+export const ORIGENS_VALOR = ['migracao', 'central_direta', 'central_aprovada'] as const;
+export type OrigemValor = (typeof ORIGENS_VALOR)[number];
+
+/** Versão do valor (GET /central/parametros/:chave/historico). */
+export interface VersaoParametro {
+  id: string;
+  valor: string;
+  origem: OrigemValor;
+  referenciaAlinhamento: string | null;
+  /** Texto livre: nunca em URL, storage, título ou aviso dinâmico. */
+  motivo: string;
+  alteradoPor: string | null;
+  aprovadoPor: string | null;
+  alteracaoId: string | null;
+  inicioVigencia: string;
+  fimVigencia: string | null;
+}
+
+export const SITUACOES_PEDIDO = ['solicitado', 'aprovado', 'rejeitado', 'cancelado'] as const;
+export type SituacaoPedido = (typeof SITUACOES_PEDIDO)[number];
+
+/** Pedido de alteração (GET /central/parametro-alteracoes). */
+export interface AlteracaoParametroResumo {
+  id: string;
+  chave: string;
+  valorNovo: string;
+  /** Valor vigente quando o pedido foi feito (informativo). */
+  valorNaCriacao: string | null;
+  situacao: SituacaoPedido;
+  solicitadoPor: string;
+  solicitadoEm: string;
+  decididoPor: string | null;
+  decididoEm: string | null;
+  inicioEfetivo: string | null;
+}
+
+/** GET /central/parametro-alteracoes/:id (com os motivos: texto livre). */
+export interface AlteracaoParametroDetalhe extends AlteracaoParametroResumo {
+  motivo: string;
+  referenciaAlinhamento: string | null;
+  motivoDecisao: string | null;
+}
+
+/** Filtro de GET /central/parametro-alteracoes. */
+export interface FiltroAlteracoesParametro extends Paginacao {
+  situacao?: SituacaoPedido;
+  chave?: string;
+  /** solicitado_em >= de (ISO 8601 com fuso). */
+  de?: string;
+  /** solicitado_em < ate (ISO 8601 com fuso). */
+  ate?: string;
+}
+
+/** Corpo da alteração direta e do pedido: o valor em texto decimal. */
+export interface NovoValorParametro {
+  valor: string;
+  motivo: string;
+  referenciaAlinhamento?: string;
+}
+
+/** 200 de PUT /central/parametros/:chave: o valor gravado e o anterior. */
+export interface TrocaDeValorParametro {
+  chave: string;
+  valor: string;
+  valorAnterior: string | null;
+  inicioVigencia: string;
+  valorId: string;
+}
+
+/** 201 de POST /central/parametro-alteracoes. */
+export interface PedidoParametroCriado {
+  id: string;
+  chave: string;
+  valorNovo: string;
+  valorNaCriacao: string | null;
+  situacao: 'solicitado';
+}
+
+/** 200 de POST /central/parametro-alteracoes/:id/aprovacao: o valor gravado. */
+export interface AprovacaoParametro extends TrocaDeValorParametro {
+  /** O id do pedido aprovado. */
+  id: string;
+}
+
+/** Encerramento de um pedido sem gravar valor (204). */
+export type EncerramentoPedido = 'rejeicao' | 'cancelamento';

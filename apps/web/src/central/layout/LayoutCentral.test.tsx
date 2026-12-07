@@ -45,7 +45,12 @@ describe('LayoutCentral', () => {
       'href',
       '/central/operadores',
     );
-    for (const rotulo of ['Reajustes', 'Primeira tarifa', 'Parâmetros']) {
+    // Parâmetros ganhou tela na etapa 8a.
+    expect(within(nav).getByRole('link', { name: 'Parâmetros' })).toHaveAttribute(
+      'href',
+      '/central/parametros',
+    );
+    for (const rotulo of ['Reajustes', 'Primeira tarifa']) {
       expect(within(nav).queryByRole('link', { name: new RegExp(rotulo) })).not.toBeInTheDocument();
     }
     const emBreve = screen.getByTestId('menu-em-breve-reajustes');
@@ -57,7 +62,7 @@ describe('LayoutCentral', () => {
   test.each([
     ['nenhuma', ['Painel', 'Minhas permissões']],
     ['conceder', ['Painel', 'Minhas permissões', 'Operadores']],
-    ['aprovarParametro', ['Painel', 'Minhas permissões', 'Parâmetrosem breve']],
+    ['aprovarParametro', ['Painel', 'Minhas permissões', 'Parâmetros']],
     ['analisarCadastros', ['Painel', 'Minhas permissões']],
   ] as [PerfilPermissao, string[]][])('perfil %s: itens %j', (perfil, esperados) => {
     abrir(perfil);

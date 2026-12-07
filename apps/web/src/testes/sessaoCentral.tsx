@@ -50,6 +50,14 @@ export function clienteCentralFalso(parcial: Partial<ClienteCentral> = {}): Clie
     definirStatusUsuario: vi.fn(naoUsado),
     usuariosSemOperador: vi.fn(naoUsado),
     cadastrarOperador: vi.fn(naoUsado),
+    parametros: vi.fn(naoUsado),
+    historicoParametro: vi.fn(naoUsado),
+    alteracoesParametro: vi.fn(naoUsado),
+    alteracaoParametro: vi.fn(naoUsado),
+    alterarParametro: vi.fn(naoUsado),
+    solicitarAlteracaoParametro: vi.fn(naoUsado),
+    aprovarAlteracaoParametro: vi.fn(naoUsado),
+    encerrarAlteracaoParametro: vi.fn(naoUsado),
     ...parcial,
   };
 }

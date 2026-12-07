@@ -1,17 +1,27 @@
 import {
+  type AlteracaoParametroDetalhe,
+  type AlteracaoParametroResumo,
+  type AprovacaoParametro,
   type ConcessaoCriada,
   type ConcessaoOperador,
   type Eu,
   type OperadorCadastrado,
   type OperadorDetalhe,
   type OperadorResumo,
+  ORIGENS_VALOR,
   type Pagina,
+  type ParametroVigente,
+  type PedidoParametroCriado,
   type PermissaoCatalogo,
   type PermissaoVigente,
   type RevogacaoCriada,
+  SITUACOES_PEDIDO,
   STATUS_USUARIO,
   type StatusUsuario,
+  TIPOS_PARAMETRO,
+  type TrocaDeValorParametro,
   type UsuarioSemOperador,
+  type VersaoParametro,
 } from './tipos.ts';
 
 /**
@@ -33,7 +43,7 @@ const ehInteiro = (valor: unknown, minimo: number): valor is number =>
 
 /** Instante ISO 8601 com fuso (como a API devolve: toISOString). */
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
-const ehInstante = (valor: unknown): valor is string =>
+export const ehInstante = (valor: unknown): valor is string =>
   ehTexto(valor) && ISO.test(valor) && !Number.isNaN(Date.parse(valor));
 const ehInstanteOuNulo = (valor: unknown): valor is string | null =>
   valor === null || ehInstante(valor);
@@ -240,4 +250,209 @@ export function revogacaoCriada(
     return undefined;
   }
   return { revogacaoId: valor.revogacaoId, codigo: codigoEnviado };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Parâmetros (etapa 8a). O valor é TEXTO decimal: um number no lugar (mesmo inteiro) invalida a
+// resposta, para que nada na tela passe por float.
+// ---------------------------------------------------------------------------------------------
+
+/** Texto decimal como o banco devolve (valor::text): sinal opcional, sem expoente. */
+const DECIMAL = /^-?\d{1,15}(\.\d{1,15})?$/;
+export const ehDecimal = (valor: unknown): valor is string => ehTexto(valor) && DECIMAL.test(valor);
+const ehDecimalOuNulo = (valor: unknown): valor is string | null =>
+  valor === null || ehDecimal(valor);
+
+/** Chave de parâmetro (o mesmo formato do CHECK da 0018). */
+const CHAVE = /^[a-z][a-z0-9_]{0,62}$/;
+export const ehChaveParametro = (valor: unknown): valor is string =>
+  ehTexto(valor) && CHAVE.test(valor);
+
+const umDe =
+  <T extends string>(lista: readonly T[]) =>
+  (valor: unknown): valor is T =>
+    ehTexto(valor) && (lista as readonly string[]).includes(valor);
+const ehTipoParametro = umDe(TIPOS_PARAMETRO);
+const ehOrigemValor = umDe(ORIGENS_VALOR);
+export const ehSituacaoPedido = umDe(SITUACOES_PEDIDO);
+
+export function parametroVigente(valor: unknown): ParametroVigente | undefined {
+  if (
+    !ehObjeto(valor) ||
+    !ehChaveParametro(valor.chave) ||
+    !ehTexto(valor.descricao) ||
+    !ehTipoParametro(valor.tipo) ||
+    !ehDecimal(valor.minimo) ||
+    !ehDecimal(valor.maximo) ||
+    !ehBooleano(valor.sensivel) ||
+    (valor.caminho !== 'direto' && valor.caminho !== 'pedido') ||
+    !ehDecimalOuNulo(valor.valor) ||
+    !ehInstanteOuNulo(valor.vigenteDesde) ||
+    !ehBooleano(valor.pedidoEmAberto)
+  ) {
+    return undefined;
+  }
+  // Coerência: o caminho vem do catálogo (sensível = pedido); valor e "desde" andam juntos.
+  if ((valor.caminho === 'pedido') !== valor.sensivel) return undefined;
+  if ((valor.valor === null) !== (valor.vigenteDesde === null)) return undefined;
+  return {
+    chave: valor.chave,
+    descricao: valor.descricao,
+    tipo: valor.tipo,
+    minimo: valor.minimo,
+    maximo: valor.maximo,
+    sensivel: valor.sensivel,
+    caminho: valor.caminho,
+    valor: valor.valor,
+    vigenteDesde: valor.vigenteDesde,
+    pedidoEmAberto: valor.pedidoEmAberto,
+  };
+}
+
+/** { itens } de GET /central/parametros; chaves repetidas invalidam a lista. */
+export function parametros(valor: unknown): ParametroVigente[] | undefined {
+  const itens = envelope(valor, parametroVigente);
+  if (itens === undefined) return undefined;
+  return new Set(itens.map((p) => p.chave)).size === itens.length ? itens : undefined;
+}
+
+export function versaoParametro(valor: unknown): VersaoParametro | undefined {
+  if (
+    !ehObjeto(valor) ||
+    !ehUuid(valor.id) ||
+    !ehDecimal(valor.valor) ||
+    !ehOrigemValor(valor.origem) ||
+    !ehTextoOuNulo(valor.referenciaAlinhamento) ||
+    !ehTexto(valor.motivo) ||
+    !ehUuidOuNulo(valor.alteradoPor) ||
+    !ehUuidOuNulo(valor.aprovadoPor) ||
+    !ehUuidOuNulo(valor.alteracaoId) ||
+    !ehInstante(valor.inicioVigencia) ||
+    !ehInstanteOuNulo(valor.fimVigencia)
+  ) {
+    return undefined;
+  }
+  return {
+    id: valor.id,
+    valor: valor.valor,
+    origem: valor.origem,
+    referenciaAlinhamento: valor.referenciaAlinhamento,
+    motivo: valor.motivo,
+    alteradoPor: valor.alteradoPor,
+    aprovadoPor: valor.aprovadoPor,
+    alteracaoId: valor.alteracaoId,
+    inicioVigencia: valor.inicioVigencia,
+    fimVigencia: valor.fimVigencia,
+  };
+}
+
+export function alteracaoParametroResumo(valor: unknown): AlteracaoParametroResumo | undefined {
+  if (
+    !ehObjeto(valor) ||
+    !ehUuid(valor.id) ||
+    !ehChaveParametro(valor.chave) ||
+    !ehDecimal(valor.valorNovo) ||
+    !ehDecimalOuNulo(valor.valorNaCriacao) ||
+    !ehSituacaoPedido(valor.situacao) ||
+    !ehUuid(valor.solicitadoPor) ||
+    !ehInstante(valor.solicitadoEm) ||
+    !ehUuidOuNulo(valor.decididoPor) ||
+    !ehInstanteOuNulo(valor.decididoEm) ||
+    !ehInstanteOuNulo(valor.inicioEfetivo)
+  ) {
+    return undefined;
+  }
+  // Coerência: só o pedido em aberto não tem decisão; só o aprovado tem início efetivo.
+  if ((valor.situacao === 'solicitado') !== (valor.decididoEm === null)) return undefined;
+  if (valor.situacao !== 'aprovado' && valor.inicioEfetivo !== null) return undefined;
+  return {
+    id: valor.id,
+    chave: valor.chave,
+    valorNovo: valor.valorNovo,
+    valorNaCriacao: valor.valorNaCriacao,
+    situacao: valor.situacao,
+    solicitadoPor: valor.solicitadoPor,
+    solicitadoEm: valor.solicitadoEm,
+    decididoPor: valor.decididoPor,
+    decididoEm: valor.decididoEm,
+    inicioEfetivo: valor.inicioEfetivo,
+  };
+}
+
+export function alteracaoParametroDetalhe(valor: unknown): AlteracaoParametroDetalhe | undefined {
+  const resumo = alteracaoParametroResumo(valor);
+  if (
+    resumo === undefined ||
+    !ehObjeto(valor) ||
+    !ehTexto(valor.motivo) ||
+    !ehTextoOuNulo(valor.referenciaAlinhamento) ||
+    !ehTextoOuNulo(valor.motivoDecisao)
+  ) {
+    return undefined;
+  }
+  return {
+    ...resumo,
+    motivo: valor.motivo,
+    referenciaAlinhamento: valor.referenciaAlinhamento,
+    motivoDecisao: valor.motivoDecisao,
+  };
+}
+
+/** 200 da alteração direta: a chave é EXATAMENTE a enviada. */
+export function trocaDeValorParametro(
+  valor: unknown,
+  chaveEnviada: string,
+): TrocaDeValorParametro | undefined {
+  if (
+    !ehObjeto(valor) ||
+    valor.chave !== chaveEnviada ||
+    !ehDecimal(valor.valor) ||
+    !ehDecimalOuNulo(valor.valorAnterior) ||
+    !ehInstante(valor.inicioVigencia) ||
+    !ehUuid(valor.valorId)
+  ) {
+    return undefined;
+  }
+  return {
+    chave: chaveEnviada,
+    valor: valor.valor,
+    valorAnterior: valor.valorAnterior,
+    inicioVigencia: valor.inicioVigencia,
+    valorId: valor.valorId,
+  };
+}
+
+/** 201 do pedido: a chave é a enviada e a situação é "solicitado". */
+export function pedidoParametroCriado(
+  valor: unknown,
+  chaveEnviada: string,
+): PedidoParametroCriado | undefined {
+  if (
+    !ehObjeto(valor) ||
+    !ehUuid(valor.id) ||
+    valor.chave !== chaveEnviada ||
+    !ehDecimal(valor.valorNovo) ||
+    !ehDecimalOuNulo(valor.valorNaCriacao) ||
+    valor.situacao !== 'solicitado'
+  ) {
+    return undefined;
+  }
+  return {
+    id: valor.id,
+    chave: chaveEnviada,
+    valorNovo: valor.valorNovo,
+    valorNaCriacao: valor.valorNaCriacao,
+    situacao: 'solicitado',
+  };
+}
+
+/** 200 da aprovação: o id é o do pedido enviado (sem diferença de caixa) e há o valor gravado. */
+export function aprovacaoParametro(
+  valor: unknown,
+  idEnviado: string,
+): AprovacaoParametro | undefined {
+  if (!ehObjeto(valor) || !ehUuid(valor.id) || !ehChaveParametro(valor.chave)) return undefined;
+  if (valor.id.toLowerCase() !== idEnviado.toLowerCase()) return undefined;
+  const troca = trocaDeValorParametro(valor, valor.chave);
+  return troca === undefined ? undefined : { ...troca, id: idEnviado.toLowerCase() };
 }

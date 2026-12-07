@@ -241,3 +241,63 @@ export function paginaSemOperadorFicticia(pagina: number, total: number, limite 
   );
   return { pagina, limite, total, itens };
 }
+
+// Parâmetros (etapa 8a). Os valores são TEXTO decimal, como a API devolve.
+
+/** Lista fictícia de GET /central/parametros: um sensível (com pedido aberto) e um comum. */
+export const PARAMETROS_FICTICIOS = {
+  itens: [
+    {
+      chave: 'alerta_documento_dias',
+      descricao: 'Descrição fictícia do alerta de documento.',
+      tipo: 'dias',
+      minimo: '1',
+      maximo: '180',
+      sensivel: false,
+      caminho: 'direto',
+      valor: '30',
+      vigenteDesde: '2026-11-23T12:00:00.000Z',
+      pedidoEmAberto: false,
+    },
+    {
+      chave: 'limite_variacao_reajuste',
+      descricao: 'Descrição fictícia do limite de variação.',
+      tipo: 'percentual',
+      minimo: '1.00',
+      maximo: '50.00',
+      sensivel: true,
+      caminho: 'pedido',
+      valor: '20.50',
+      vigenteDesde: '2026-11-23T12:00:00.000Z',
+      pedidoEmAberto: true,
+    },
+  ],
+} as const;
+
+/** Versão fictícia do valor (histórico). */
+export const VERSAO_PARAMETRO_FICTICIA = {
+  id: uuidFicticio(0x9a01),
+  valor: '30',
+  origem: 'migracao',
+  referenciaAlinhamento: 'Referência fictícia',
+  motivo: 'Motivo fictício da carga inicial',
+  alteradoPor: null,
+  aprovadoPor: null,
+  alteracaoId: null,
+  inicioVigencia: '2026-11-23T12:00:00.000Z',
+  fimVigencia: null,
+} as const;
+
+/** Pedido fictício de alteração, em aberto. */
+export const PEDIDO_PARAMETRO_FICTICIO = {
+  id: uuidFicticio(0x9b01),
+  chave: 'limite_variacao_reajuste',
+  valorNovo: '25',
+  valorNaCriacao: '20.50',
+  situacao: 'solicitado',
+  solicitadoPor: uuidFicticio(0xb012),
+  solicitadoEm: '2026-12-01T10:00:00.000Z',
+  decididoPor: null,
+  decididoEm: null,
+  inicioEfetivo: null,
+} as const;

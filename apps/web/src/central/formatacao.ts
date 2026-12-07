@@ -39,3 +39,30 @@ export function paginaDaUrl(valor: string | null): number | undefined {
   const numero = Number(valor);
   return numero >= 1 && numero <= PAGINA_MAXIMA ? numero : undefined;
 }
+
+/**
+ * Valor de parâmetro (TEXTO decimal, como a API devolve) para a tela, sem passar por number:
+ * zeros à direita das casas saem ("20.50" → "20,5"; "20.00" → "20"), a vírgula é a decimal e a
+ * unidade vem do tipo ("20,5%", "30 dias", "1 dia"). Texto fora do formato fica como veio.
+ */
+export function formatarValorParametro(valor: string, tipo: 'percentual' | 'dias'): string {
+  const partes = /^(-?)(\d+)(?:\.(\d+))?$/.exec(valor);
+  if (partes === null) return valor;
+  const [, sinal = '', inteiro = '', casas = ''] = partes;
+  const decimais = casas.replace(/0+$/, '');
+  const numero = `${sinal}${inteiro}${decimais === '' ? '' : `,${decimais}`}`;
+  if (tipo === 'percentual') return `${numero}%`;
+  return `${numero} ${numero === '1' || numero === '-1' ? 'dia' : 'dias'}`;
+}
+
+/**
+ * Nome curto dos parâmetros conhecidos (o catálogo do banco só tem chave e descrição longa).
+ * Chave nova, ainda sem nome aqui, aparece pela própria chave.
+ */
+const NOMES_PARAMETRO: Readonly<Record<string, string>> = {
+  limite_variacao_reajuste: 'Limite de variação do reajuste',
+  alerta_documento_dias: 'Alerta de vencimento de documento',
+};
+
+export const nomeDoParametro = (chave: string): string =>
+  Object.hasOwn(NOMES_PARAMETRO, chave) ? (NOMES_PARAMETRO[chave] ?? chave) : chave;

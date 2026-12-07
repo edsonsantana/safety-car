@@ -5,9 +5,12 @@ import {
   OPERADOR_FICTICIO,
   OPERADOR_RESUMO_FICTICIO,
   PAGINA_OPERADORES_FICTICIA,
+  PARAMETROS_FICTICIOS,
+  PEDIDO_PARAMETRO_FICTICIO,
   paginaSemOperadorFicticia,
   usuarioSemOperadorFicticio,
   uuidFicticio,
+  VERSAO_PARAMETRO_FICTICIA,
 } from '../../testes/central.ts';
 import * as guardas from './guardas.ts';
 
@@ -196,5 +199,136 @@ describe('usuários sem operador e cadastro (etapa 7b)', () => {
     ['nulo', null],
   ])('operadorCadastrado recusa: %s', (_nome, valor) => {
     expect(guardas.operadorCadastrado(valor, USUARIO.id)).toBeUndefined();
+  });
+});
+
+describe('parâmetros (etapa 8a)', () => {
+  const [COMUM, SENSIVEL] = PARAMETROS_FICTICIOS.itens;
+
+  test('lista: objeto novo, valor como TEXTO, sem campos extras', () => {
+    const lista = guardas.parametros({
+      itens: [{ ...COMUM, extra: 1 }, SENSIVEL],
+    });
+    expect(lista).toEqual(PARAMETROS_FICTICIOS.itens);
+    expect(typeof lista?.[1]?.valor).toBe('string');
+  });
+
+  test('sem valor vigente: valor e vigenteDesde nulos juntos', () => {
+    expect(guardas.parametroVigente({ ...COMUM, valor: null, vigenteDesde: null })?.valor).toBe(
+      null,
+    );
+  });
+
+  test.each([
+    ['valor como number (mesmo inteiro)', { ...COMUM, valor: 30 }],
+    ['mínimo como number', { ...COMUM, minimo: 1 }],
+    ['valor com expoente', { ...COMUM, valor: '1e2' }],
+    ['valor com vírgula', { ...COMUM, valor: '20,5' }],
+    ['tipo desconhecido', { ...COMUM, tipo: 'moeda' }],
+    ['caminho desconhecido', { ...COMUM, caminho: 'outro' }],
+    ['comum por pedido', { ...COMUM, caminho: 'pedido' }],
+    ['sensível direto', { ...SENSIVEL, caminho: 'direto' }],
+    ['valor sem "desde"', { ...COMUM, vigenteDesde: null }],
+    ['"desde" sem valor', { ...COMUM, valor: null }],
+    ['chave fora do formato', { ...COMUM, chave: '../x' }],
+    ['pedidoEmAberto não booleano', { ...COMUM, pedidoEmAberto: 'sim' }],
+  ])('parâmetro recusado: %s', (_nome, valor) => {
+    expect(guardas.parametroVigente(valor)).toBeUndefined();
+  });
+
+  test('chave repetida invalida a lista', () => {
+    expect(guardas.parametros({ itens: [COMUM, COMUM] })).toBeUndefined();
+  });
+
+  test('versão do histórico', () => {
+    expect(guardas.versaoParametro({ ...VERSAO_PARAMETRO_FICTICIA, extra: 1 })).toEqual(
+      VERSAO_PARAMETRO_FICTICIA,
+    );
+    for (const ruim of [
+      { ...VERSAO_PARAMETRO_FICTICIA, valor: 30 },
+      { ...VERSAO_PARAMETRO_FICTICIA, origem: 'app' },
+      { ...VERSAO_PARAMETRO_FICTICIA, motivo: null },
+      { ...VERSAO_PARAMETRO_FICTICIA, alteradoPor: 'x' },
+    ]) {
+      expect(guardas.versaoParametro(ruim)).toBeUndefined();
+    }
+  });
+
+  test('pedido: resumo e detalhe, com as coerências de situação', () => {
+    expect(guardas.alteracaoParametroResumo(PEDIDO_PARAMETRO_FICTICIO)).toEqual(
+      PEDIDO_PARAMETRO_FICTICIO,
+    );
+    const decidido = {
+      ...PEDIDO_PARAMETRO_FICTICIO,
+      situacao: 'aprovado',
+      decididoPor: uuidFicticio(0xb013),
+      decididoEm: '2026-12-01T11:00:00.000Z',
+      inicioEfetivo: '2026-12-01T11:00:00.000Z',
+    };
+    expect(guardas.alteracaoParametroResumo(decidido)?.situacao).toBe('aprovado');
+    const detalhe = {
+      ...decidido,
+      motivo: 'Motivo fictício do pedido',
+      referenciaAlinhamento: null,
+      motivoDecisao: 'Motivo fictício da decisão',
+    };
+    expect(guardas.alteracaoParametroDetalhe(detalhe)).toEqual(detalhe);
+    for (const ruim of [
+      { ...PEDIDO_PARAMETRO_FICTICIO, decididoEm: '2026-12-01T11:00:00.000Z' },
+      { ...decidido, decididoEm: null },
+      { ...decidido, situacao: 'rejeitado' },
+      { ...PEDIDO_PARAMETRO_FICTICIO, situacao: 'pendente' },
+      { ...PEDIDO_PARAMETRO_FICTICIO, valorNovo: 25 },
+    ]) {
+      expect(guardas.alteracaoParametroResumo(ruim)).toBeUndefined();
+    }
+    expect(guardas.alteracaoParametroDetalhe({ ...detalhe, motivo: undefined })).toBeUndefined();
+  });
+
+  const TROCA = {
+    chave: 'alerta_documento_dias',
+    valor: '45',
+    valorAnterior: '30',
+    inicioVigencia: '2026-12-01T12:00:00.000Z',
+    valorId: uuidFicticio(0x9a02),
+  };
+
+  test('troca de valor (200 da alteração direta): chave exatamente a enviada', () => {
+    expect(guardas.trocaDeValorParametro({ ...TROCA, extra: 1 }, 'alerta_documento_dias')).toEqual(
+      TROCA,
+    );
+    expect(guardas.trocaDeValorParametro(TROCA, 'limite_variacao_reajuste')).toBeUndefined();
+    expect(
+      guardas.trocaDeValorParametro({ ...TROCA, valor: 45 }, 'alerta_documento_dias'),
+    ).toBeUndefined();
+  });
+
+  test('pedido criado (201): chave enviada e situação "solicitado"', () => {
+    const criado = {
+      id: uuidFicticio(0x9b02),
+      chave: 'limite_variacao_reajuste',
+      valorNovo: '25',
+      valorNaCriacao: '20',
+      situacao: 'solicitado',
+    };
+    expect(guardas.pedidoParametroCriado(criado, 'limite_variacao_reajuste')).toEqual(criado);
+    expect(
+      guardas.pedidoParametroCriado(
+        { ...criado, situacao: 'aprovado' },
+        'limite_variacao_reajuste',
+      ),
+    ).toBeUndefined();
+    expect(guardas.pedidoParametroCriado(criado, 'alerta_documento_dias')).toBeUndefined();
+  });
+
+  test('aprovação (200 com corpo): o id é o do pedido enviado, com o valor gravado', () => {
+    const ID = uuidFicticio(0x9b01);
+    const aprovado = { ...TROCA, chave: 'limite_variacao_reajuste', id: ID.toUpperCase() };
+    expect(guardas.aprovacaoParametro(aprovado, ID)).toEqual({ ...aprovado, id: ID });
+    expect(
+      guardas.aprovacaoParametro({ ...aprovado, id: uuidFicticio(0x9b09) }, ID),
+    ).toBeUndefined();
+    expect(guardas.aprovacaoParametro({ ...aprovado, valorId: undefined }, ID)).toBeUndefined();
+    expect(guardas.aprovacaoParametro({ ...aprovado, chave: 'X' }, ID)).toBeUndefined();
   });
 });

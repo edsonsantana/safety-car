@@ -5,9 +5,12 @@ import {
   EU_FICTICIO,
   OPERADOR_FICTICIO,
   PAGINA_OPERADORES_FICTICIA,
+  PARAMETROS_FICTICIOS,
+  PEDIDO_PARAMETRO_FICTICIO,
   paginaSemOperadorFicticia,
   TOKEN_FICTICIO,
   uuidFicticio,
+  VERSAO_PARAMETRO_FICTICIA,
 } from '../../testes/central.ts';
 import { criarClienteCentral, type OpcoesClienteCentral } from './cliente.ts';
 import { mensagemDoErro } from './erros.ts';
@@ -681,5 +684,296 @@ describe('cadastrarOperador (★ POST /central/usuarios/:id/operador)', () => {
       erro: { status: null, codigo: 'nao_encontrado' },
     });
     expect(buscar).not.toHaveBeenCalled();
+  });
+});
+
+describe('parâmetros: leituras (etapa 8a)', () => {
+  test('GET /central/parametros: o valor chega como TEXTO', async () => {
+    const buscar = fetchFalso({ status: 200, corpo: PARAMETROS_FICTICIOS });
+    const r = await cliente(buscar).parametros();
+    expect(urlDe(buscar)).toBe('/api/central/parametros');
+    expect(r).toEqual({ ok: true, valor: PARAMETROS_FICTICIOS.itens });
+  });
+
+  test('valor como number na resposta (JSON 20.5): resposta_invalida', async () => {
+    const [comum, sensivel] = PARAMETROS_FICTICIOS.itens;
+    const corpo = `{"itens":[${JSON.stringify(comum)},${JSON.stringify({ ...sensivel, valor: 'X' }).replace('"X"', '20.5')}]}`;
+    const r = await cliente(fetchFalso({ status: 200, corpo })).parametros();
+    expect(r).toEqual({ ok: false, erro: { status: 200, codigo: 'resposta_invalida' } });
+  });
+
+  test('histórico: chave e paginação no caminho', async () => {
+    const pagina = { pagina: 1, limite: 20, total: 1, itens: [VERSAO_PARAMETRO_FICTICIA] };
+    const buscar = fetchFalso({ status: 200, corpo: pagina });
+    const r = await cliente(buscar).historicoParametro('alerta_documento_dias', {
+      pagina: 1,
+      limite: 20,
+    });
+    expect(urlDe(buscar)).toBe(
+      '/api/central/parametros/alerta_documento_dias/historico?pagina=1&limite=20',
+    );
+    expect(r).toEqual({ ok: true, valor: pagina });
+  });
+
+  test.each(['../eu', 'Chave', '', 'a/b'])(
+    'histórico com chave fora do formato (%j): sem chamar a API',
+    async (chave) => {
+      const buscar = fetchFalso({ status: 200, corpo: {} });
+      expect(await cliente(buscar).historicoParametro(chave, { pagina: 1, limite: 20 })).toEqual({
+        ok: false,
+        erro: { status: null, codigo: 'nao_encontrado' },
+      });
+      expect(buscar).not.toHaveBeenCalled();
+    },
+  );
+
+  test('pedidos: filtros na query, só os informados', async () => {
+    const pagina = { pagina: 2, limite: 10, total: 11, itens: [PEDIDO_PARAMETRO_FICTICIO] };
+    const buscar = fetchFalso({ status: 200, corpo: pagina });
+    const r = await cliente(buscar).alteracoesParametro({
+      pagina: 2,
+      limite: 10,
+      situacao: 'solicitado',
+      chave: 'limite_variacao_reajuste',
+      de: '2026-12-01T00:00:00.000Z',
+      ate: '2026-12-02T00:00:00.000Z',
+    });
+    expect(r).toEqual({ ok: true, valor: pagina });
+    const url = new URL(urlDe(buscar), 'http://teste.invalid');
+    expect(url.pathname).toBe('/api/central/parametro-alteracoes');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      pagina: '2',
+      limite: '10',
+      situacao: 'solicitado',
+      chave: 'limite_variacao_reajuste',
+      de: '2026-12-01T00:00:00.000Z',
+      ate: '2026-12-02T00:00:00.000Z',
+    });
+
+    const sem = fetchFalso({ status: 200, corpo: { ...pagina, pagina: 1, limite: 20 } });
+    await cliente(sem).alteracoesParametro({ pagina: 1, limite: 20 });
+    expect(urlDe(sem)).toBe('/api/central/parametro-alteracoes?pagina=1&limite=20');
+  });
+
+  test.each([
+    ['situação desconhecida', { situacao: 'pendente' }],
+    ['chave fora do formato', { chave: 'x&y=1' }],
+    ['de sem fuso', { de: '2026-12-01T00:00:00' }],
+    ['período invertido', { de: '2026-12-02T00:00:00Z', ate: '2026-12-01T00:00:00Z' }],
+    ['página fora da faixa', { pagina: 0 }],
+  ])('pedidos com %s: requisicao_invalida, sem chamar a API', async (_nome, extra) => {
+    const buscar = fetchFalso({ status: 200, corpo: {} });
+    const filtro = { pagina: 1, limite: 20, ...extra } as Parameters<
+      ReturnType<typeof cliente>['alteracoesParametro']
+    >[0];
+    expect(await cliente(buscar).alteracoesParametro(filtro)).toEqual({
+      ok: false,
+      erro: { status: null, codigo: 'requisicao_invalida' },
+    });
+    expect(buscar).not.toHaveBeenCalled();
+  });
+
+  test('detalhe do pedido: id em minúsculas; não UUID não chama a API', async () => {
+    const detalhe = {
+      ...PEDIDO_PARAMETRO_FICTICIO,
+      motivo: 'Motivo fictício do pedido',
+      referenciaAlinhamento: null,
+      motivoDecisao: null,
+    };
+    const buscar = fetchFalso({ status: 200, corpo: detalhe });
+    const r = await cliente(buscar).alteracaoParametro(detalhe.id.toUpperCase());
+    expect(urlDe(buscar)).toBe(`/api/central/parametro-alteracoes/${detalhe.id}`);
+    expect(r).toEqual({ ok: true, valor: detalhe });
+    const nada = fetchFalso({ status: 200, corpo: detalhe });
+    expect((await cliente(nada).alteracaoParametro('../parametros')).ok).toBe(false);
+    expect(nada).not.toHaveBeenCalled();
+  });
+});
+
+describe('parâmetros: escritas ★ (etapa 8a)', () => {
+  const MOTIVO = 'Motivo fictício de teste do parâmetro';
+  const ID = uuidFicticio(0x9b01);
+  const TROCA = {
+    chave: 'alerta_documento_dias',
+    valor: '45',
+    valorAnterior: '30',
+    inicioVigencia: '2026-12-01T12:00:00.000Z',
+    valorId: uuidFicticio(0x9a02),
+  };
+
+  test('alterar (comum): PUT, valor como TEXTO no JSON, 200 com o que foi gravado', async () => {
+    const buscar = fetchFalso({ status: 200, corpo: TROCA });
+    const r = await cliente(buscar).alterarParametro('alerta_documento_dias', {
+      valor: '45',
+      motivo: MOTIVO,
+    });
+    expect(r).toEqual({ ok: true, valor: TROCA });
+    expect(urlDe(buscar)).toBe('/api/central/parametros/alerta_documento_dias');
+    const init = initDe(buscar);
+    expect(init).toMatchObject({
+      method: 'PUT',
+      cache: 'no-store',
+      credentials: 'omit',
+      redirect: 'error',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN_FICTICIO}` },
+    });
+    // O texto JSON leva "45" entre aspas: nunca um number.
+    expect(init.body).toBe(JSON.stringify({ valor: '45', motivo: MOTIVO }));
+    expect(urlDe(buscar)).not.toContain('Motivo');
+  });
+
+  test('referência de alinhamento só vai quando informada', async () => {
+    const buscar = fetchFalso({ status: 200, corpo: TROCA });
+    await cliente(buscar).alterarParametro('alerta_documento_dias', {
+      valor: '45',
+      motivo: MOTIVO,
+      referenciaAlinhamento: 'Referência fictícia',
+    });
+    expect(JSON.parse(initDe(buscar).body as string)).toEqual({
+      valor: '45',
+      motivo: MOTIVO,
+      referenciaAlinhamento: 'Referência fictícia',
+    });
+  });
+
+  test.each([
+    ['201 (em vez de 200)', { status: 201, corpo: TROCA }],
+    ['204', { status: 204 }],
+    ['outra chave', { status: 200, corpo: { ...TROCA, chave: 'limite_variacao_reajuste' } }],
+    ['valor como number', { status: 200, corpo: { ...TROCA, valor: 45 } }],
+  ])('alterar: %s → resposta_invalida', async (_nome, resposta: Resposta) => {
+    const r = await cliente(fetchFalso(resposta)).alterarParametro('alerta_documento_dias', {
+      valor: '45',
+      motivo: MOTIVO,
+    });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.erro.codigo).toBe('resposta_invalida');
+  });
+
+  test.each(['45,5', '1e2', '', ' 45', '1234567890', '1.1234567', '0x10'])(
+    'valor fora do formato (%j): requisicao_invalida, sem chamar a API',
+    async (valor) => {
+      const buscar = fetchFalso({ status: 200, corpo: TROCA });
+      for (const r of [
+        await cliente(buscar).alterarParametro('alerta_documento_dias', { valor, motivo: MOTIVO }),
+        await cliente(buscar).solicitarAlteracaoParametro('limite_variacao_reajuste', {
+          valor,
+          motivo: MOTIVO,
+        }),
+      ]) {
+        expect(r).toEqual({ ok: false, erro: { status: null, codigo: 'requisicao_invalida' } });
+      }
+      expect(buscar).not.toHaveBeenCalled();
+    },
+  );
+
+  test('valor como number (por engano de tipo): recusado sem chamar a API', async () => {
+    const buscar = fetchFalso({ status: 200, corpo: TROCA });
+    const r = await cliente(buscar).alterarParametro('alerta_documento_dias', {
+      valor: 45 as unknown as string,
+      motivo: MOTIVO,
+    });
+    expect(r).toEqual({ ok: false, erro: { status: null, codigo: 'requisicao_invalida' } });
+    expect(buscar).not.toHaveBeenCalled();
+  });
+
+  test('pedir (sensível): POST com a chave no corpo; 201 "solicitado"', async () => {
+    const criado = {
+      id: ID,
+      chave: 'limite_variacao_reajuste',
+      valorNovo: '25',
+      valorNaCriacao: '20.50',
+      situacao: 'solicitado',
+    };
+    const buscar = fetchFalso({ status: 201, corpo: criado });
+    const r = await cliente(buscar).solicitarAlteracaoParametro('limite_variacao_reajuste', {
+      valor: '25',
+      motivo: MOTIVO,
+    });
+    expect(r).toEqual({ ok: true, valor: criado });
+    expect(urlDe(buscar)).toBe('/api/central/parametro-alteracoes');
+    expect(initDe(buscar).method).toBe('POST');
+    expect(initDe(buscar).body).toBe(
+      JSON.stringify({ chave: 'limite_variacao_reajuste', valor: '25', motivo: MOTIVO }),
+    );
+    expect(
+      (
+        await cliente(fetchFalso({ status: 200, corpo: criado })).solicitarAlteracaoParametro(
+          'limite_variacao_reajuste',
+          { valor: '25', motivo: MOTIVO },
+        )
+      ).ok,
+    ).toBe(false);
+  });
+
+  test('aprovar: 200 COM corpo (aceite próprio); 204 ou 201 é resposta inválida', async () => {
+    const aprovado = { ...TROCA, chave: 'limite_variacao_reajuste', id: ID };
+    const buscar = fetchFalso({ status: 200, corpo: aprovado });
+    const r = await cliente(buscar).aprovarAlteracaoParametro(ID.toUpperCase(), {
+      motivo: MOTIVO,
+    });
+    expect(r).toEqual({ ok: true, valor: aprovado });
+    expect(urlDe(buscar)).toBe(`/api/central/parametro-alteracoes/${ID}/aprovacao`);
+    expect(JSON.parse(initDe(buscar).body as string)).toEqual({ motivo: MOTIVO });
+    for (const resposta of [
+      { status: 204 },
+      { status: 201, corpo: aprovado },
+      { status: 200, corpo: { ...aprovado, id: uuidFicticio(0x9b09) } },
+      { status: 200, corpo: {} },
+    ] as Resposta[]) {
+      const outra = await cliente(fetchFalso(resposta)).aprovarAlteracaoParametro(ID, {
+        motivo: MOTIVO,
+      });
+      expect(outra.ok).toBe(false);
+      if (!outra.ok) expect(outra.erro.codigo).toBe('resposta_invalida');
+    }
+  });
+
+  test.each([
+    ['rejeicao', 'rejeicao'],
+    ['cancelamento', 'cancelamento'],
+  ] as const)('encerrar por %s: POST …/%s, só 204', async (como, segmento) => {
+    const buscar = fetchFalso({ status: 204 });
+    const r = await cliente(buscar).encerrarAlteracaoParametro(ID, como, { motivo: MOTIVO });
+    expect(r).toEqual({ ok: true, valor: undefined });
+    expect(urlDe(buscar)).toBe(`/api/central/parametro-alteracoes/${ID}/${segmento}`);
+    expect(JSON.parse(initDe(buscar).body as string)).toEqual({ motivo: MOTIVO });
+    const com200 = await cliente(fetchFalso({ status: 200, corpo: {} })).encerrarAlteracaoParametro(
+      ID,
+      como,
+      { motivo: MOTIVO },
+    );
+    expect(com200.ok).toBe(false);
+  });
+
+  test('encerrar com segmento desconhecido ou id que não é UUID: sem chamar a API', async () => {
+    const buscar = fetchFalso({ status: 204 });
+    expect(
+      await cliente(buscar).encerrarAlteracaoParametro(ID, 'aprovacao' as 'rejeicao', {
+        motivo: MOTIVO,
+      }),
+    ).toEqual({ ok: false, erro: { status: null, codigo: 'requisicao_invalida' } });
+    expect(
+      await cliente(buscar).encerrarAlteracaoParametro('x', 'rejeicao', { motivo: MOTIVO }),
+    ).toEqual({ ok: false, erro: { status: null, codigo: 'nao_encontrado' } });
+    expect(await cliente(buscar).alterarParametro('../eu', { valor: '1', motivo: MOTIVO })).toEqual(
+      { ok: false, erro: { status: null, codigo: 'nao_encontrado' } },
+    );
+    expect(buscar).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [409, 'pedido_em_aberto'],
+    [409, 'caminho_incorreto'],
+    [409, 'ja_decidido'],
+    [422, 'valor_fora_da_faixa'],
+    [422, 'nada_a_alterar'],
+    [403, 'acao_sobre_si_mesmo'],
+    [401, 'otp_recente_exigido'],
+  ])('%i %s: status e código; a mensagem da API não chega', async (status, codigo) => {
+    const r = await cliente(
+      fetchFalso({ status, corpo: corpoErroFicticio(codigo, 'TEXTO-DA-API') }),
+    ).solicitarAlteracaoParametro('limite_variacao_reajuste', { valor: '25', motivo: MOTIVO });
+    expect(r).toEqual({ ok: false, erro: { status, codigo } });
   });
 });

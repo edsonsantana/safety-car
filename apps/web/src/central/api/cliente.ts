@@ -3,18 +3,28 @@ import { CODIGOS_LOCAIS, type ErroCentral } from './erros.ts';
 import * as guardas from './guardas.ts';
 import { STATUS_ALTERAVEIS } from './tipos.ts';
 import type {
+  AlteracaoParametroDetalhe,
+  AlteracaoParametroResumo,
+  AprovacaoParametro,
   ConcessaoCriada,
+  EncerramentoPedido,
   Eu,
   OperadorCadastrado,
   OperadorDetalhe,
   OperadorResumo,
   Pagina,
   Paginacao,
+  ParametroVigente,
+  PedidoParametroCriado,
   PermissaoCatalogo,
   PermissaoVigente,
   RevogacaoCriada,
+  FiltroAlteracoesParametro,
+  NovoValorParametro,
   StatusAlteravel,
+  TrocaDeValorParametro,
   UsuarioSemOperador,
+  VersaoParametro,
 } from './tipos.ts';
 
 export type Resultado<T> = { ok: true; valor: T } | { ok: false; erro: ErroCentral };
@@ -104,6 +114,61 @@ export interface ClienteCentral {
     pedido: { motivo: string },
     sinal?: AbortSignal,
   ) => Promise<Resultado<OperadorCadastrado>>;
+
+  // Parâmetros (etapa 8a). O valor vai e volta como TEXTO decimal, nunca number.
+  /**
+   * GET /central/parametros: catálogo ativo com o valor de agora. A API aceita também quem pede
+   * ou aprova reajuste, mas a tela "Parâmetros" só aparece para administrar_parametros ou
+   * aprovar_alteracao_parametro (menu.ts).
+   */
+  parametros: (sinal?: AbortSignal) => Promise<Resultado<ParametroVigente[]>>;
+  /** GET /central/parametros/:chave/historico (versões do valor, com o motivo). */
+  historicoParametro: (
+    chave: string,
+    paginacao: Paginacao,
+    sinal?: AbortSignal,
+  ) => Promise<Resultado<Pagina<VersaoParametro>>>;
+  /** GET /central/parametro-alteracoes (pedidos, do mais recente para o mais antigo). */
+  alteracoesParametro: (
+    filtro: FiltroAlteracoesParametro,
+    sinal?: AbortSignal,
+  ) => Promise<Resultado<Pagina<AlteracaoParametroResumo>>>;
+  /** GET /central/parametro-alteracoes/:id (com os motivos). */
+  alteracaoParametro: (
+    id: string,
+    sinal?: AbortSignal,
+  ) => Promise<Resultado<AlteracaoParametroDetalhe>>;
+  /** ★ PUT /central/parametros/:chave → 200 com o valor gravado (parâmetro COMUM). */
+  alterarParametro: (
+    chave: string,
+    pedido: NovoValorParametro,
+    sinal?: AbortSignal,
+  ) => Promise<Resultado<TrocaDeValorParametro>>;
+  /** ★ POST /central/parametro-alteracoes → 201 (parâmetro SENSÍVEL: pedido). */
+  solicitarAlteracaoParametro: (
+    chave: string,
+    pedido: NovoValorParametro,
+    sinal?: AbortSignal,
+  ) => Promise<Resultado<PedidoParametroCriado>>;
+  /**
+   * ★ POST /central/parametro-alteracoes/:id/aprovacao {motivo} → 200 COM corpo (o valor
+   * gravado). Exige aprovar_alteracao_parametro; quem pediu nunca aprova (SC017).
+   */
+  aprovarAlteracaoParametro: (
+    id: string,
+    pedido: { motivo: string },
+    sinal?: AbortSignal,
+  ) => Promise<Resultado<AprovacaoParametro>>;
+  /**
+   * ★ POST /central/parametro-alteracoes/:id/rejeicao (aprovar_alteracao_parametro) ou
+   * /cancelamento (administrar_parametros) {motivo} → 204, sem corpo.
+   */
+  encerrarAlteracaoParametro: (
+    id: string,
+    como: EncerramentoPedido,
+    pedido: { motivo: string },
+    sinal?: AbortSignal,
+  ) => Promise<Resultado<undefined>>;
 }
 
 const TEMPO_LIMITE_PADRAO_MS = 10_000;
@@ -116,6 +181,10 @@ const ESPERA_MAXIMA_S = 3600;
 /** Os mesmos limites da API (docs/DESENVOLVIMENTO.md, "Leituras"). */
 const PAGINA_MAXIMA = 10_000;
 const LIMITE_MAXIMO = 100;
+/** Segmentos do encerramento de um pedido de parâmetro. */
+const ENCERRAMENTOS: readonly EncerramentoPedido[] = ['rejeicao', 'cancelamento'];
+/** Valor de parâmetro aceito pela API nas escritas (texto: até 9 dígitos e 6 casas). */
+const VALOR_PARAMETRO = /^-?\d{1,9}(\.\d{1,6})?$/;
 
 const falha = (erro: ErroCentral): { ok: false; erro: ErroCentral } => ({ ok: false, erro });
 const local = (codigo: string, status: number | null = null) => falha({ status, codigo });
@@ -289,11 +358,16 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
     { pagina, limite }: Paginacao,
     guarda: (item: unknown) => T | undefined,
     sinal: AbortSignal | undefined,
+    filtros: Record<string, string> = {},
   ): Promise<Resultado<Pagina<T>>> {
     if (!paginacaoValida({ pagina, limite })) {
       return Promise.resolve(local('requisicao_invalida'));
     }
-    const consulta = new URLSearchParams({ pagina: String(pagina), limite: String(limite) });
+    const consulta = new URLSearchParams({
+      pagina: String(pagina),
+      limite: String(limite),
+      ...filtros,
+    });
     return ler(
       `${caminho}?${consulta.toString()}`,
       (corpo) => {
@@ -312,6 +386,29 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
       const valor = guarda(json.corpo);
       return valor === undefined ? undefined : { valor };
     };
+
+  /** O 200 com o corpo conferido pela guarda (escritas que devolvem o que gravaram). */
+  const comCorpo =
+    <T>(guarda: (corpo: unknown) => T | undefined) =>
+    (resposta: Response, json: Json): { valor: T } | undefined => {
+      if (resposta.status !== 200 || !json.ok) return undefined;
+      const valor = guarda(json.corpo);
+      return valor === undefined ? undefined : { valor };
+    };
+
+  /** Corpo do novo valor: só texto decimal no formato da API; a referência só se veio. */
+  function corpoDoValor({
+    valor,
+    motivo,
+    referenciaAlinhamento,
+  }: NovoValorParametro): Record<string, unknown> | undefined {
+    if (typeof valor !== 'string' || !VALOR_PARAMETRO.test(valor)) return undefined;
+    return {
+      valor,
+      motivo,
+      ...(referenciaAlinhamento === undefined ? {} : { referenciaAlinhamento }),
+    };
+  }
 
   /** Só o 204 vale (sem corpo); 200 ou 201 é resposta inválida. */
   const semConteudo = (resposta: Response): { valor: undefined } | undefined =>
@@ -387,6 +484,104 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
         `/usuarios/${id.toLowerCase()}/operador`,
         { motivo },
         criado((corpo) => guardas.operadorCadastrado(corpo, id)),
+        sinal,
+      );
+    },
+
+    parametros: (sinal) => ler('/parametros', guardas.parametros, sinal),
+
+    historicoParametro(chave, paginacao, sinal) {
+      // Só chave no formato do catálogo vai para o caminho.
+      if (!guardas.ehChaveParametro(chave)) return Promise.resolve(local('nao_encontrado'));
+      return lerPagina(`/parametros/${chave}/historico`, paginacao, guardas.versaoParametro, sinal);
+    },
+
+    alteracoesParametro({ pagina, limite, situacao, chave, de, ate }, sinal) {
+      const filtros: Record<string, string> = {};
+      if (situacao !== undefined) {
+        if (!guardas.ehSituacaoPedido(situacao)) {
+          return Promise.resolve(local('requisicao_invalida'));
+        }
+        filtros.situacao = situacao;
+      }
+      if (chave !== undefined) {
+        if (!guardas.ehChaveParametro(chave)) return Promise.resolve(local('requisicao_invalida'));
+        filtros.chave = chave;
+      }
+      for (const [nome, instante] of [
+        ['de', de],
+        ['ate', ate],
+      ] as const) {
+        if (instante === undefined) continue;
+        if (!guardas.ehInstante(instante)) return Promise.resolve(local('requisicao_invalida'));
+        filtros[nome] = instante;
+      }
+      if (de !== undefined && ate !== undefined && Date.parse(de) >= Date.parse(ate)) {
+        return Promise.resolve(local('requisicao_invalida'));
+      }
+      return lerPagina(
+        '/parametro-alteracoes',
+        { pagina, limite },
+        guardas.alteracaoParametroResumo,
+        sinal,
+        filtros,
+      );
+    },
+
+    alteracaoParametro(id, sinal) {
+      if (!guardas.ehUuid(id)) return Promise.resolve(local('nao_encontrado'));
+      return ler(
+        `/parametro-alteracoes/${id.toLowerCase()}`,
+        guardas.alteracaoParametroDetalhe,
+        sinal,
+      );
+    },
+
+    alterarParametro(chave, pedido, sinal) {
+      if (!guardas.ehChaveParametro(chave)) return Promise.resolve(local('nao_encontrado'));
+      const corpo = corpoDoValor(pedido);
+      if (corpo === undefined) return Promise.resolve(local('requisicao_invalida'));
+      return escrever(
+        `/parametros/${chave}`,
+        corpo,
+        comCorpo((json) => guardas.trocaDeValorParametro(json, chave)),
+        sinal,
+        'PUT',
+      );
+    },
+
+    solicitarAlteracaoParametro(chave, pedido, sinal) {
+      if (!guardas.ehChaveParametro(chave)) return Promise.resolve(local('requisicao_invalida'));
+      const corpo = corpoDoValor(pedido);
+      if (corpo === undefined) return Promise.resolve(local('requisicao_invalida'));
+      return escrever(
+        '/parametro-alteracoes',
+        { chave, ...corpo },
+        criado((json) => guardas.pedidoParametroCriado(json, chave)),
+        sinal,
+      );
+    },
+
+    aprovarAlteracaoParametro(id, { motivo }, sinal) {
+      if (!guardas.ehUuid(id)) return Promise.resolve(local('nao_encontrado'));
+      return escrever(
+        `/parametro-alteracoes/${id.toLowerCase()}/aprovacao`,
+        { motivo },
+        comCorpo((json) => guardas.aprovacaoParametro(json, id)),
+        sinal,
+      );
+    },
+
+    encerrarAlteracaoParametro(id, como, { motivo }, sinal) {
+      if (!guardas.ehUuid(id)) return Promise.resolve(local('nao_encontrado'));
+      // Só os dois segmentos conhecidos vão para o caminho (defesa além do tipo).
+      if (!(ENCERRAMENTOS as readonly string[]).includes(como)) {
+        return Promise.resolve(local('requisicao_invalida'));
+      }
+      return escrever(
+        `/parametro-alteracoes/${id.toLowerCase()}/${como}`,
+        { motivo },
+        semConteudo,
         sinal,
       );
     },

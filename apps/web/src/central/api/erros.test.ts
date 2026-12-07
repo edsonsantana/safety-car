@@ -119,3 +119,35 @@ describe('mensagemDaAcao: status da conta e cadastro (etapa 7b)', () => {
     expect(CODIGOS_DESATUALIZADO).toContain('ja_e_operador');
   });
 });
+
+describe('mensagemDaAcao: parâmetros (etapa 8a)', () => {
+  test.each([
+    ['alterar_parametro', 422, 'nada_a_alterar', /igual ao vigente/],
+    ['alterar_parametro', 422, 'valor_fora_da_faixa', /fora da faixa/],
+    ['alterar_parametro', 409, 'caminho_incorreto', /sensível: a mudança é por pedido/],
+    ['pedir_parametro', 409, 'caminho_incorreto', /comum: a mudança é direta/],
+    ['pedir_parametro', 409, 'pedido_em_aberto', /pedido em aberto para este parâmetro/],
+    ['aprovar_parametro', 409, 'ja_decidido', /já foi decidido/],
+    ['aprovar_parametro', 403, 'acao_sobre_si_mesmo', /não pode decidir o próprio pedido/],
+    ['aprovar_parametro', 422, 'nada_a_alterar', /já é o vigente: rejeite/],
+    ['rejeitar_parametro', 403, 'acao_sobre_si_mesmo', /não pode decidir o próprio pedido/],
+    ['cancelar_parametro', 404, 'nao_encontrado', /Pedido não encontrado/],
+  ] as const)('%s + %i %s: texto próprio', (acao, status, codigo, esperado) => {
+    expect(mensagemDaAcao(acao, { status, codigo })).toMatch(esperado);
+  });
+
+  test('o 403 uniforme e o 429 não mudam nas ações de parâmetro', () => {
+    expect(mensagemDaAcao('aprovar_parametro', { status: 403, codigo: 'acesso_negado' })).toBe(
+      MENSAGEM_ACESSO_NEGADO,
+    );
+    expect(mensagemDaAcao('pedir_parametro', { status: 429, codigo: 'pedido_em_aberto' })).toMatch(
+      /^Muitas tentativas/,
+    );
+  });
+
+  test('pedido decidido ou em aberto conta como tela desatualizada', () => {
+    expect(CODIGOS_DESATUALIZADO).toEqual(
+      expect.arrayContaining(['ja_decidido', 'pedido_em_aberto']),
+    );
+  });
+});

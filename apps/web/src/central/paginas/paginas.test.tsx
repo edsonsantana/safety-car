@@ -220,11 +220,7 @@ describe('PainelCentral', () => {
   test.each([
     ['nenhuma', 'Você ainda não tem permissões na Central.', []],
     ['conceder', 'Você tem 1 permissão.', []],
-    [
-      'todas',
-      'Você tem 6 permissões.',
-      ['Reajustes (em breve)', 'Primeira tarifa (em breve)', 'Parâmetros (em breve)'],
-    ],
+    ['todas', 'Você tem 6 permissões.', ['Reajustes (em breve)', 'Primeira tarifa (em breve)']],
   ] as [PerfilPermissao, string, string[]][])(
     'perfil %s: contagem e atalhos pelo mesmo mapa do menu',
     (perfil, contagem, emBreve) => {
@@ -287,8 +283,7 @@ describe('guarda (ExigePermissao) e "Em breve"', () => {
   test.each([
     ['solicitarReajuste', '/central/reajustes', 'Reajustes'],
     ['aprovarReajuste', '/central/definicoes', 'Primeira tarifa'],
-    ['administrarParametros', '/central/parametros', 'Parâmetros'],
-    ['aprovarParametro', '/central/parametros', 'Parâmetros'],
+    // Parâmetros ganhou tela na 8a: a guarda dela está em Parametros.test.tsx.
   ] as [PerfilPermissao, string, string][])(
     'com a permissão (%s), %s mostra "Em breve", sem chamar a API',
     (perfil, caminho, titulo) => {
@@ -303,9 +298,7 @@ describe('guarda (ExigePermissao) e "Em breve"', () => {
     ['nenhuma', '/central/reajustes'],
     ['conceder', '/central/reajustes'],
     ['conceder', '/central/definicoes'],
-    ['solicitarReajuste', '/central/parametros'],
-    ['aprovarReajuste', '/central/parametros'],
-    ['analisarCadastros', '/central/parametros'],
+    ['administrarParametros', '/central/reajustes'],
   ] as [PerfilPermissao, string][])(
     'sem a permissão (%s), %s mostra o "Acesso restrito" uniforme',
     async (perfil, caminho) => {
@@ -324,14 +317,12 @@ describe('guarda (ExigePermissao) e "Em breve"', () => {
   );
 
   test('o "Acesso restrito" é o mesmo texto em todas as rotas', () => {
-    const textos = ['/central/definicoes', '/central/reajustes', '/central/parametros'].map(
-      (caminho) => {
-        const { unmount } = abrirRota('nenhuma', caminho);
-        const texto = document.body.textContent;
-        unmount();
-        return texto;
-      },
-    );
+    const textos = ['/central/definicoes', '/central/reajustes'].map((caminho) => {
+      const { unmount } = abrirRota('nenhuma', caminho);
+      const texto = document.body.textContent;
+      unmount();
+      return texto;
+    });
     expect(new Set(textos).size).toBe(1);
   });
 });

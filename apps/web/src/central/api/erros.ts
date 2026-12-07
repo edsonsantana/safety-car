@@ -84,10 +84,29 @@ const MENSAGENS: Readonly<Record<string, string>> = {
     'O código foi confirmado com outra conta. Por segurança, a sessão foi encerrada e nada foi enviado. Saia e entre de novo com a sua conta.',
 };
 
-/** Escritas de operadores com textos próprios para alguns códigos (etapas 7a e 7b). */
-export type AcaoOperador = 'conceder' | 'revogar' | 'desativar' | 'ativar' | 'status' | 'cadastrar';
+/**
+ * Escritas da Central com textos próprios para alguns códigos: operadores (etapas 7a e 7b) e
+ * parâmetros (etapa 8). O nome do tipo ficou da 7a.
+ */
+export type AcaoOperador =
+  | 'conceder'
+  | 'revogar'
+  | 'desativar'
+  | 'ativar'
+  | 'status'
+  | 'cadastrar'
+  | 'alterar_parametro'
+  | 'pedir_parametro'
+  | 'aprovar_parametro'
+  | 'rejeitar_parametro'
+  | 'cancelar_parametro';
 
 const ULTIMO_TITULAR_ANTES = 'Conceda "Administrar permissões" a outro operador antes.';
+const VALOR_IGUAL = 'O valor informado é igual ao vigente: não há nada a alterar.';
+const FORA_DA_FAIXA = 'Valor fora da faixa ou do tipo do parâmetro. Confira o mínimo e o máximo.';
+const PEDIDO_DECIDIDO = 'Este pedido já foi decidido ou cancelado.';
+const PEDIDO_NAO_ENCONTRADO = 'Pedido não encontrado.';
+const DECIDIR_PROPRIO = 'Você não pode decidir o próprio pedido: outra pessoa precisa decidir.';
 
 /**
  * Textos por ação, só para os códigos em que a ação muda o sentido (os demais, inclusive o 403
@@ -121,6 +140,36 @@ const MENSAGENS_DA_ACAO: Readonly<Record<AcaoOperador, Readonly<Record<string, s
     nao_encontrado: 'Usuário não encontrado ou fora da Central.',
     acao_sobre_si_mesmo: 'Você não pode cadastrar a si mesmo como operador.',
   },
+  alterar_parametro: {
+    nada_a_alterar: VALOR_IGUAL,
+    valor_fora_da_faixa: FORA_DA_FAIXA,
+    caminho_incorreto:
+      'Este parâmetro é sensível: a mudança é por pedido e aprovação de outra pessoa.',
+    nao_encontrado: 'Parâmetro não encontrado.',
+  },
+  pedir_parametro: {
+    nada_a_alterar: VALOR_IGUAL,
+    valor_fora_da_faixa: FORA_DA_FAIXA,
+    caminho_incorreto: 'Este parâmetro é comum: a mudança é direta, sem pedido.',
+    pedido_em_aberto: 'Já existe um pedido em aberto para este parâmetro.',
+    nao_encontrado: 'Parâmetro não encontrado.',
+  },
+  aprovar_parametro: {
+    ja_decidido: PEDIDO_DECIDIDO,
+    acao_sobre_si_mesmo: DECIDIR_PROPRIO,
+    nada_a_alterar: 'O valor pedido já é o vigente: rejeite o pedido.',
+    valor_fora_da_faixa: FORA_DA_FAIXA,
+    nao_encontrado: PEDIDO_NAO_ENCONTRADO,
+  },
+  rejeitar_parametro: {
+    ja_decidido: PEDIDO_DECIDIDO,
+    acao_sobre_si_mesmo: DECIDIR_PROPRIO,
+    nao_encontrado: PEDIDO_NAO_ENCONTRADO,
+  },
+  cancelar_parametro: {
+    ja_decidido: PEDIDO_DECIDIDO,
+    nao_encontrado: PEDIDO_NAO_ENCONTRADO,
+  },
 };
 
 /**
@@ -132,6 +181,9 @@ export const CODIGOS_DESATUALIZADO: readonly string[] = [
   'situacao_ja_aplicada',
   'operador_inativo',
   'ja_e_operador',
+  // Parâmetros (8a): outra pessoa decidiu o pedido, ou abriu um para o mesmo parâmetro.
+  'ja_decidido',
+  'pedido_em_aberto',
 ];
 
 /** Texto de um erro numa escrita de operador: o da ação, se houver, senão o do catálogo. */
