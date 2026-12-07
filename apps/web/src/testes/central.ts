@@ -1,6 +1,6 @@
 // Respostas fictícias da API da Central, no formato das rotas (apps/api/src/central/rotas).
 // Só dados inventados: e-mails @exemplo.invalid e UUIDs 00000000-…; nenhum token real.
-import type { OperadorDetalhe, OperadorResumo } from '../central/api/tipos.ts';
+import type { OperadorDetalhe, OperadorResumo, UsuarioSemOperador } from '../central/api/tipos.ts';
 
 export const uuidFicticio = (n: number) =>
   `00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
@@ -219,3 +219,25 @@ export const OPERADOR_COM_HISTORICO_FICTICIO = {
     },
   ],
 } satisfies OperadorDetalhe;
+
+/**
+ * Usuário da Central sem operador, fictício (n = 1, 2, …): e-mail sem-operador-NN@exemplo.invalid,
+ * UUID 00000000-…e2NN (etapa 7b). O 3 é pendente; o 4 está suspenso.
+ */
+export function usuarioSemOperadorFicticio(n: number): UsuarioSemOperador {
+  return {
+    id: uuidFicticio(0xe200 + n),
+    email: `sem-operador-${String(n).padStart(2, '0')}@exemplo.invalid`,
+    status: n === 3 ? 'pendente' : n === 4 ? 'suspenso' : 'ativo',
+    criadoEm: new Date(Date.UTC(2026, 10, 20, 10, n)).toISOString(),
+  };
+}
+
+/** Página fictícia de GET /central/usuarios/sem-operador. */
+export function paginaSemOperadorFicticia(pagina: number, total: number, limite = 20) {
+  const inicio = (pagina - 1) * limite;
+  const itens = Array.from({ length: Math.max(0, Math.min(limite, total - inicio)) }, (_, i) =>
+    usuarioSemOperadorFicticio(inicio + i + 1),
+  );
+  return { pagina, limite, total, itens };
+}

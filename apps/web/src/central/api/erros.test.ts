@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'vitest';
-import { CODIGOS_LOCAIS, MENSAGEM_ACESSO_NEGADO, mensagemDaAcao, mensagemDoErro } from './erros.ts';
+import {
+  CODIGOS_DESATUALIZADO,
+  CODIGOS_LOCAIS,
+  MENSAGEM_ACESSO_NEGADO,
+  mensagemDaAcao,
+  mensagemDoErro,
+} from './erros.ts';
 
 describe('mensagemDoErro', () => {
   test('todo 403 de acesso tem o mesmo texto, qualquer que seja o código', () => {
@@ -95,5 +101,21 @@ describe('mensagemDaAcao (textos por escrita de operador, etapa 7a)', () => {
     expect(mensagemDaAcao('revogar', { status: 409, codigo: 'constructor' })).toBe(
       mensagemDoErro({ status: 409, codigo: 'constructor' }),
     );
+  });
+});
+
+describe('mensagemDaAcao: status da conta e cadastro (etapa 7b)', () => {
+  test.each([
+    ['status', 409, 'ultimo_titular', /Não é possível suspender nem bloquear esta conta: .*única/],
+    ['status', 409, 'situacao_ja_aplicada', /já estava nesse status/],
+    ['status', 403, 'acao_sobre_si_mesmo', /não pode alterar o status da própria conta/],
+    ['cadastrar', 409, 'ja_e_operador', /já é operador: outra pessoa a cadastrou antes/],
+    ['cadastrar', 404, 'nao_encontrado', /Usuário não encontrado ou fora da Central/],
+  ] as const)('%s + %i %s: texto próprio', (acao, status, codigo, esperado) => {
+    expect(mensagemDaAcao(acao, { status, codigo })).toMatch(esperado);
+  });
+
+  test('ja_e_operador conta como tela desatualizada (a lista é recarregada)', () => {
+    expect(CODIGOS_DESATUALIZADO).toContain('ja_e_operador');
   });
 });

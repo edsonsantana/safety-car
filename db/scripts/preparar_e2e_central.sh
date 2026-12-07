@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Banco DESCARTÁVEL para validar à mão, de ponta a ponta, as escritas da Central (etapa 6:
-# "Conceder permissão"; etapa 7a: revogar, desativar e ativar) SEM mexer no banco real nem no
-# seu operador real. A validação manual dessas escritas é SEMPRE aqui, nunca no banco real.
+# "Conceder permissão"; etapa 7a: revogar, desativar e ativar; etapa 7b: status da conta e
+# cadastrar operador) SEM mexer no banco real nem no seu operador real. A validação manual
+# dessas escritas é SEMPRE aqui, nunca no banco real.
 #
 #   SAFETYCAR_E2E_SUB=<ID do SEU usuário no Keycloak deste ambiente> \
 #     bash db/scripts/preparar_e2e_central.sh [--banco safetycar_e2e] [--simular]
@@ -25,6 +26,12 @@
 #        - alvo-situacao: ativo, sem permissões (desativar e ativar);
 #        - alvo-inativo: desativado, com analisar_cadastros e aprovar_reajuste_taxa (sensível)
 #          vigentes (ativar: as que voltam a valer; conceder: "operador inativo");
+#        - alvo-status: conta ativa, operador ativo, com analisar_cadastros e
+#          aprovar_reajuste_taxa (sensível) (status: suspender, bloquear e desbloquear, com as
+#          permissões que deixam de valer e as que voltam);
+#        - dois usuários da Central SEM operador (cadastrar operador): sem-operador-1 (conta
+#          ativa) e sem-operador-2 (conta suspensa: a revisão avisa que ele só acessa quando ela
+#          estiver ativa);
 #   6. mostra como subir a API neste banco (API_DB_NOME, só no processo; o .env não muda);
 #   7. espera o fim do teste e apaga o banco quando você DIGITAR o nome de novo (Enter vazio
 #      mantém; apague depois com --apagar). Se algo falhar no meio, o banco criado é apagado.
@@ -124,7 +131,10 @@ echo "   - cria o banco e aplica as migrações (o safetycar não é tocado);"
 echo "   - administrador: usuário central fictício (admin-e2e@exemplo.invalid) com o SEU sub"
 echo "     (da variável SAFETYCAR_E2E_SUB, não mostrado) e a concessão inicial de conceder_permissao;"
 echo "   - operadores fictícios, sem login (@exemplo.invalid): operador-alvo (conceder),"
-echo "     alvo-revogar (3 permissões), alvo-situacao (desativar/ativar) e alvo-inativo."
+echo "     alvo-revogar (3 permissões), alvo-situacao (desativar/ativar), alvo-inativo e"
+echo "     alvo-status (status da conta);"
+echo "   - usuários da Central fictícios SEM operador: sem-operador-1 (ativo) e sem-operador-2"
+echo "     (suspenso), para cadastrar operador."
 if [[ "$SIMULAR" == "1" ]]; then
   echo "== Simulação: nada foi criado."
   exit 0
@@ -162,6 +172,9 @@ exec_db -e SAFETYCAR_E2E_SUB -- psql -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse
 \set revogar '00000000-0000-4000-8000-0000000e2e03'
 \set situacao '00000000-0000-4000-8000-0000000e2e04'
 \set inativo '00000000-0000-4000-8000-0000000e2e05'
+\set status_alvo '00000000-0000-4000-8000-0000000e2e06'
+\set sem_op_1 '00000000-0000-4000-8000-0000000e2e07'
+\set sem_op_2 '00000000-0000-4000-8000-0000000e2e08'
 BEGIN;
 INSERT INTO usuario (id, keycloak_sub, email, perfil, status)
 VALUES (:'admin', :'sub', 'admin-e2e@exemplo.invalid', 'central', 'ativo');
@@ -170,20 +183,31 @@ INSERT INTO usuario (id, keycloak_sub, email, perfil, status) VALUES
   (:'alvo', :'sub_alvo', 'operador-alvo-e2e@exemplo.invalid', 'central', 'ativo'),
   (:'revogar', '00000000-0000-4000-8000-0000000e2f03', 'revogar-e2e@exemplo.invalid', 'central', 'ativo'),
   (:'situacao', '00000000-0000-4000-8000-0000000e2f04', 'situacao-e2e@exemplo.invalid', 'central', 'ativo'),
-  (:'inativo', '00000000-0000-4000-8000-0000000e2f05', 'inativo-e2e@exemplo.invalid', 'central', 'ativo');
+  (:'inativo', '00000000-0000-4000-8000-0000000e2f05', 'inativo-e2e@exemplo.invalid', 'central', 'ativo'),
+  (:'status_alvo', '00000000-0000-4000-8000-0000000e2f06', 'status-e2e@exemplo.invalid', 'central', 'ativo'),
+  (:'sem_op_1', '00000000-0000-4000-8000-0000000e2f07', 'sem-operador-1-e2e@exemplo.invalid', 'central', 'ativo'),
+  (:'sem_op_2', '00000000-0000-4000-8000-0000000e2f08', 'sem-operador-2-e2e@exemplo.invalid', 'central', 'suspenso');
 SELECT 1 FROM cadastrar_operador(:'admin', :'alvo', '[TESTE E2E] operador-alvo fictício') \g /dev/null
 SELECT 1 FROM cadastrar_operador(:'admin', :'revogar', '[TESTE E2E] alvo de revogação') \g /dev/null
 SELECT 1 FROM cadastrar_operador(:'admin', :'situacao', '[TESTE E2E] alvo de desativar e ativar') \g /dev/null
 SELECT 1 FROM cadastrar_operador(:'admin', :'inativo', '[TESTE E2E] alvo já inativo') \g /dev/null
+SELECT 1 FROM cadastrar_operador(:'admin', :'status_alvo', '[TESTE E2E] alvo do status da conta') \g /dev/null
 SELECT 1 FROM conceder_permissao(:'admin', :'revogar', 'analisar_cadastros', '[TESTE E2E] para revogar') \g /dev/null
 SELECT 1 FROM conceder_permissao(:'admin', :'revogar', 'administrar_parametros', '[TESTE E2E] sensível, para revogar') \g /dev/null
 SELECT 1 FROM conceder_permissao(:'admin', :'revogar', 'conceder_permissao', '[TESTE E2E] segundo titular, para revogar') \g /dev/null
 SELECT 1 FROM conceder_permissao(:'admin', :'inativo', 'analisar_cadastros', '[TESTE E2E] volta ao ativar') \g /dev/null
 SELECT 1 FROM conceder_permissao(:'admin', :'inativo', 'aprovar_reajuste_taxa', '[TESTE E2E] sensível, volta ao ativar') \g /dev/null
 SELECT 1 FROM definir_operador_ativo(:'admin', :'inativo', false, '[TESTE E2E] já começa inativo') \g /dev/null
+SELECT 1 FROM conceder_permissao(:'admin', :'status_alvo', 'analisar_cadastros', '[TESTE E2E] deixa de valer e volta') \g /dev/null
+SELECT 1 FROM conceder_permissao(:'admin', :'status_alvo', 'aprovar_reajuste_taxa', '[TESTE E2E] sensível, deixa de valer e volta') \g /dev/null
 COMMIT;
 SELECT 'operadores: ' || count(*) || ' (inativos: ' || count(*) FILTER (WHERE NOT ativo) || ')' FROM operador_central;
 SELECT 'concessões vigentes: ' || count(*) FROM vw_permissao_vigente;
+SELECT 'usuários da Central sem operador: ' || count(*) || ' (suspensos: '
+       || count(*) FILTER (WHERE u.status = 'suspenso') || ')'
+  FROM usuario u
+ WHERE u.perfil = 'central' AND u.excluido_em IS NULL
+   AND NOT EXISTS (SELECT 1 FROM operador_central o WHERE o.usuario_id = u.id);
 SQL
 
 trap - EXIT
@@ -198,7 +222,14 @@ cat <<TXT
       - re•••: Revogar (comum, sensível e "Administrar permissões"); depois tente revogar a SUA
         "Administrar permissões": "último titular";
       - si•••: Desativar operador e, em seguida, Ativar operador;
-      - in•••: Ativar operador (as permissões que voltam, com a sensível).
+      - in•••: Ativar operador (as permissões que voltam, com a sensível);
+      - st•••: Status da conta: Suspender (as que deixam de valer) e Bloquear (mesmo efeito,
+        "já sem acesso"); depois Ativo (desbloquear): aviso com as que voltam, com a sensível.
+        Ele não tem login: o efeito se confere pelo selo da conta e por "Não efetiva" nas
+        permissões;
+   4. Operadores → "Cadastrar operador": se••• (2 usuários, e-mail abreviado). Cadastre um: o
+      e-mail completo só aparece na revisão, a caixa "Entendo" é obrigatória e o sucesso abre o
+      detalhe do novo operador com o aviso. O suspenso mostra o aviso da conta não ativa.
    No fim, pare a API e suba-a de novo sem API_DB_NOME (volta ao safetycar).
 
 TXT

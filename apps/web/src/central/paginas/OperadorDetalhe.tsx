@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { Botao } from '../../componentes/Botao.tsx';
 import { CartaoAviso } from '../../componentes/CartaoAviso.tsx';
 import { Titulo } from '../../paginas/Titulo.tsx';
@@ -10,18 +10,21 @@ import {
   mensagemDoErro,
 } from '../api/erros.ts';
 import { ehUuid } from '../api/guardas.ts';
-import type { ConcessaoOperador } from '../api/tipos.ts';
+import type { ConcessaoOperador, StatusAlteravel } from '../api/tipos.ts';
 import { useSessaoCentral } from '../autenticacao/contexto.ts';
+import { ConfirmarTroca } from '../componentes/acao/ConfirmarTroca.tsx';
 import type { SituacaoPainel } from '../componentes/acao/PainelAcao.tsx';
 import { type Retomada, useRetomada } from '../componentes/acao/useRetomada.ts';
 import { ErroCarga } from '../componentes/ErroCarga.tsx';
 import { Selo, SeloOperador, SeloStatusUsuario } from '../componentes/Selo.tsx';
 import { useCarga } from '../componentes/useCarga.ts';
-import { formatarDataHora, paginaDaUrl } from '../formatacao.ts';
-import { itemMenu } from '../menu.ts';
+import { formatarDataHora, paginaDaUrl, ROTULO_STATUS_USUARIO } from '../formatacao.ts';
+import { ehStatusAlteravel, validarNovoStatus } from '../formularios/status.ts';
+import { ESTADO_OPERADOR_CADASTRADO, itemMenu } from '../menu.ts';
 import { ConcederPermissao, PERMISSAO_ADMINISTRAR } from './ConcederPermissao.tsx';
 import { RevogarPermissao } from './RevogarPermissao.tsx';
 import { type PermissaoAfetada, SituacaoOperador } from './SituacaoOperador.tsx';
+import { StatusConta } from './StatusConta.tsx';
 
 const CAMINHO_OPERADORES = itemMenu('operadores').caminho;
 
@@ -30,11 +33,24 @@ type Painel =
   | { tipo: 'conceder' }
   | { tipo: 'revogar'; codigo: string }
   | { tipo: 'desativar' }
-  | { tipo: 'ativar' };
+  | { tipo: 'ativar' }
+  | { tipo: 'status' };
 
 type Aviso = { tipo: 'sucesso'; texto: string } | { tipo: 'desatualizado'; texto: string };
 
 const SITUACAO_LIVRE: SituacaoPainel = { sujo: false, ocupado: false };
+
+const AVISO_CADASTRADO: Aviso = {
+  tipo: 'sucesso',
+  texto:
+    'Operador cadastrado. Ele começa ativo e sem permissões: conceda as necessárias. O cadastro não se desfaz; para cortar o acesso, desative o operador.',
+};
+
+const veioDoCadastro = (estado: unknown) =>
+  typeof estado === 'object' &&
+  estado !== null &&
+  'aviso' in estado &&
+  estado.aviso === ESTADO_OPERADOR_CADASTRADO.aviso;
 
 /**
  * Detalhe de um operador: GET /central/usuarios/:id e o catálogo de permissões (para os nomes).
@@ -46,9 +62,13 @@ const SITUACAO_LIVRE: SituacaoPainel = { sujo: false, ocupado: false };
  *   pessoa, os rótulos vêm de CHECKs do banco (0014): concedidaPor nulo ⇔ origem 'inicial' →
  *   "Concessão inicial."; revogadaPor nulo ⇔ origem 'manual' → "Revogação manual.";
  * - escritas (só com conceder_permissao), UM painel aberto por vez, dentro da página: conceder
- *   (o padrão), revogar (por permissão vigente) e desativar/ativar (seção "Situação do
- *   operador", que não aparece para o próprio operador). Abrir outro painel com motivo digitado
- *   pede confirmação; nada abre durante um envio;
+ *   (o padrão; NÃO aparece no detalhe do próprio operador, que o banco recusaria com SC017),
+ *   revogar (por permissão vigente), desativar/ativar (seção "Situação do operador") e o status
+ *   da conta (seção "Status da conta", etapa 7b); as duas seções não aparecem para o próprio
+ *   operador. Abrir outro painel com motivo digitado pede confirmação; nada abre durante um
+ *   envio;
+ * - vindo do cadastro de operador (estado da navegação, sem dado de pessoa), avisa o cadastro uma
+ *   vez e limpa o estado (F5 não repete o aviso);
  * - sucesso e tela desatualizada (409 de situação) são avisados AQUI, porque o detalhe é
  *   recarregado e os painéis remontados; depois de revogar, o /eu também é recarregado em
  *   silêncio (quem revogou a própria permissão pode perder o acesso: a guarda da rota mostra
@@ -63,6 +83,16 @@ export function OperadorDetalhe() {
   const voltar = `${CAMINHO_OPERADORES}?pagina=${String(paginaOrigem)}`;
   // Lida uma vez, para o operador da abertura (não passa para outro pelo "Ver quem concedeu").
   const retomada = useRetomada(id);
+  const localizacao = useLocation();
+  const { pathname, search } = localizacao;
+  const estadoNavegacao: unknown = localizacao.state;
+  const navegar = useNavigate();
+  const [cadastrado] = useState(() => veioDoCadastro(estadoNavegacao));
+  useEffect(() => {
+    if (veioDoCadastro(estadoNavegacao)) {
+      void navegar(`${pathname}${search}`, { replace: true, state: null });
+    }
+  }, [estadoNavegacao, navegar, pathname, search]);
 
   return (
     <>
@@ -72,7 +102,13 @@ export function OperadorDetalhe() {
       </Link>
       {ehUuid(id) ? (
         // A chave reinicia o estado ao abrir outro operador (link "Ver quem concedeu").
-        <Conteudo key={id} id={id} paginaOrigem={paginaOrigem} retomada={retomada} />
+        <Conteudo
+          key={id}
+          id={id}
+          paginaOrigem={paginaOrigem}
+          retomada={retomada}
+          avisoInicial={cadastrado ? AVISO_CADASTRADO : null}
+        />
       ) : (
         <p className="text-texto">{mensagemDoErro({ status: 404, codigo: 'nao_encontrado' })}</p>
       )}
@@ -84,10 +120,12 @@ function Conteudo({
   id,
   paginaOrigem,
   retomada,
+  avisoInicial,
 }: {
   id: string;
   paginaOrigem: number;
   retomada: Retomada | null;
+  avisoInicial: Aviso | null;
 }) {
   const { cliente, acesso, recarregar } = useSessaoCentral();
   const carregarOperador = useCallback(
@@ -98,19 +136,13 @@ function Conteudo({
   const { estado: operador, tentarDeNovo: tentarOperador } = useCarga(id, carregarOperador);
   const { estado: catalogo, tentarDeNovo: tentarCatalogo } = useCarga('catalogo', carregarCatalogo);
 
-  const [aviso, setAviso] = useState<Aviso | null>(null);
+  const [aviso, setAviso] = useState<Aviso | null>(avisoInicial);
   const [escolhido, setEscolhido] = useState<Painel | null>(null);
   const [retomadaAtiva, setRetomadaAtiva] = useState(retomada);
   const [situacao, setSituacao] = useState<SituacaoPainel>(SITUACAO_LIVRE);
   const [trocaPendente, setTrocaPendente] = useState<{ painel: Painel; rotulo: string } | null>(
     null,
   );
-  const descartar = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (trocaPendente) descartar.current?.focus();
-  }, [trocaPendente]);
-
   const concluir = useCallback(
     (texto: string, depois?: () => void) => {
       setAviso({ tipo: 'sucesso', texto });
@@ -202,38 +234,63 @@ function Conteudo({
   // ativa no catálogo (efetiva = vigente + operador ativo + conta ativa + permissão ativa).
   const deixamDeValer = vigentes.filter((p) => p.efetiva).map(afetada);
   const voltamAValer = vigentes.filter((p) => doCatalogo.get(p.codigo)?.ativo ?? true).map(afetada);
+  // Status da conta: só entre ativo, suspenso e bloqueado (pendente e excluído não mudam aqui).
+  const statusAtual: StatusAlteravel | null = ehStatusAlteravel(dados.status) ? dados.status : null;
 
   /** A ação está disponível agora? (vale para a retomada e para o painel escolhido) */
   const disponivel = (painel: Painel): boolean => {
     if (!podeEscrever) return false;
     switch (painel.tipo) {
       case 'conceder':
-        return true;
+        // Conceder a si mesmo o banco recusa (SC017) depois de todo o formulário: nem oferece.
+        return !ehVoce;
       case 'revogar':
         return codigosVigentes.has(painel.codigo);
       case 'desativar':
         return !ehVoce && dados.ativo;
       case 'ativar':
         return !ehVoce && !dados.ativo;
+      case 'status':
+        return !ehVoce && statusAtual !== null;
     }
   };
   const painelDaRetomada = ((): Painel | null => {
     if (retomadaAtiva === null) return null;
     const { acao, valor } = retomadaAtiva;
-    if (acao === 'conceder') {
-      return oferecidas.some((c) => c.codigo === valor) ? { tipo: 'conceder' } : null;
+    let painel: Painel;
+    switch (acao) {
+      case 'conceder':
+        if (!oferecidas.some((c) => c.codigo === valor)) return null;
+        painel = { tipo: 'conceder' };
+        break;
+      case 'revogar':
+        painel = { tipo: 'revogar', codigo: valor ?? '' };
+        break;
+      case 'status':
+        if (statusAtual === null || !validarNovoStatus(valor ?? '', statusAtual).ok) return null;
+        painel = { tipo: 'status' };
+        break;
+      case 'cadastrar':
+        // O cadastro é retomado na lista de usuários sem operador, não aqui.
+        return null;
+      default:
+        painel = { tipo: acao };
     }
-    const painel: Painel =
-      acao === 'revogar' ? { tipo: 'revogar', codigo: valor ?? '' } : { tipo: acao };
     return disponivel(painel) ? painel : null;
   })();
   const escolhidoValido = escolhido !== null && disponivel(escolhido) ? escolhido : null;
+  const padrao: Painel | null = disponivel({ tipo: 'conceder' }) ? { tipo: 'conceder' } : null;
   const painel: Painel | null = !podeEscrever
     ? null
-    : (escolhidoValido ?? painelDaRetomada ?? { tipo: 'conceder' });
+    : (escolhidoValido ?? painelDaRetomada ?? padrao);
   const retomado = escolhidoValido === null && painelDaRetomada !== null;
-  const codigoRetomado =
-    retomado && retomadaAtiva?.acao === 'conceder' ? (retomadaAtiva.valor ?? undefined) : undefined;
+  const valorRetomado = (acao: 'conceder' | 'status') =>
+    retomado && retomadaAtiva?.acao === acao ? (retomadaAtiva.valor ?? undefined) : undefined;
+  const codigoRetomado = valorRetomado('conceder');
+  const statusRetomado = ((): StatusAlteravel | undefined => {
+    const valor = valorRetomado('status');
+    return valor !== undefined && ehStatusAlteravel(valor) ? valor : undefined;
+  })();
 
   const rotuloPainel = (p: Painel) =>
     p.tipo === 'conceder'
@@ -242,7 +299,9 @@ function Conteudo({
         ? `Revogar ${nomeDe(p.codigo)}`
         : p.tipo === 'desativar'
           ? 'Desativar operador'
-          : 'Ativar operador';
+          : p.tipo === 'ativar'
+            ? 'Ativar operador'
+            : 'Alterar status da conta';
   const abrir = (p: Painel) => {
     setTrocaPendente(null);
     setAviso(null);
@@ -269,34 +328,17 @@ function Conteudo({
     <>
       {blocoAviso}
       {trocaPendente && painel && (
-        <CartaoAviso variante="atencao" titulo="Há um motivo digitado">
-          <p>
-            {`Abrir "${trocaPendente.rotulo}" descarta o motivo digitado em "${rotuloPainel(painel)}".`}
-          </p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <Botao
-              ref={descartar}
-              variante="secundario"
-              onClick={() => {
-                abrir(trocaPendente.painel);
-              }}
-            >
-              Descartar e abrir
-            </Botao>
-            <Botao
-              variante="secundario"
-              onClick={() => {
-                setTrocaPendente(null);
-              }}
-            >
-              Continuar editando
-            </Botao>
-          </div>
-        </CartaoAviso>
+        <ConfirmarTroca
+          rotuloNovo={trocaPendente.rotulo}
+          rotuloAtual={rotuloPainel(painel)}
+          descartar={() => {
+            abrir(trocaPendente.painel);
+          }}
+          continuar={() => {
+            setTrocaPendente(null);
+          }}
+        />
       )}
-      <CartaoAviso titulo="Próximas entregas">
-        <p>O status da conta e o cadastro de operadores chegam na próxima entrega.</p>
-      </CartaoAviso>
 
       <section aria-labelledby="dados-operador" className="flex flex-col gap-2">
         <h2 id="dados-operador" className="text-lg font-bold text-marinho">
@@ -392,7 +434,7 @@ function Conteudo({
               ? 'Desativar corta o acesso desta pessoa à Central na próxima ação dela; as permissões continuam registradas e voltam a valer se ela for ativada.'
               : 'O operador está inativo: não acessa a Central e as permissões vigentes não valem. Ativar devolve o acesso e essas permissões.'}{' '}
             O corte é na Central: o acesso ao Keycloak não muda. É diferente do status da conta do
-            usuário (suspenso ou bloqueado), que chega na próxima entrega.
+            usuário (suspenso ou bloqueado), na seção &quot;Status da conta&quot;.
           </p>
           {painel?.tipo === 'desativar' || painel?.tipo === 'ativar' ? (
             <SituacaoOperador
@@ -427,7 +469,68 @@ function Conteudo({
         </section>
       )}
 
+      {podeEscrever && !ehVoce && (
+        <section aria-labelledby="status-conta" className="flex flex-col gap-2">
+          <h2 id="status-conta" className="text-lg font-bold text-marinho">
+            Status da conta
+          </h2>
+          <p className="flex flex-wrap items-center gap-2 text-texto">
+            <span className="font-semibold">Status atual:</span>
+            <SeloStatusUsuario status={dados.status} />
+          </p>
+          <p className="text-sm text-texto-sec">
+            Suspenso e bloqueado têm o mesmo efeito de acesso: a Central recusa (&quot;Acesso
+            restrito&quot;) e as permissões deixam de valer, sem ser revogadas. Ativo devolve o
+            acesso e essas permissões. O Keycloak não muda.
+          </p>
+          {statusAtual === null ? (
+            <p className="text-texto">
+              O status atual desta conta não muda por aqui (só ativo, suspenso e bloqueado).
+            </p>
+          ) : painel?.tipo === 'status' ? (
+            <StatusConta
+              key={`status:${statusRetomado ?? ''}`}
+              operadorId={id}
+              atual={statusAtual}
+              operadorAtivo={dados.ativo}
+              deixamDeValer={deixamDeValer}
+              voltamAValer={voltamAValer}
+              statusInicial={statusRetomado}
+              paginaOrigem={paginaOrigem}
+              aoConcluir={(novo) => {
+                concluir(`Status da conta alterado para ${ROTULO_STATUS_USUARIO[novo]}.`);
+              }}
+              aoDesatualizado={(erro) => {
+                desatualizado('status', erro);
+              }}
+              aoFechar={fechar}
+              {...situacaoNoPainel}
+            />
+          ) : (
+            <Botao
+              variante="secundario"
+              className="self-start"
+              disabled={situacao.ocupado}
+              onClick={() => {
+                pedir({ tipo: 'status' });
+              }}
+            >
+              Alterar status da conta
+            </Botao>
+          )}
+        </section>
+      )}
+
+      {podeEscrever && ehVoce && (
+        <p className="text-sm text-texto-sec">
+          Este é o seu cadastro: conceder permissão, situação do operador e status da conta não
+          aparecem aqui, porque ninguém faz essas ações sobre si mesmo. Revogar uma permissão sua
+          continua possível.
+        </p>
+      )}
+
       {podeEscrever &&
+        !ehVoce &&
         (catalogo.tipo === 'pronto' ? (
           painel?.tipo === 'conceder' ? (
             <ConcederPermissao

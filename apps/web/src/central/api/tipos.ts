@@ -85,6 +85,26 @@ export interface ConcessaoCriada {
   codigo: string;
 }
 
+/** Status que a Central pode dar a uma conta (PUT /central/usuarios/:id/status). */
+export const STATUS_ALTERAVEIS = ['ativo', 'suspenso', 'bloqueado'] as const;
+export type StatusAlteravel = (typeof STATUS_ALTERAVEIS)[number];
+
+/**
+ * Usuário da Central que ainda não é operador (GET /central/usuarios/sem-operador). E-mail: dado
+ * pessoal, abreviado na lista e completo só na revisão do cadastro.
+ */
+export interface UsuarioSemOperador {
+  id: string;
+  email: string;
+  status: StatusUsuario;
+  criadoEm: string;
+}
+
+/** 201 de POST /central/usuarios/:id/operador. */
+export interface OperadorCadastrado {
+  id: string;
+}
+
 /** 201 de POST /central/usuarios/:id/permissoes/:codigo/revogacao. */
 export interface RevogacaoCriada {
   revogacaoId: string;

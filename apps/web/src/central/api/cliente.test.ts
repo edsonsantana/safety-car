@@ -5,6 +5,7 @@ import {
   EU_FICTICIO,
   OPERADOR_FICTICIO,
   PAGINA_OPERADORES_FICTICIA,
+  paginaSemOperadorFicticia,
   TOKEN_FICTICIO,
   uuidFicticio,
 } from '../../testes/central.ts';
@@ -538,6 +539,144 @@ describe('definirOperadorAtivo (★ POST /central/usuarios/:id/desativacao e /at
   test('id que não é UUID: sem chamar a API', async () => {
     const buscar = fetchFalso({ status: 204 });
     expect(await cliente(buscar).definirOperadorAtivo('x', true, { motivo: MOTIVO })).toEqual({
+      ok: false,
+      erro: { status: null, codigo: 'nao_encontrado' },
+    });
+    expect(buscar).not.toHaveBeenCalled();
+  });
+});
+
+describe('usuariosSemOperador (GET /central/usuarios/sem-operador)', () => {
+  test('pagina e limite na query; itens conferidos', async () => {
+    const PAGINA = paginaSemOperadorFicticia(1, 2);
+    const buscar = fetchFalso({ status: 200, corpo: PAGINA });
+    const r = await cliente(buscar).usuariosSemOperador({ pagina: 1, limite: 20 });
+    expect(urlDe(buscar)).toBe('/api/central/usuarios/sem-operador?pagina=1&limite=20');
+    expect(initDe(buscar).method).toBe('GET');
+    expect(r).toEqual({ ok: true, valor: PAGINA });
+  });
+
+  test('página devolvida diferente da pedida, ou item fora do formato: resposta_invalida', async () => {
+    const PAGINA = paginaSemOperadorFicticia(1, 2);
+    for (const corpo of [
+      { ...PAGINA, pagina: 2 },
+      { ...PAGINA, itens: [{ ...PAGINA.itens[0], status: 'outro' }] },
+    ]) {
+      const r = await cliente(fetchFalso({ status: 200, corpo })).usuariosSemOperador({
+        pagina: 1,
+        limite: 20,
+      });
+      expect(r).toEqual({ ok: false, erro: { status: 200, codigo: 'resposta_invalida' } });
+    }
+  });
+
+  test('paginação fora da faixa: requisicao_invalida, sem chamar a API', async () => {
+    const buscar = fetchFalso({ status: 200, corpo: {} });
+    const r = await cliente(buscar).usuariosSemOperador({ pagina: 0, limite: 20 });
+    expect(r).toEqual({ ok: false, erro: { status: null, codigo: 'requisicao_invalida' } });
+    expect(buscar).not.toHaveBeenCalled();
+  });
+});
+
+describe('definirStatusUsuario (★ PUT /central/usuarios/:id/status)', () => {
+  const ALVO = uuidFicticio(0xa2);
+  const MOTIVO = 'Motivo fictício de teste do status';
+
+  test('PUT com status e motivo só no corpo; 204 sem corpo', async () => {
+    const buscar = fetchFalso({ status: 204 });
+    const r = await cliente(buscar).definirStatusUsuario(ALVO.toUpperCase(), {
+      status: 'suspenso',
+      motivo: MOTIVO,
+    });
+    expect(r).toEqual({ ok: true, valor: undefined });
+    expect(urlDe(buscar)).toBe(`/api/central/usuarios/${ALVO}/status`);
+    const init = initDe(buscar);
+    expect(init).toMatchObject({
+      method: 'PUT',
+      cache: 'no-store',
+      credentials: 'omit',
+      redirect: 'error',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN_FICTICIO}` },
+    });
+    expect(JSON.parse(init.body as string)).toEqual({ status: 'suspenso', motivo: MOTIVO });
+  });
+
+  test('200 (em vez de 204): resposta_invalida', async () => {
+    const r = await cliente(fetchFalso({ status: 200, corpo: {} })).definirStatusUsuario(ALVO, {
+      status: 'ativo',
+      motivo: MOTIVO,
+    });
+    expect(r).toEqual({ ok: false, erro: { status: 200, codigo: 'resposta_invalida' } });
+  });
+
+  test.each([
+    [409, 'situacao_ja_aplicada'],
+    [409, 'ultimo_titular'],
+    [403, 'acao_sobre_si_mesmo'],
+    [404, 'nao_encontrado'],
+    [401, 'otp_recente_exigido'],
+  ])('%i %s: status e código (a mensagem da API não chega)', async (status, codigo) => {
+    const r = await cliente(
+      fetchFalso({ status, corpo: corpoErroFicticio(codigo, 'TEXTO-DA-API') }),
+    ).definirStatusUsuario(ALVO, { status: 'bloqueado', motivo: MOTIVO });
+    expect(r).toEqual({ ok: false, erro: { status, codigo } });
+  });
+
+  test('id que não é UUID ou status fora dos três: sem chamar a API', async () => {
+    const buscar = fetchFalso({ status: 204 });
+    expect(
+      await cliente(buscar).definirStatusUsuario('../eu', { status: 'ativo', motivo: MOTIVO }),
+    ).toEqual({ ok: false, erro: { status: null, codigo: 'nao_encontrado' } });
+    expect(
+      await cliente(buscar).definirStatusUsuario(ALVO, {
+        status: 'excluido' as 'ativo',
+        motivo: MOTIVO,
+      }),
+    ).toEqual({ ok: false, erro: { status: null, codigo: 'requisicao_invalida' } });
+    expect(buscar).not.toHaveBeenCalled();
+  });
+});
+
+describe('cadastrarOperador (★ POST /central/usuarios/:id/operador)', () => {
+  const ALVO = uuidFicticio(0xe201);
+  const MOTIVO = 'Motivo fictício de teste do cadastro';
+
+  test('POST com o motivo só no corpo; 201 com o mesmo id', async () => {
+    const buscar = fetchFalso({ status: 201, corpo: { id: ALVO } });
+    const r = await cliente(buscar).cadastrarOperador(ALVO.toUpperCase(), { motivo: MOTIVO });
+    expect(r).toEqual({ ok: true, valor: { id: ALVO } });
+    expect(urlDe(buscar)).toBe(`/api/central/usuarios/${ALVO}/operador`);
+    expect(initDe(buscar)).toMatchObject({
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+    });
+    expect(JSON.parse(initDe(buscar).body as string)).toEqual({ motivo: MOTIVO });
+  });
+
+  test.each([
+    ['201 com outro id', { status: 201, corpo: { id: uuidFicticio(0xe202) } }],
+    ['201 sem id', { status: 201, corpo: {} }],
+    ['204', { status: 204 }],
+  ])('%s: resposta_invalida', async (_nome, resposta: Resposta) => {
+    const r = await cliente(fetchFalso(resposta)).cadastrarOperador(ALVO, { motivo: MOTIVO });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.erro.codigo).toBe('resposta_invalida');
+  });
+
+  test.each([
+    [409, 'ja_e_operador'],
+    [404, 'nao_encontrado'],
+    [401, 'otp_recente_exigido'],
+  ])('%i %s: status e código', async (status, codigo) => {
+    const r = await cliente(
+      fetchFalso({ status, corpo: corpoErroFicticio(codigo, 'TEXTO-DA-API') }),
+    ).cadastrarOperador(ALVO, { motivo: MOTIVO });
+    expect(r).toEqual({ ok: false, erro: { status, codigo } });
+  });
+
+  test('id que não é UUID: sem chamar a API', async () => {
+    const buscar = fetchFalso({ status: 201, corpo: { id: ALVO } });
+    expect(await cliente(buscar).cadastrarOperador('sem-operador', { motivo: MOTIVO })).toEqual({
       ok: false,
       erro: { status: null, codigo: 'nao_encontrado' },
     });

@@ -5,6 +5,8 @@ import {
   OPERADOR_FICTICIO,
   OPERADOR_RESUMO_FICTICIO,
   PAGINA_OPERADORES_FICTICIA,
+  paginaSemOperadorFicticia,
+  usuarioSemOperadorFicticio,
   uuidFicticio,
 } from '../../testes/central.ts';
 import * as guardas from './guardas.ts';
@@ -159,5 +161,40 @@ describe('revogacaoCriada (201 da revogação)', () => {
     ['nulo', null],
   ])('recusa: %s', (_nome, valor) => {
     expect(guardas.revogacaoCriada(valor, 'analisar_cadastros')).toBeUndefined();
+  });
+});
+
+describe('usuários sem operador e cadastro (etapa 7b)', () => {
+  const USUARIO = usuarioSemOperadorFicticio(1);
+
+  test('página de usuários sem operador: objeto novo, sem campos extras', () => {
+    const conferida = guardas.pagina(
+      { ...paginaSemOperadorFicticia(1, 2), itens: [{ ...USUARIO, extra: 1 }] },
+      guardas.usuarioSemOperador,
+    );
+    expect(conferida?.itens).toEqual([USUARIO]);
+  });
+
+  test.each([
+    ['id fora do formato', { ...USUARIO, id: 'x' }],
+    ['status desconhecido', { ...USUARIO, status: 'outro' }],
+    ['sem e-mail', { ...USUARIO, email: null }],
+    ['data sem fuso', { ...USUARIO, criadoEm: '2026-11-20 10:01' }],
+  ])('usuário recusado: %s', (_nome, valor) => {
+    expect(guardas.usuarioSemOperador(valor)).toBeUndefined();
+  });
+
+  test('operadorCadastrado: o id enviado (sem diferença de caixa), em minúsculas', () => {
+    expect(
+      guardas.operadorCadastrado({ id: USUARIO.id.toUpperCase(), extra: 1 }, USUARIO.id),
+    ).toEqual({ id: USUARIO.id });
+  });
+
+  test.each([
+    ['outro id', { id: uuidFicticio(0xe299) }],
+    ['id fora do formato', { id: 'x' }],
+    ['nulo', null],
+  ])('operadorCadastrado recusa: %s', (_nome, valor) => {
+    expect(guardas.operadorCadastrado(valor, USUARIO.id)).toBeUndefined();
   });
 });

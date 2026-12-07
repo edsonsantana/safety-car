@@ -76,6 +76,18 @@ export const ITENS_MENU: readonly ItemMenu[] = [
   },
 ];
 
+/**
+ * Usuários da Central sem operador (etapa 7b), de onde se cadastra um operador. Fica dentro de
+ * "Operadores", com a MESMA exigência (conceder_permissao); não é item próprio do menu.
+ */
+export const CAMINHO_SEM_OPERADOR = '/central/operadores/sem-operador';
+
+/**
+ * Estado da navegação que o cadastro deixa ao abrir o detalhe do novo operador (o detalhe avisa
+ * o cadastro uma vez e limpa o estado). Nenhum dado de pessoa.
+ */
+export const ESTADO_OPERADOR_CADASTRADO = { aviso: 'operador_cadastrado' } as const;
+
 /** O operador cumpre a exigência do item? (as permissões vêm do GET /central/eu, em memória) */
 export function podeVer(item: ItemMenu, permissoes: readonly PermissaoVigente[]): boolean {
   if (item.exige.tipo === 'sessao') return true;

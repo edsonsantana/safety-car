@@ -84,8 +84,8 @@ const MENSAGENS: Readonly<Record<string, string>> = {
     'O código foi confirmado com outra conta. Por segurança, a sessão foi encerrada e nada foi enviado. Saia e entre de novo com a sua conta.',
 };
 
-/** Escritas de operadores com textos próprios para alguns códigos (etapa 7a). */
-export type AcaoOperador = 'conceder' | 'revogar' | 'desativar' | 'ativar';
+/** Escritas de operadores com textos próprios para alguns códigos (etapas 7a e 7b). */
+export type AcaoOperador = 'conceder' | 'revogar' | 'desativar' | 'ativar' | 'status' | 'cadastrar';
 
 const ULTIMO_TITULAR_ANTES = 'Conceda "Administrar permissões" a outro operador antes.';
 
@@ -109,6 +109,18 @@ const MENSAGENS_DA_ACAO: Readonly<Record<AcaoOperador, Readonly<Record<string, s
     situacao_ja_aplicada: 'O operador já estava ativo.',
     acao_sobre_si_mesmo: 'Você não pode ativar o próprio cadastro de operador.',
   },
+  status: {
+    ultimo_titular: `Não é possível suspender nem bloquear esta conta: ela é a única com "Administrar permissões" valendo. ${ULTIMO_TITULAR_ANTES}`,
+    situacao_ja_aplicada:
+      'A conta já estava nesse status, ou o status atual dela não muda por aqui.',
+    acao_sobre_si_mesmo: 'Você não pode alterar o status da própria conta.',
+    nao_encontrado: 'Operador não encontrado.',
+  },
+  cadastrar: {
+    ja_e_operador: 'Esta pessoa já é operador: outra pessoa a cadastrou antes.',
+    nao_encontrado: 'Usuário não encontrado ou fora da Central.',
+    acao_sobre_si_mesmo: 'Você não pode cadastrar a si mesmo como operador.',
+  },
 };
 
 /**
@@ -119,6 +131,7 @@ export const CODIGOS_DESATUALIZADO: readonly string[] = [
   'permissao_em_conflito',
   'situacao_ja_aplicada',
   'operador_inativo',
+  'ja_e_operador',
 ];
 
 /** Texto de um erro numa escrita de operador: o da ação, se houver, senão o do catálogo. */

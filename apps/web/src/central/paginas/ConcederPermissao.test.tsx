@@ -61,6 +61,8 @@ interface Opcoes {
   detalhe?: Detalhe;
   conceder?: ClienteCentral['concederPermissao'];
   sessao?: Partial<SessaoCentral>;
+  /** O operador aberto é o logado (operadorId do /eu). */
+  ehVoce?: boolean;
 }
 
 function abrir({
@@ -70,12 +72,14 @@ function abrir({
   detalhe = { ...ALVO, permissoes: [] },
   conceder = (_id, pedido) => Promise.resolve(criada(pedido.codigo)),
   sessao: parcial = {},
+  ehVoce = false,
 }: Opcoes = {}) {
   const operador = vi.fn<ClienteCentral['operador']>(() => Promise.resolve(ok(detalhe)));
   const catalogo = vi.fn<ClienteCentral['catalogo']>(() => Promise.resolve(ok(CATALOGO)));
   const concederPermissao = vi.fn(conceder);
   const eu = {
     ...euCom(perfil),
+    ...(ehVoce && { operadorId: detalhe.id }),
     otp: otpRecente
       ? { recente: true, validoAte: new Date(Date.now() + 5 * 60_000).toISOString() }
       : { recente: false, validoAte: null },
@@ -129,6 +133,30 @@ describe('formulário', () => {
     abrir({ perfil: 'aprovarParametro' });
     await screen.findByText('operador-02@exemplo.invalid');
     expect(screen.queryByRole('heading', { name: 'Conceder permissão' })).not.toBeInTheDocument();
+  });
+
+  test('NÃO aparece no detalhe do próprio operador (o banco recusaria com SC017)', async () => {
+    const { concederPermissao } = abrir({ ehVoce: true });
+    await screen.findByText('operador-02@exemplo.invalid');
+    expect(screen.getByText('Você')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Conceder permissão' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Conceder permissão' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Permissão')).not.toBeInTheDocument();
+    expect(screen.getByText(/Este é o seu cadastro/)).toBeInTheDocument();
+    expect(concederPermissao).not.toHaveBeenCalled();
+  });
+
+  test('?retomar=conceder:<código> no próprio cadastro: ignorado e removido da URL', async () => {
+    abrir({
+      ehVoce: true,
+      caminho: `/central/operadores/${ID}?pagina=2&retomar=conceder:analisar_cadastros`,
+    });
+    await screen.findByText('operador-02@exemplo.invalid');
+    await waitFor(() => {
+      expect(local()).toBe(`/central/operadores/${ID}?pagina=2`);
+    });
+    expect(screen.queryByText('Código confirmado')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Permissão')).not.toBeInTheDocument();
   });
 
   test('oferece só as permissões ATIVAS que o operador não tem vigentes', async () => {

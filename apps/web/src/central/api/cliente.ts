@@ -1,9 +1,11 @@
 import { API_BASE } from '../../api/config.ts';
 import { CODIGOS_LOCAIS, type ErroCentral } from './erros.ts';
 import * as guardas from './guardas.ts';
+import { STATUS_ALTERAVEIS } from './tipos.ts';
 import type {
   ConcessaoCriada,
   Eu,
+  OperadorCadastrado,
   OperadorDetalhe,
   OperadorResumo,
   Pagina,
@@ -11,6 +13,8 @@ import type {
   PermissaoCatalogo,
   PermissaoVigente,
   RevogacaoCriada,
+  StatusAlteravel,
+  UsuarioSemOperador,
 } from './tipos.ts';
 
 export type Resultado<T> = { ok: true; valor: T } | { ok: false; erro: ErroCentral };
@@ -77,6 +81,29 @@ export interface ClienteCentral {
     pedido: { motivo: string },
     sinal?: AbortSignal,
   ) => Promise<Resultado<undefined>>;
+  /**
+   * ★ PUT /central/usuarios/:id/status {status, motivo} → 204, sem corpo. Só para operadores; a
+   * própria conta o banco recusa (SC017) e a tela nem oferece.
+   */
+  definirStatusUsuario: (
+    id: string,
+    pedido: { status: StatusAlteravel; motivo: string },
+    sinal?: AbortSignal,
+  ) => Promise<Resultado<undefined>>;
+  /** GET /central/usuarios/sem-operador: usuários da Central que ainda não são operadores. */
+  usuariosSemOperador: (
+    paginacao: Paginacao,
+    sinal?: AbortSignal,
+  ) => Promise<Resultado<Pagina<UsuarioSemOperador>>>;
+  /**
+   * ★ POST /central/usuarios/:id/operador {motivo} → 201 {id}. Irreversível (só se desfaz
+   * desativando o operador).
+   */
+  cadastrarOperador: (
+    id: string,
+    pedido: { motivo: string },
+    sinal?: AbortSignal,
+  ) => Promise<Resultado<OperadorCadastrado>>;
 }
 
 const TEMPO_LIMITE_PADRAO_MS = 10_000;
@@ -110,7 +137,7 @@ function esperaDe(resposta: Response): number | undefined {
 const ehJson = (resposta: Response) =>
   (resposta.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json');
 
-type Metodo = 'GET' | 'POST';
+type Metodo = 'GET' | 'POST' | 'PUT';
 type Json = { ok: true; corpo: unknown } | { ok: false };
 
 async function lerJson(resposta: Response): Promise<Json> {
@@ -245,8 +272,36 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
     corpo: Record<string, unknown>,
     aceitar: (resposta: Response, json: Json) => { valor: T } | undefined,
     sinal: AbortSignal | undefined,
+    metodo: 'POST' | 'PUT' = 'POST',
   ): Promise<Resultado<T>> {
-    return requisitar('POST', caminho, aceitar, sinal, JSON.stringify(corpo));
+    return requisitar(metodo, caminho, aceitar, sinal, JSON.stringify(corpo));
+  }
+
+  /** Página pedida dentro dos limites da API; senão, nada vai para a rede. */
+  const paginacaoValida = ({ pagina, limite }: Paginacao) => {
+    const valida = (n: number, maximo: number) => Number.isSafeInteger(n) && n >= 1 && n <= maximo;
+    return valida(pagina, PAGINA_MAXIMA) && valida(limite, LIMITE_MAXIMO);
+  };
+
+  /** Leitura paginada: a página devolvida tem de ser a pedida. */
+  function lerPagina<T>(
+    caminho: string,
+    { pagina, limite }: Paginacao,
+    guarda: (item: unknown) => T | undefined,
+    sinal: AbortSignal | undefined,
+  ): Promise<Resultado<Pagina<T>>> {
+    if (!paginacaoValida({ pagina, limite })) {
+      return Promise.resolve(local('requisicao_invalida'));
+    }
+    const consulta = new URLSearchParams({ pagina: String(pagina), limite: String(limite) });
+    return ler(
+      `${caminho}?${consulta.toString()}`,
+      (corpo) => {
+        const conferida = guardas.pagina(corpo, guarda);
+        return conferida?.pagina === pagina && conferida.limite === limite ? conferida : undefined;
+      },
+      sinal,
+    );
   }
 
   /** O 201 com o corpo conferido pela guarda. */
@@ -274,25 +329,10 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
     permissoes: (sinal) => ler('/permissoes', guardas.permissoes, sinal),
     catalogo: (sinal) => ler('/permissoes/catalogo', guardas.catalogo, sinal),
 
-    operadores({ pagina, limite }, sinal) {
-      const valida = (n: number, maximo: number) =>
-        Number.isSafeInteger(n) && n >= 1 && n <= maximo;
-      if (!valida(pagina, PAGINA_MAXIMA) || !valida(limite, LIMITE_MAXIMO)) {
-        return Promise.resolve(local('requisicao_invalida'));
-      }
-      const consulta = new URLSearchParams({ pagina: String(pagina), limite: String(limite) });
-      return ler(
-        `/usuarios?${consulta.toString()}`,
-        (corpo) => {
-          const conferida = guardas.pagina(corpo, guardas.operadorResumo);
-          // A página devolvida tem de ser a pedida.
-          return conferida?.pagina === pagina && conferida.limite === limite
-            ? conferida
-            : undefined;
-        },
-        sinal,
-      );
-    },
+    operadores: (paginacao, sinal) =>
+      lerPagina('/usuarios', paginacao, guardas.operadorResumo, sinal),
+    usuariosSemOperador: (paginacao, sinal) =>
+      lerPagina('/usuarios/sem-operador', paginacao, guardas.usuarioSemOperador, sinal),
 
     concederPermissao(id, { codigo, motivo }, sinal) {
       // Só UUID no caminho e só código no formato do catálogo; o resto o banco confere.
@@ -323,6 +363,30 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
         `/usuarios/${id.toLowerCase()}/${ativo ? 'ativacao' : 'desativacao'}`,
         { motivo },
         semConteudo,
+        sinal,
+      );
+    },
+
+    definirStatusUsuario(id, { status, motivo }, sinal) {
+      if (!guardas.ehUuid(id)) return Promise.resolve(local('nao_encontrado'));
+      if (!(STATUS_ALTERAVEIS as readonly string[]).includes(status)) {
+        return Promise.resolve(local('requisicao_invalida'));
+      }
+      return escrever(
+        `/usuarios/${id.toLowerCase()}/status`,
+        { status, motivo },
+        semConteudo,
+        sinal,
+        'PUT',
+      );
+    },
+
+    cadastrarOperador(id, { motivo }, sinal) {
+      if (!guardas.ehUuid(id)) return Promise.resolve(local('nao_encontrado'));
+      return escrever(
+        `/usuarios/${id.toLowerCase()}/operador`,
+        { motivo },
+        criado((corpo) => guardas.operadorCadastrado(corpo, id)),
         sinal,
       );
     },

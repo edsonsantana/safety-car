@@ -4,35 +4,59 @@ import { useSearchParams } from 'react-router';
 /**
  * Volta do redirect do step-up ("Continuar nesta janela"): ?retomar=<acao>[:<valor>].
  *
- * - Leva só a AÇÃO e, quando ela pede, o VALOR escolhido (o código da permissão): nunca o
- *   motivo, que se perde no redirect (a tela avisa antes).
+ * - Leva só a AÇÃO e, quando ela pede, o VALOR escolhido (o código da permissão, o novo status
+ *   ou o id do usuário a cadastrar): nunca o motivo, que se perde no redirect (a tela avisa).
  * - É lido UMA vez e sai da URL com replace, valendo ou não.
  * - Só formato aqui: quem usa decide se a ação está disponível na tela e se o valor está entre
  *   os oferecidos; senão, é ignorado.
  */
 
-export const ACOES_RETOMAVEIS = ['conceder', 'revogar', 'desativar', 'ativar'] as const;
+export const ACOES_RETOMAVEIS = [
+  'conceder',
+  'revogar',
+  'desativar',
+  'ativar',
+  'status',
+  'cadastrar',
+] as const;
 export type AcaoRetomavel = (typeof ACOES_RETOMAVEIS)[number];
 
 export interface Retomada {
   acao: AcaoRetomavel;
-  /** O código da permissão (conceder, revogar); null nas ações sem valor. */
+  /**
+   * O valor escolhido: o código da permissão (conceder, revogar), o novo status (status) ou o id
+   * do usuário (cadastrar, UUID em minúsculas); null nas ações sem valor.
+   */
   valor: string | null;
 }
 
 const PARAMETRO = 'retomar';
-const FORMATO = /^(conceder|revogar|desativar|ativar)(?::([a-z][a-z0-9_]{0,62}))?$/;
-/** Ações que exigem valor (as demais não aceitam). */
-const COM_VALOR: readonly AcaoRetomavel[] = ['conceder', 'revogar'];
+const FORMATO = /^([a-z]{1,20})(?::([0-9a-zA-Z_-]{1,63}))?$/;
+const CODIGO = /^[a-z][a-z0-9_]{0,62}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Formato do valor de cada ação; null = a ação não aceita valor. */
+const VALOR_DA_ACAO: Readonly<Record<AcaoRetomavel, RegExp | null>> = {
+  conceder: CODIGO,
+  revogar: CODIGO,
+  desativar: null,
+  ativar: null,
+  status: /^(ativo|suspenso|bloqueado)$/,
+  cadastrar: UUID,
+};
+
+const ehAcao = (texto: string): texto is AcaoRetomavel =>
+  (ACOES_RETOMAVEIS as readonly string[]).includes(texto);
 
 export function lerRetomada(texto: string | null): Retomada | null {
   if (texto === null) return null;
   const partes = FORMATO.exec(texto);
   if (partes === null) return null;
-  const acao = partes[1] as AcaoRetomavel;
-  const valor = partes[2] ?? null;
-  if (COM_VALOR.includes(acao) !== (valor !== null)) return null;
-  return { acao, valor };
+  const [, acao = '', valor = null] = partes;
+  if (!ehAcao(acao)) return null;
+  const formato = VALOR_DA_ACAO[acao];
+  if (formato === null) return valor === null ? { acao, valor: null } : null;
+  return valor !== null && formato.test(valor) ? { acao, valor } : null;
 }
 
 /** O destino do redirect: o caminho com a página de origem e a ação a retomar. */

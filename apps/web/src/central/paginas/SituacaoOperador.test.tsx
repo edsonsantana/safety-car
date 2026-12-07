@@ -282,7 +282,13 @@ describe('step-up e volta do redirect', () => {
       ehVoce,
       caminho: `/central/operadores/${ID}?pagina=2&retomar=${encodeURIComponent(retomar)}`,
     });
-    expect(await screen.findByLabelText('Permissão')).toBeInTheDocument();
+    // Desde a 7b, "Conceder permissão" não aparece no próprio cadastro: espera-se o detalhe.
+    expect(
+      await screen.findByRole('heading', {
+        name: ehVoce ? 'Permissões vigentes' : 'Conceder permissão',
+      }),
+    ).toBeInTheDocument();
+    await screen.findByRole('list', { name: 'Permissões vigentes' });
     expect(screen.queryByText('Código confirmado')).not.toBeInTheDocument();
     expect(local()).toBe(`/central/operadores/${ID}?pagina=2`);
   });

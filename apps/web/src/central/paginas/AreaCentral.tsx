@@ -5,6 +5,7 @@ import { obterServicoCentralPadrao } from '../autenticacao/padrao.ts';
 import { ProvedorSessaoCentral } from '../autenticacao/ProvedorSessaoCentral.tsx';
 import { LayoutCentral } from '../layout/LayoutCentral.tsx';
 import { itemMenu, ITENS_MENU } from '../menu.ts';
+import { CadastrarOperador } from './CadastrarOperador.tsx';
 import { EmBreve } from './EmBreve.tsx';
 import { EntrandoCentral } from './EntrandoCentral.tsx';
 import { ExigePermissao } from './ExigePermissao.tsx';
@@ -21,7 +22,10 @@ interface Props {
 
 /** Itens do menu ainda sem tela: a rota existe, com a guarda, e mostra "Em breve". */
 const ITENS_EM_BREVE = ITENS_MENU.filter((item) => !item.pronto);
-/** Operadores (etapa 4): lista e detalhe atrás da MESMA exigência do item do menu. */
+/**
+ * Operadores (etapa 4) e o cadastro a partir dos usuários sem operador (etapa 7b): atrás da
+ * MESMA exigência do item do menu.
+ */
 const OPERADORES = itemMenu('operadores');
 
 /**
@@ -47,6 +51,14 @@ export function AreaCentral({ servico }: Props) {
               element={
                 <ExigePermissao item={OPERADORES}>
                   <Operadores />
+                </ExigePermissao>
+              }
+            />
+            <Route
+              path="operadores/sem-operador"
+              element={
+                <ExigePermissao item={OPERADORES}>
+                  <CadastrarOperador />
                 </ExigePermissao>
               }
             />

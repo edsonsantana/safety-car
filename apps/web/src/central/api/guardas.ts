@@ -2,6 +2,7 @@ import {
   type ConcessaoCriada,
   type ConcessaoOperador,
   type Eu,
+  type OperadorCadastrado,
   type OperadorDetalhe,
   type OperadorResumo,
   type Pagina,
@@ -10,6 +11,7 @@ import {
   type RevogacaoCriada,
   STATUS_USUARIO,
   type StatusUsuario,
+  type UsuarioSemOperador,
 } from './tipos.ts';
 
 /**
@@ -204,6 +206,29 @@ export function concessaoCriada(
     return undefined;
   }
   return { concessaoId: valor.concessaoId, codigo: codigoEnviado };
+}
+
+export function usuarioSemOperador(valor: unknown): UsuarioSemOperador | undefined {
+  if (
+    !ehObjeto(valor) ||
+    !ehUuid(valor.id) ||
+    !ehTexto(valor.email) ||
+    !ehStatus(valor.status) ||
+    !ehInstante(valor.criadoEm)
+  ) {
+    return undefined;
+  }
+  return { id: valor.id, email: valor.email, status: valor.status, criadoEm: valor.criadoEm };
+}
+
+/** 201 do cadastro de operador: o id é EXATAMENTE o enviado (sem diferença de caixa). */
+export function operadorCadastrado(
+  valor: unknown,
+  idEnviado: string,
+): OperadorCadastrado | undefined {
+  if (!ehObjeto(valor) || !ehUuid(valor.id)) return undefined;
+  const id = valor.id.toLowerCase();
+  return id === idEnviado.toLowerCase() ? { id } : undefined;
 }
 
 /** 201 da revogação: revogacaoId é UUID e o código é EXATAMENTE o enviado. */

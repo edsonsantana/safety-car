@@ -4,10 +4,11 @@ import { Titulo } from '../../paginas/Titulo.tsx';
 import type { OperadorResumo, Pagina } from '../api/tipos.ts';
 import { useSessaoCentral } from '../autenticacao/contexto.ts';
 import { ErroCarga } from '../componentes/ErroCarga.tsx';
+import { Paginacao } from '../componentes/Paginacao.tsx';
 import { useCarga } from '../componentes/useCarga.ts';
 import { Selo, SeloOperador, SeloStatusUsuario } from '../componentes/Selo.tsx';
 import { formatarDataHora, paginaDaUrl } from '../formatacao.ts';
-import { itemMenu } from '../menu.ts';
+import { CAMINHO_SEM_OPERADOR, itemMenu } from '../menu.ts';
 import { mascararEmail } from '../privacidade.ts';
 
 /** Página fixa (decidido); o limite não vai na URL. */
@@ -69,6 +70,12 @@ function ListaOperadores({ pagina }: { pagina: number }) {
         Operadores da Central, em ordem de cadastro. O e-mail aparece abreviado; o completo fica no
         detalhe de cada operador.
       </p>
+      <Link
+        to={`${CAMINHO_SEM_OPERADOR}?pagina=1`}
+        className="self-start font-semibold text-link underline underline-offset-2"
+      >
+        Cadastrar operador
+      </Link>
 
       <section aria-labelledby="titulo-lista-operadores" className="flex flex-col gap-3">
         <h2
@@ -182,30 +189,12 @@ function ConteudoPagina({
         </table>
       </div>
 
-      <nav aria-label="Paginação de operadores" className="flex items-center gap-4 text-sm">
-        <LinkPagina rotulo="Anterior" destino={pagina > 1 ? pagina - 1 : undefined} />
-        <span className="text-texto-sec">{`Página ${String(pagina)} de ${String(totalPaginas)}`}</span>
-        <LinkPagina rotulo="Próxima" destino={pagina < totalPaginas ? pagina + 1 : undefined} />
-      </nav>
+      <Paginacao
+        rotulo="Paginação de operadores"
+        pagina={pagina}
+        totalPaginas={totalPaginas}
+        linkDaPagina={linkDaPagina}
+      />
     </>
-  );
-}
-
-/** Sem destino: texto desabilitado, fora da tabulação (não é link). */
-function LinkPagina({ rotulo, destino }: { rotulo: string; destino: number | undefined }) {
-  if (destino === undefined) {
-    return (
-      <span aria-disabled="true" className="text-texto-sec">
-        {rotulo}
-      </span>
-    );
-  }
-  return (
-    <Link
-      to={linkDaPagina(destino)}
-      className="inline-flex min-h-11 items-center font-semibold text-link underline underline-offset-2"
-    >
-      {rotulo}
-    </Link>
   );
 }

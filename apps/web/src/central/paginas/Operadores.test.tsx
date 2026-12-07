@@ -428,18 +428,18 @@ describe('Operadores: detalhe', () => {
     await screen.findByText('operador-01@exemplo.invalid');
   });
 
-  test('escritas da 7a: "Revogar" por vigente e "Desativar operador"; status e cadastro ainda não', async () => {
+  test('escritas no detalhe: "Revogar", "Desativar operador" e "Alterar status da conta"; sem o cartão "Próximas entregas"', async () => {
     const { cliente } = clienteDetalhe();
     abrir(`/central/operadores/${ID}`, cliente);
     await screen.findByText('operador-01@exemplo.invalid');
-    expect(screen.getByText('Próximas entregas')).toBeInTheDocument();
-    expect(
-      screen.getByText('O status da conta e o cadastro de operadores chegam na próxima entrega.'),
-    ).toBeInTheDocument();
+    expect(screen.queryByText('Próximas entregas')).not.toBeInTheDocument();
+    expect(screen.queryByText(/próxima entrega/)).not.toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: 'Revogar Administrar permissões' }),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Desativar operador' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Alterar status da conta' })).toBeInTheDocument();
+    // Suspender e bloquear ficam DENTRO do painel de status; cadastrar, na tela própria.
     const botoes = screen.queryAllByRole('button').map((b) => b.textContent);
     for (const proibido of ['Cadastrar', 'Suspender', 'Bloquear']) {
       expect(botoes.some((b) => b.includes(proibido))).toBe(false);
