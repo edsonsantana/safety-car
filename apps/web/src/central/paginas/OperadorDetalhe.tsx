@@ -271,7 +271,8 @@ function Conteudo({
         painel = { tipo: 'status' };
         break;
       case 'cadastrar':
-        // O cadastro é retomado na lista de usuários sem operador, não aqui.
+      case 'alterar_parametro':
+        // Retomadas de outras telas (usuários sem operador; parâmetro), não daqui.
         return null;
       default:
         painel = { tipo: acao };

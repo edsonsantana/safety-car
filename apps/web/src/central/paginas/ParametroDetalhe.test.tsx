@@ -1,0 +1,635 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { axe } from 'vitest-axe';
+import {
+  euCom,
+  PARAMETROS_FICTICIOS,
+  type PerfilPermissao,
+  uuidFicticio,
+} from '../../testes/central.ts';
+import {
+  avisosDinamicos,
+  conferirQueOMotivoNaoVazou,
+  local,
+} from '../../testes/detalheOperador.tsx';
+import { Local } from '../../testes/RotasDetalhe.tsx';
+import { clienteCentralFalso, liberado, sessaoCentralFalsa } from '../../testes/sessaoCentral.tsx';
+import type { ClienteCentral, Resultado } from '../api/cliente.ts';
+import type { ErroCentral } from '../api/erros.ts';
+import type {
+  Eu,
+  Pagina,
+  ParametroVigente,
+  TrocaDeValorParametro,
+  VersaoParametro,
+} from '../api/tipos.ts';
+import { ContextoSessaoCentral } from '../autenticacao/contexto.ts';
+import type { ResultadoConfirmacao, SessaoCentral } from '../autenticacao/tipos.ts';
+import { itemMenu } from '../menu.ts';
+import { ExigePermissao } from './ExigePermissao.tsx';
+import { ParametroDetalhe } from './ParametroDetalhe.tsx';
+
+// Detalhe do parâmetro, histórico e alteração direta (etapa 8b). Tudo fictício.
+const ok = <T,>(valor: T): Resultado<T> => ({ ok: true, valor });
+const falha = (erro: ErroCentral): Resultado<never> => ({ ok: false, erro });
+const MOTIVO = 'Motivo fictício de teste da alteração do parâmetro';
+const CHAVE = 'alerta_documento_dias';
+const CAMINHO = `/central/parametros/${CHAVE}?pagina=1`;
+const EU_ID = uuidFicticio(0xe0);
+const OUTRO_ID = uuidFicticio(0xb012);
+const APROVADOR_ID = uuidFicticio(0xb013);
+
+function item(i: number): ParametroVigente {
+  const p = (PARAMETROS_FICTICIOS.itens as unknown as ParametroVigente[])[i];
+  if (p === undefined) throw new Error('fixture incompleta');
+  return p;
+}
+const COMUM = item(0);
+const SENSIVEL = item(1);
+
+const VERSOES: VersaoParametro[] = [
+  {
+    id: uuidFicticio(0x9a03),
+    valor: '30',
+    origem: 'central_direta',
+    referenciaAlinhamento: null,
+    motivo: '<b>Motivo</b> fictício\ncom duas linhas',
+    alteradoPor: OUTRO_ID,
+    aprovadoPor: null,
+    alteracaoId: null,
+    inicioVigencia: '2026-12-01T12:00:00.000Z',
+    fimVigencia: null,
+  },
+  {
+    id: uuidFicticio(0x9a02),
+    valor: '25',
+    origem: 'central_aprovada',
+    referenciaAlinhamento: 'Referência fictícia da aprovação',
+    motivo: 'Motivo fictício da versão aprovada',
+    alteradoPor: EU_ID,
+    aprovadoPor: APROVADOR_ID,
+    alteracaoId: uuidFicticio(0x9b01),
+    inicioVigencia: '2026-11-25T12:00:00.000Z',
+    fimVigencia: '2026-12-01T12:00:00.000Z',
+  },
+  {
+    id: uuidFicticio(0x9a01),
+    valor: '20',
+    origem: 'migracao',
+    referenciaAlinhamento: 'Referência fictícia da carga',
+    motivo: 'Carga inicial fictícia',
+    alteradoPor: null,
+    aprovadoPor: null,
+    alteracaoId: null,
+    inicioVigencia: '2026-11-23T12:00:00.000Z',
+    fimVigencia: '2026-11-25T12:00:00.000Z',
+  },
+];
+const paginaHistorico = (pagina: number, total = VERSOES.length): Pagina<VersaoParametro> => ({
+  pagina,
+  limite: 20,
+  total,
+  itens: VERSOES,
+});
+const TROCA: TrocaDeValorParametro = {
+  chave: CHAVE,
+  valor: '45',
+  valorAnterior: '30',
+  inicioVigencia: '2026-12-07T12:00:00.000Z',
+  valorId: uuidFicticio(0x9a04),
+};
+
+function eu(perfil: PerfilPermissao, otpRecente: boolean): Eu {
+  return {
+    ...euCom(perfil),
+    operadorId: EU_ID,
+    otp: otpRecente
+      ? { recente: true, validoAte: new Date(Date.now() + 5 * 60_000).toISOString() }
+      : { recente: false, validoAte: null },
+  };
+}
+
+function abrir({
+  perfil = 'administrarParametros',
+  caminho = CAMINHO,
+  otpRecente = true,
+  lista = [COMUM, SENSIVEL],
+  historico,
+  alterar,
+  sessao: parcial,
+}: {
+  perfil?: PerfilPermissao;
+  caminho?: string;
+  otpRecente?: boolean;
+  lista?: ParametroVigente[];
+  historico?: ClienteCentral['historicoParametro'];
+  alterar?: ClienteCentral['alterarParametro'];
+  sessao?: Partial<SessaoCentral>;
+} = {}) {
+  const parametros = vi.fn<ClienteCentral['parametros']>(() => Promise.resolve(ok(lista)));
+  const historicoParametro = vi.fn<ClienteCentral['historicoParametro']>(
+    historico ?? ((_chave, { pagina }) => Promise.resolve(ok(paginaHistorico(pagina)))),
+  );
+  const alterarParametro = vi.fn<ClienteCentral['alterarParametro']>(
+    alterar ?? (() => Promise.resolve(ok(TROCA))),
+  );
+  const cliente = clienteCentralFalso({ parametros, historicoParametro, alterarParametro });
+  const sessao = sessaoCentralFalsa({
+    acesso: liberado(eu(perfil, otpRecente)),
+    cliente,
+    ...parcial,
+  });
+  const resultado = render(
+    <ContextoSessaoCentral value={sessao}>
+      <MemoryRouter initialEntries={[caminho]}>
+        <Routes>
+          <Route
+            path="central/parametros/:chave"
+            element={
+              <ExigePermissao item={itemMenu('parametros')}>
+                <ParametroDetalhe />
+              </ExigePermissao>
+            }
+          />
+        </Routes>
+        <Local />
+      </MemoryRouter>
+    </ContextoSessaoCentral>,
+  );
+  return { ...resultado, sessao, parametros, historicoParametro, alterarParametro };
+}
+
+const historicoPronto = () => screen.findByRole('list', { name: 'Versões do valor' });
+const versao = (valor: string) => {
+  const lista = screen.getByRole('list', { name: 'Versões do valor' });
+  const alvo = within(lista)
+    .getAllByRole('listitem')
+    .find((li) => li.firstElementChild?.textContent.startsWith(valor));
+  if (alvo === undefined) throw new Error(`sem a versão ${valor}`);
+  return alvo;
+};
+const termo = (dentro: HTMLElement, rotulo: string) =>
+  within(dentro).getByText(rotulo, { selector: 'dt' }).nextElementSibling;
+
+async function revisar(valor: string, motivo = MOTIVO) {
+  await userEvent.click(await screen.findByRole('button', { name: 'Alterar valor' }));
+  await userEvent.type(screen.getByLabelText('Novo valor'), valor);
+  await userEvent.type(screen.getByLabelText('Motivo'), motivo);
+  await userEvent.click(screen.getByRole('button', { name: 'Revisar' }));
+}
+
+let gravacoes: ReturnType<typeof vi.spyOn>;
+beforeEach(() => {
+  gravacoes = vi.spyOn(Storage.prototype, 'setItem');
+});
+afterEach(() => {
+  conferirQueOMotivoNaoVazou(MOTIVO, gravacoes);
+});
+
+describe('detalhe e não encontrado', () => {
+  test('dados do parâmetro pela lista; histórico da página da URL, 20 por página', async () => {
+    const { parametros, historicoParametro } = abrir({
+      caminho: `/central/parametros/${CHAVE}?pagina=2`,
+    });
+    expect(screen.getByRole('heading', { level: 1, name: 'Parâmetro' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { level: 2, name: 'Alerta de vencimento de documento' }),
+    ).toBeInTheDocument();
+    const dados = screen.getByRole('region', { name: 'Alerta de vencimento de documento' });
+    expect(termo(dados, 'Valor vigente')).toHaveTextContent('30 dias');
+    expect(termo(dados, 'Faixa permitida')).toHaveTextContent('de 1 dia a 180 dias');
+    await historicoPronto();
+    expect(parametros).toHaveBeenCalledOnce();
+    expect(historicoParametro).toHaveBeenCalledWith(
+      CHAVE,
+      { pagina: 2, limite: 20 },
+      expect.any(AbortSignal),
+    );
+    expect(screen.getByRole('link', { name: 'Voltar para parâmetros' })).toHaveAttribute(
+      'href',
+      '/central/parametros',
+    );
+    await waitFor(() => {
+      expect(document.title).toBe('Parâmetro · Safety Car');
+    });
+  });
+
+  test.each([
+    ['fora do formato', '/central/parametros/Chave%20Ruim'],
+    ['com ponto', '/central/parametros/a.b'],
+  ])('chave %s: "Não encontrado." sem nenhuma chamada', (_nome, caminho) => {
+    const { parametros, historicoParametro } = abrir({ caminho });
+    expect(screen.getByText('Não encontrado.')).toBeInTheDocument();
+    expect(parametros).not.toHaveBeenCalled();
+    expect(historicoParametro).not.toHaveBeenCalled();
+  });
+
+  test('chave que não está na lista: o mesmo "Não encontrado.", sem pedir o histórico', async () => {
+    const { historicoParametro } = abrir({ caminho: '/central/parametros/parametro_inexistente' });
+    expect(await screen.findByText('Não encontrado.')).toBeInTheDocument();
+    expect(historicoParametro).not.toHaveBeenCalled();
+  });
+
+  test('erro na lista: texto do catálogo e "Tentar de novo"', async () => {
+    const parametros = vi
+      .fn<ClienteCentral['parametros']>()
+      .mockResolvedValueOnce(falha({ status: 503, codigo: 'servico_indisponivel' }));
+    const cliente = clienteCentralFalso({ parametros });
+    render(
+      <ContextoSessaoCentral
+        value={sessaoCentralFalsa({ acesso: liberado(eu('todas', true)), cliente })}
+      >
+        <MemoryRouter initialEntries={[CAMINHO]}>
+          <Routes>
+            <Route path="central/parametros/:chave" element={<ParametroDetalhe />} />
+          </Routes>
+        </MemoryRouter>
+      </ContextoSessaoCentral>,
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'A Central está indisponível no momento. Tente de novo.',
+    );
+    expect(screen.getByRole('button', { name: 'Tentar de novo' })).toBeInTheDocument();
+  });
+
+  test.each([['nenhuma'], ['conceder'], ['solicitarReajuste'], ['aprovarReajuste']] as [
+    PerfilPermissao,
+  ][])('perfil %s: "Acesso restrito", sem chamar a API', (perfil) => {
+    const { parametros, historicoParametro } = abrir({ perfil });
+    expect(screen.getByRole('heading', { level: 1, name: 'Acesso restrito' })).toBeInTheDocument();
+    expect(parametros).not.toHaveBeenCalled();
+    expect(historicoParametro).not.toHaveBeenCalled();
+  });
+});
+
+describe('histórico', () => {
+  test('origem, vigência, motivo e referência como TEXTO (nunca HTML)', async () => {
+    const { container } = abrir();
+    await historicoPronto();
+    const atual = versao('30 dias');
+    expect(within(atual).getByText('Alteração direta')).toBeInTheDocument();
+    expect(within(atual).getByText('Vigente')).toBeInTheDocument();
+    expect(termo(atual, 'Vigência')).toHaveTextContent(/^Desde /);
+    // O motivo com marcação aparece literal: nenhum <b> foi criado.
+    expect(termo(atual, 'Motivo')?.textContent).toBe('<b>Motivo</b> fictício\ncom duas linhas');
+    expect(container.querySelector('li b')).toBeNull();
+    expect(termo(atual, 'Referência')).toHaveTextContent('—');
+
+    const aprovada = versao('25 dias');
+    expect(within(aprovada).getByText('Aprovada por outra pessoa')).toBeInTheDocument();
+    expect(termo(aprovada, 'Vigência')).toHaveTextContent(/^De .+ até .+/);
+    expect(termo(aprovada, 'Referência')).toHaveTextContent('Referência fictícia da aprovação');
+
+    const carga = versao('20 dias');
+    expect(within(carga).getAllByText('Carga inicial')).toHaveLength(2);
+    expect(termo(carga, 'Alterado por')).toHaveTextContent('Carga inicial');
+  });
+
+  test('sem conceder_permissao: "Outra pessoa"; o próprio operador: "Você"; nenhum UUID', async () => {
+    abrir({ perfil: 'administrarParametros' });
+    await historicoPronto();
+    expect(termo(versao('30 dias'), 'Alterado por')).toHaveTextContent('Outra pessoa');
+    expect(termo(versao('25 dias'), 'Pedido por')).toHaveTextContent('Você');
+    expect(termo(versao('25 dias'), 'Aprovado por')).toHaveTextContent('Outra pessoa');
+    expect(screen.queryByRole('link', { name: /Ver operador/ })).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/00000000-|@/);
+  });
+
+  test('com conceder_permissao: link para o operador, com nome acessível único', async () => {
+    abrir({ perfil: 'todas' });
+    await historicoPronto();
+    const links = screen.getAllByRole('link', { name: /^Ver operador que / });
+    expect(links).toHaveLength(2);
+    expect(new Set(links.map((l) => l.getAttribute('aria-label'))).size).toBe(2);
+    expect(within(versao('30 dias')).getByRole('link')).toHaveAttribute(
+      'href',
+      `/central/operadores/${OUTRO_ID}`,
+    );
+    expect(within(versao('25 dias')).getByRole('link')).toHaveAttribute(
+      'href',
+      `/central/operadores/${APROVADOR_ID}`,
+    );
+    expect(termo(versao('25 dias'), 'Pedido por')).toHaveTextContent('Você');
+  });
+
+  test('paginação: "Página 2 de 3" e os links pela URL do detalhe', async () => {
+    abrir({
+      caminho: `/central/parametros/${CHAVE}?pagina=2`,
+      historico: (_c, { pagina }) => Promise.resolve(ok(paginaHistorico(pagina, 45))),
+    });
+    await historicoPronto();
+    expect(screen.getByText('Página 2 de 3.')).toHaveAttribute('role', 'status');
+    const nav = screen.getByRole('navigation', { name: 'Paginação do histórico' });
+    expect(within(nav).getByRole('link', { name: 'Anterior' })).toHaveAttribute(
+      'href',
+      `/central/parametros/${CHAVE}?pagina=1`,
+    );
+    expect(within(nav).getByRole('link', { name: 'Próxima' })).toHaveAttribute(
+      'href',
+      `/central/parametros/${CHAVE}?pagina=3`,
+    );
+  });
+
+  test('?pagina inválida vale como 1', async () => {
+    const { historicoParametro } = abrir({ caminho: `/central/parametros/${CHAVE}?pagina=abc` });
+    await historicoPronto();
+    expect(historicoParametro).toHaveBeenCalledWith(
+      CHAVE,
+      { pagina: 1, limite: 20 },
+      expect.any(AbortSignal),
+    );
+  });
+
+  test('erro no histórico: texto do catálogo e "Tentar de novo"', async () => {
+    abrir({
+      historico: () => Promise.resolve(falha({ status: 503, codigo: 'servico_indisponivel' })),
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'A Central está indisponível no momento. Tente de novo.',
+    );
+  });
+});
+
+describe('quem vê a alteração direta', () => {
+  test('sensível: só o aviso de pedido (próxima etapa), sem botão', async () => {
+    const { alterarParametro } = abrir({
+      perfil: 'todas',
+      caminho: '/central/parametros/limite_variacao_reajuste?pagina=1',
+    });
+    expect(
+      await screen.findByText(
+        'A mudança é por pedido e aprovação de outra pessoa (próxima etapa).',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Alterar valor' })).not.toBeInTheDocument();
+    expect(alterarParametro).not.toHaveBeenCalled();
+  });
+
+  test('só aprovar_alteracao_parametro: histórico sem o painel', async () => {
+    abrir({ perfil: 'aprovarParametro' });
+    await historicoPronto();
+    expect(screen.queryByRole('button', { name: 'Alterar valor' })).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/A alteração direta é feita por quem tem "Administrar parâmetros"/),
+    ).toBeInTheDocument();
+  });
+});
+
+describe('alteração direta (parâmetro comum)', () => {
+  test('o campo: foco no título, valor atual, faixa e unidade', async () => {
+    abrir();
+    await userEvent.click(await screen.findByRole('button', { name: 'Alterar valor' }));
+    expect(screen.getByRole('heading', { name: 'Alterar valor' })).toHaveFocus();
+    expect(screen.getByLabelText('Novo valor')).toHaveAccessibleDescription(
+      'Valor atual: 30 dias. Em dias, entre 1 e 180, sem casas decimais.',
+    );
+  });
+
+  test.each([
+    ['', 'Informe o novo valor.'],
+    ['abc', /Use só números/],
+    ['1e2', /Use só números/],
+    ['4,5', 'Este parâmetro é em dias inteiros: não use casas decimais.'],
+    ['181', 'O valor está fora da faixa permitida.'],
+    ['0', 'O valor está fora da faixa permitida.'],
+    ['30', 'O novo valor é igual ao vigente: não há nada a alterar.'],
+    ['030,000', 'O novo valor é igual ao vigente: não há nada a alterar.'],
+  ])('valor %j recusado na tela, sem chamar a API', async (valor, texto) => {
+    const { alterarParametro } = abrir();
+    await userEvent.click(await screen.findByRole('button', { name: 'Alterar valor' }));
+    if (valor !== '') await userEvent.type(screen.getByLabelText('Novo valor'), valor);
+    await userEvent.type(screen.getByLabelText('Motivo'), MOTIVO);
+    await userEvent.click(screen.getByRole('button', { name: 'Revisar' }));
+    expect(screen.getByText(texto)).toBeInTheDocument();
+    expect(screen.getByLabelText('Novo valor')).toHaveAttribute('aria-invalid', 'true');
+    expect(alterarParametro).not.toHaveBeenCalled();
+  });
+
+  test('revisão: "atual → novo", aviso reforçado e SEM caixa "Entendo"', async () => {
+    abrir();
+    await revisar('45');
+    expect(
+      await screen.findByRole('heading', { name: 'Revisar a alteração do valor' }),
+    ).toHaveFocus();
+    expect(screen.getByText('30 dias → 45 dias')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Nada é apagado: o valor atual fica no histórico\. Um valor errado só se corrige com uma nova alteração\./,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Confirmar e alterar o valor' })).toBeEnabled();
+  });
+
+  test('sucesso: PUT com o valor em TEXTO, aviso e recarga silenciosa da lista e do histórico', async () => {
+    const { alterarParametro, parametros, historicoParametro } = abrir();
+    await revisar(' 045 ');
+    let resolverLista: (() => void) | undefined;
+    parametros.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolverLista = () => {
+            r(ok([{ ...COMUM, valor: '45' }, SENSIVEL]));
+          };
+        }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar e alterar o valor' }));
+    expect(await screen.findByText('Valor alterado de 30 dias para 45 dias.')).toHaveAttribute(
+      'role',
+      'status',
+    );
+    expect(alterarParametro).toHaveBeenCalledOnce();
+    // O JSON leva o valor como texto canônico (" 045 " → "45"), nunca number.
+    expect(alterarParametro).toHaveBeenCalledWith(CHAVE, { valor: '45', motivo: MOTIVO });
+    // Recarga em silêncio: os dados anteriores seguem na tela, sem "Carregando parâmetro…".
+    expect(screen.queryByText('Carregando parâmetro…')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Histórico do valor' })).toBeVisible();
+    resolverLista?.();
+    await waitFor(() => {
+      expect(parametros).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(historicoParametro).toHaveBeenCalledTimes(2);
+    });
+    const dados = screen.getByRole('region', { name: 'Alerta de vencimento de documento' });
+    await waitFor(() => {
+      expect(termo(dados, 'Valor vigente')).toHaveTextContent('45 dias');
+    });
+    expect(screen.getByRole('button', { name: 'Alterar valor' })).toBeVisible();
+    expect(avisosDinamicos()).not.toContain('Motivo fictício');
+  });
+
+  test('valor "A definir": o aviso diz de onde saiu', async () => {
+    abrir({
+      lista: [{ ...COMUM, valor: null, vigenteDesde: null }],
+      alterar: () => Promise.resolve(ok({ ...TROCA, valorAnterior: null })),
+    });
+    await revisar('45');
+    expect(screen.getByText('A definir → 45 dias')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar e alterar o valor' }));
+    expect(
+      await screen.findByText('Valor alterado de A definir para 45 dias.'),
+    ).toBeInTheDocument();
+  });
+
+  test.each([
+    [422, 'valor_fora_da_faixa', /fora da faixa ou do tipo do parâmetro/],
+    [422, 'nada_a_alterar', 'O valor informado é igual ao vigente: não há nada a alterar.'],
+    [409, 'caminho_incorreto', /Este parâmetro é sensível/],
+    [403, 'acesso_negado', 'Você não tem acesso a isto.'],
+  ] as const)('%i %s: texto do catálogo, nunca o da API', async (status, codigo, texto) => {
+    abrir({ alterar: () => Promise.resolve(falha({ status, codigo })) });
+    await revisar('45');
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar e alterar o valor' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(texto);
+  });
+
+  test('tela desatualizada (CODIGOS_DESATUALIZADO): texto da ação, painel fechado e recarga', async () => {
+    const { parametros, historicoParametro } = abrir({
+      alterar: () => Promise.resolve(falha({ status: 409, codigo: 'pedido_em_aberto' })),
+    });
+    await revisar('45');
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar e alterar o valor' }));
+    expect(await screen.findByText('Os dados foram atualizados.')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(parametros).toHaveBeenCalledTimes(2);
+    });
+    expect(historicoParametro).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('button', { name: 'Alterar valor' })).toBeVisible();
+  });
+
+  test('"Fechar" volta ao botão', async () => {
+    abrir();
+    await userEvent.click(await screen.findByRole('button', { name: 'Alterar valor' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Fechar' }));
+    expect(screen.getByRole('button', { name: 'Alterar valor' })).toBeVisible();
+  });
+});
+
+describe('step-up e volta do redirect', () => {
+  test('preventivo: o PRÓPRIO clique abre o popup e, confirmado, envia', async () => {
+    const { sessao, alterarParametro } = abrir({ otpRecente: false });
+    await revisar('45');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar e alterar o valor' }));
+    expect(sessao.confirmarCodigo).toHaveBeenCalledOnce();
+    expect(alterarParametro).not.toHaveBeenCalled();
+    expect(await screen.findByText('Valor alterado de 30 dias para 45 dias.')).toBeInTheDocument();
+    expect(alterarParametro).toHaveBeenCalledOnce();
+  });
+
+  test('reativo: 401 otp_recente_exigido → "Confirmar código" → repete UMA vez', async () => {
+    const alterar = vi
+      .fn<ClienteCentral['alterarParametro']>()
+      .mockResolvedValueOnce(falha({ status: 401, codigo: 'otp_recente_exigido' }))
+      .mockResolvedValue(ok(TROCA));
+    const { alterarParametro } = abrir({ alterar });
+    await revisar('45');
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar e alterar o valor' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Confirmar código' }));
+    expect(await screen.findByText('Valor alterado de 30 dias para 45 dias.')).toBeInTheDocument();
+    expect(alterarParametro).toHaveBeenCalledTimes(2);
+  });
+
+  test('outra conta no popup: nada é enviado', async () => {
+    const confirmarCodigo = vi.fn(() => Promise.resolve<ResultadoConfirmacao>('outra_conta'));
+    const { alterarParametro } = abrir({ otpRecente: false, sessao: { confirmarCodigo } });
+    await revisar('45');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar e alterar o valor' }));
+    await waitFor(() => {
+      expect(confirmarCodigo).toHaveBeenCalledOnce();
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(alterarParametro).not.toHaveBeenCalled();
+  });
+
+  test('popup bloqueado → "Continuar nesta janela": ?retomar com o valor, sem o motivo', async () => {
+    const confirmarCodigo = vi.fn(() => Promise.resolve<ResultadoConfirmacao>('bloqueado'));
+    const confirmarCodigoNestaJanela = vi.fn<SessaoCentral['confirmarCodigoNestaJanela']>(() =>
+      Promise.resolve(),
+    );
+    abrir({
+      otpRecente: false,
+      caminho: `/central/parametros/${CHAVE}?pagina=2`,
+      sessao: { confirmarCodigo, confirmarCodigoNestaJanela },
+    });
+    await revisar('45');
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar e alterar o valor' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('o novo valor é mantido');
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar nesta janela' }));
+    expect(confirmarCodigoNestaJanela).toHaveBeenCalledWith(
+      `/central/parametros/${CHAVE}?pagina=2&retomar=alterar_parametro:45`,
+    );
+  });
+
+  test('?retomar=alterar_parametro:45: painel aberto com o valor; o parâmetro sai da URL', async () => {
+    abrir({ caminho: `/central/parametros/${CHAVE}?pagina=1&retomar=alterar_parametro:45` });
+    expect(await screen.findByText('Código confirmado')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Alterar valor' })).toHaveFocus();
+    expect(screen.getByLabelText('Novo valor')).toHaveValue('45');
+    expect(screen.getByLabelText('Motivo')).toHaveValue('');
+    expect(local()).toBe(`/central/parametros/${CHAVE}?pagina=1`);
+  });
+
+  test('valor decimal retomado aparece com vírgula', async () => {
+    abrir({
+      caminho:
+        '/central/parametros/limite_variacao_reajuste?pagina=1&retomar=alterar_parametro:2.5',
+      lista: [{ ...SENSIVEL, sensivel: false, caminho: 'direto' }],
+    });
+    expect(await screen.findByLabelText('Novo valor')).toHaveValue('2,5');
+  });
+
+  test.each([
+    ['valor igual ao vigente', 'alterar_parametro:30', 'administrarParametros', CHAVE],
+    ['fora da faixa', 'alterar_parametro:500', 'administrarParametros', CHAVE],
+    ['sem administrar_parametros', 'alterar_parametro:45', 'aprovarParametro', CHAVE],
+    ['parâmetro sensível', 'alterar_parametro:25', 'todas', 'limite_variacao_reajuste'],
+    ['formato com vírgula', 'alterar_parametro:4,5', 'administrarParametros', CHAVE],
+    ['outra ação', 'status:ativo', 'administrarParametros', CHAVE],
+  ] as [string, string, PerfilPermissao, string][])(
+    '%s: ignorado, mas sai da URL',
+    async (_nome, retomar, perfil, chave) => {
+      abrir({
+        perfil,
+        caminho: `/central/parametros/${chave}?pagina=1&retomar=${encodeURIComponent(retomar)}`,
+      });
+      await historicoPronto();
+      expect(screen.queryByText('Código confirmado')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Novo valor')).not.toBeInTheDocument();
+      expect(local()).toBe(`/central/parametros/${chave}?pagina=1`);
+    },
+  );
+});
+
+describe('acessibilidade', () => {
+  test('sem falhas: detalhe com histórico, campo com erro, revisão e erro do envio', async () => {
+    const { container } = abrir({
+      perfil: 'todas',
+      alterar: () => Promise.resolve(falha({ status: 422, codigo: 'valor_fora_da_faixa' })),
+    });
+    await historicoPronto();
+    expect(await axe(container)).toHaveNoViolations();
+    await userEvent.click(screen.getByRole('button', { name: 'Alterar valor' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Revisar' }));
+    expect(await axe(container)).toHaveNoViolations();
+    await userEvent.type(screen.getByLabelText('Novo valor'), '45');
+    await userEvent.type(screen.getByLabelText('Motivo'), MOTIVO);
+    await userEvent.click(screen.getByRole('button', { name: 'Revisar' }));
+    expect(await axe(container)).toHaveNoViolations();
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar e alterar o valor' }));
+    await screen.findByRole('alert');
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
+  test('sem falhas: não encontrado e sensível', async () => {
+    const { container, unmount } = abrir({ caminho: '/central/parametros/parametro_inexistente' });
+    await screen.findByText('Não encontrado.');
+    expect(await axe(container)).toHaveNoViolations();
+    unmount();
+    const sensivel = abrir({ caminho: '/central/parametros/limite_variacao_reajuste' });
+    await historicoPronto();
+    expect(await axe(sensivel.container)).toHaveNoViolations();
+  });
+});

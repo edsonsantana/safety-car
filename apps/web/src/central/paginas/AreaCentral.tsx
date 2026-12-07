@@ -13,6 +13,7 @@ import { MinhasPermissoes } from './MinhasPermissoes.tsx';
 import { OperadorDetalhe } from './OperadorDetalhe.tsx';
 import { Operadores } from './Operadores.tsx';
 import { PainelCentral } from './PainelCentral.tsx';
+import { ParametroDetalhe } from './ParametroDetalhe.tsx';
 import { Parametros } from './Parametros.tsx';
 import { RotaCentralProtegida } from './RotaCentralProtegida.tsx';
 
@@ -78,6 +79,14 @@ export function AreaCentral({ servico }: Props) {
               element={
                 <ExigePermissao item={PARAMETROS}>
                   <Parametros />
+                </ExigePermissao>
+              }
+            />
+            <Route
+              path="parametros/:chave"
+              element={
+                <ExigePermissao item={PARAMETROS}>
+                  <ParametroDetalhe />
                 </ExigePermissao>
               }
             />

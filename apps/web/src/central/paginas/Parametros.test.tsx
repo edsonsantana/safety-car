@@ -184,7 +184,7 @@ describe('lista de parâmetros', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Você não tem acesso a isto.');
   });
 
-  test('só leitura nesta sub-etapa: nenhum botão de escrita', async () => {
+  test('a lista é só leitura: nenhum botão de escrita (a alteração fica no detalhe)', async () => {
     abrir({ perfil: 'todas' });
     await screen.findByText('2 parâmetros.');
     expect(screen.queryAllByRole('button')).toHaveLength(0);
@@ -237,5 +237,18 @@ describe('guarda (administrar_parametros ou aprovar_alteracao_parametro)', () =>
       return texto;
     });
     expect(new Set(textos).size).toBe(1);
+  });
+});
+
+describe('"Ver detalhe" (etapa 8b)', () => {
+  test('cada cartão leva ao detalhe, com nome acessível único', async () => {
+    abrir();
+    await screen.findByText('2 parâmetros.');
+    expect(
+      screen.getByRole('link', { name: 'Ver detalhe de Alerta de vencimento de documento' }),
+    ).toHaveAttribute('href', '/central/parametros/alerta_documento_dias?pagina=1');
+    expect(
+      screen.getByRole('link', { name: 'Ver detalhe de Limite de variação do reajuste' }),
+    ).toHaveAttribute('href', '/central/parametros/limite_variacao_reajuste?pagina=1');
   });
 });

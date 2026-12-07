@@ -13,6 +13,9 @@ describe('?retomar=<acao>[:<valor>]', () => {
       'cadastrar:00000000-0000-4000-8000-0000000e2e10',
       { acao: 'cadastrar', valor: '00000000-0000-4000-8000-0000000e2e10' },
     ],
+    ['alterar_parametro:45', { acao: 'alterar_parametro', valor: '45' }],
+    ['alterar_parametro:25.5', { acao: 'alterar_parametro', valor: '25.5' }],
+    ['alterar_parametro:-1.25', { acao: 'alterar_parametro', valor: '-1.25' }],
   ])('aceita %s', (texto, esperado) => {
     expect(lerRetomada(texto)).toEqual(esperado);
   });
@@ -34,6 +37,14 @@ describe('?retomar=<acao>[:<valor>]', () => {
     ['valor fora do formato', 'conceder:Fora Do Formato'],
     ['caminho no valor', 'revogar:../eu'],
     ['texto livre (motivo nunca vai na URL)', 'conceder:analisar_cadastros:motivo'],
+    ['alterar_parametro sem valor', 'alterar_parametro'],
+    ['alterar_parametro com vírgula', 'alterar_parametro:4,5'],
+    ['alterar_parametro com expoente', 'alterar_parametro:1e2'],
+    ['alterar_parametro com 10 dígitos', 'alterar_parametro:1234567890'],
+    ['alterar_parametro com 7 casas', 'alterar_parametro:1.1234567'],
+    ['alterar_parametro com texto', 'alterar_parametro:motivo'],
+    ['alterar_parametro com ponto solto', 'alterar_parametro:45.'],
+    ['ação com sublinhado desconhecida', 'alterar_status:ativo'],
   ])('recusa: %s', (_nome, texto) => {
     expect(lerRetomada(texto)).toBeNull();
   });
@@ -47,6 +58,9 @@ describe('?retomar=<acao>[:<valor>]', () => {
     );
     expect(destinoComRetomada('/central/operadores/x', 2, 'status', 'bloqueado')).toBe(
       '/central/operadores/x?pagina=2&retomar=status:bloqueado',
+    );
+    expect(destinoComRetomada('/central/parametros/x', 1, 'alterar_parametro', '45.5')).toBe(
+      '/central/parametros/x?pagina=1&retomar=alterar_parametro:45.5',
     );
   });
 });

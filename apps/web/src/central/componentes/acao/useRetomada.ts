@@ -4,8 +4,9 @@ import { useSearchParams } from 'react-router';
 /**
  * Volta do redirect do step-up ("Continuar nesta janela"): ?retomar=<acao>[:<valor>].
  *
- * - Leva só a AÇÃO e, quando ela pede, o VALOR escolhido (o código da permissão, o novo status
- *   ou o id do usuário a cadastrar): nunca o motivo, que se perde no redirect (a tela avisa).
+ * - Leva só a AÇÃO e, quando ela pede, o VALOR escolhido (o código da permissão, o novo status,
+ *   o id do usuário a cadastrar ou o novo valor do parâmetro, em texto decimal com ponto): nunca
+ *   o motivo, que se perde no redirect (a tela avisa).
  * - É lido UMA vez e sai da URL com replace, valendo ou não.
  * - Só formato aqui: quem usa decide se a ação está disponível na tela e se o valor está entre
  *   os oferecidos; senão, é ignorado.
@@ -18,6 +19,7 @@ export const ACOES_RETOMAVEIS = [
   'ativar',
   'status',
   'cadastrar',
+  'alterar_parametro',
 ] as const;
 export type AcaoRetomavel = (typeof ACOES_RETOMAVEIS)[number];
 
@@ -31,7 +33,7 @@ export interface Retomada {
 }
 
 const PARAMETRO = 'retomar';
-const FORMATO = /^([a-z]{1,20})(?::([0-9a-zA-Z_-]{1,63}))?$/;
+const FORMATO = /^([a-z_]{1,20})(?::([0-9a-zA-Z_.-]{1,63}))?$/;
 const CODIGO = /^[a-z][a-z0-9_]{0,62}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -43,6 +45,8 @@ const VALOR_DA_ACAO: Readonly<Record<AcaoRetomavel, RegExp | null>> = {
   ativar: null,
   status: /^(ativo|suspenso|bloqueado)$/,
   cadastrar: UUID,
+  // O mesmo formato que a API aceita no valor do parâmetro (texto, com ponto).
+  alterar_parametro: /^-?\d{1,9}(\.\d{1,6})?$/,
 };
 
 const ehAcao = (texto: string): texto is AcaoRetomavel =>

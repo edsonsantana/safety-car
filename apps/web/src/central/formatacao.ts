@@ -1,4 +1,4 @@
-import type { StatusUsuario } from './api/tipos.ts';
+import type { OrigemValor, StatusUsuario } from './api/tipos.ts';
 
 /** Status do USUÁRIO (usuario.status), escrito por extenso. */
 export const ROTULO_STATUS_USUARIO: Readonly<Record<StatusUsuario, string>> = {
@@ -66,3 +66,14 @@ const NOMES_PARAMETRO: Readonly<Record<string, string>> = {
 
 export const nomeDoParametro = (chave: string): string =>
   Object.hasOwn(NOMES_PARAMETRO, chave) ? (NOMES_PARAMETRO[chave] ?? chave) : chave;
+
+/** Origem de cada versão do valor de um parâmetro (CHECK da 0018). */
+export const ROTULO_ORIGEM_VALOR: Readonly<Record<OrigemValor, string>> = {
+  migracao: 'Carga inicial',
+  central_direta: 'Alteração direta',
+  central_aprovada: 'Aprovada por outra pessoa',
+};
+
+/** O valor de um parâmetro para a tela: "A definir" quando não há (nunca zero). */
+export const valorParaTela = (valor: string | null, tipo: 'percentual' | 'dias'): string =>
+  valor === null ? 'A definir' : formatarValorParametro(valor, tipo);

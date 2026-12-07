@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { Link } from 'react-router';
 import { CartaoAviso } from '../../componentes/CartaoAviso.tsx';
 import { Titulo } from '../../paginas/Titulo.tsx';
 import type { ParametroVigente } from '../api/tipos.ts';
@@ -7,6 +8,9 @@ import { ErroCarga } from '../componentes/ErroCarga.tsx';
 import { Selo } from '../componentes/Selo.tsx';
 import { useCarga } from '../componentes/useCarga.ts';
 import { formatarDataHora, formatarValorParametro, nomeDoParametro } from '../formatacao.ts';
+import { itemMenu } from '../menu.ts';
+
+const CAMINHO_PARAMETROS = itemMenu('parametros').caminho;
 
 /**
  * Parâmetros de negócio (etapa 8a, só leitura): GET /central/parametros.
@@ -14,7 +18,8 @@ import { formatarDataHora, formatarValorParametro, nomeDoParametro } from '../fo
  * - sem valor vigente: "A definir" (nunca vale como zero);
  * - o caminho vem do catálogo: comum muda direto; sensível, por pedido e decisão de OUTRA pessoa
  *   (dois titulares, um de cada permissão);
- * - "Pedido em aberto" é só um sinal: os pedidos e as escritas chegam nas sub-etapas 8b a 8d.
+ * - "Pedido em aberto" é só um sinal: os pedidos chegam nas sub-etapas 8c e 8d;
+ * - "Ver detalhe" abre o histórico e, no comum, a alteração direta (8b).
  * A guarda (administrar_parametros ou aprovar_alteracao_parametro) fica na rota; a API e o banco
  * conferem de novo.
  */
@@ -103,6 +108,14 @@ function CartaoParametro({ parametro: p }: { parametro: ParametroVigente }) {
           <code className="break-all">{p.chave}</code>
         </dd>
       </dl>
+      <Link
+        to={`${CAMINHO_PARAMETROS}/${p.chave}?pagina=1`}
+        // O nome acessível começa pelo texto visível (WCAG 2.5.3) e o completa.
+        aria-label={`Ver detalhe de ${nome}`}
+        className="inline-flex min-h-11 items-center self-start font-semibold text-link underline underline-offset-2"
+      >
+        Ver detalhe
+      </Link>
     </li>
   );
 }
