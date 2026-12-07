@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Banco DESCARTÁVEL para validar à mão, de ponta a ponta, as escritas da Central (etapa 6:
 # "Conceder permissão"; etapa 7a: revogar, desativar e ativar; etapa 7b: status da conta e
-# cadastrar operador) SEM mexer no banco real nem no seu operador real. A validação manual
-# dessas escritas é SEMPRE aqui, nunca no banco real.
+# cadastrar operador; etapas 8a e 8b: parâmetros, detalhe e alteração direta) SEM mexer no
+# banco real nem no seu operador real. A validação manual dessas escritas é SEMPRE aqui, nunca
+# no banco real.
 #
 #   SAFETYCAR_E2E_SUB=<ID do SEU usuário no Keycloak deste ambiente> \
 #     bash db/scripts/preparar_e2e_central.sh [--banco safetycar_e2e] [--simular]
@@ -16,9 +17,12 @@
 #   3. pede para DIGITAR o nome do banco antes de criar;
 #   4. cria o banco (dono safetycar_migrator), aplica todas as migrações (os GRANTs de banco do
 #      app e da Central vêm da 0007 e da 0014, com current_database());
-#   5. semente: o administrador (perfil central, e-mail fictício, o SEU sub) com a concessão
-#      inicial de conceder_permissao, e operadores fictícios (@exemplo.invalid, 00000000-…),
-#      sem login, chamando as funções do banco como migrator (o ator é o administrador):
+#   5. semente: o administrador (perfil central, e-mail fictício, o SEU sub) com 2 permissões, a
+#      concessão inicial de conceder_permissao e administrar_parametros (concedida pelo
+#      alvo-revogar, porque ninguém concede a si mesmo: SC017; sem ela, "Alterar valor" ficaria
+#      inalcançável, já que "Conceder permissão" não aparece no próprio cadastro), e operadores
+#      fictícios (@exemplo.invalid, 00000000-…), sem login, chamando as funções do banco como
+#      migrator (o ator é o administrador, salvo nessa concessão):
 #        - operador-alvo: ativo, sem permissões (conceder);
 #        - alvo-revogar: ativo, com analisar_cadastros, administrar_parametros (sensível) e
 #          conceder_permissao (revogar; depois de revogar a dele, revogar a SUA dá
@@ -129,7 +133,9 @@ fi
 echo "== Banco descartável: $BANCO"
 echo "   - cria o banco e aplica as migrações (o safetycar não é tocado);"
 echo "   - administrador: usuário central fictício (admin-e2e@exemplo.invalid) com o SEU sub"
-echo "     (da variável SAFETYCAR_E2E_SUB, não mostrado) e a concessão inicial de conceder_permissao;"
+echo "     (da variável SAFETYCAR_E2E_SUB, não mostrado) com 2 permissões: a concessão inicial de"
+echo "     conceder_permissao e administrar_parametros (concedida pelo alvo-revogar: ninguém concede"
+echo "     a si mesmo); aprovar_alteracao_parametro não é concedida a ninguém;"
 echo "   - operadores fictícios, sem login (@exemplo.invalid): operador-alvo (conceder),"
 echo "     alvo-revogar (3 permissões), alvo-situacao (desativar/ativar), alvo-inativo e"
 echo "     alvo-status (status da conta);"
@@ -195,6 +201,8 @@ SELECT 1 FROM cadastrar_operador(:'admin', :'status_alvo', '[TESTE E2E] alvo do 
 SELECT 1 FROM conceder_permissao(:'admin', :'revogar', 'analisar_cadastros', '[TESTE E2E] para revogar') \g /dev/null
 SELECT 1 FROM conceder_permissao(:'admin', :'revogar', 'administrar_parametros', '[TESTE E2E] sensível, para revogar') \g /dev/null
 SELECT 1 FROM conceder_permissao(:'admin', :'revogar', 'conceder_permissao', '[TESTE E2E] segundo titular, para revogar') \g /dev/null
+-- O administrador não concede a si mesmo (SC017): quem concede é o alvo-revogar, já titular.
+SELECT 1 FROM conceder_permissao(:'revogar', :'admin', 'administrar_parametros', '[TESTE E2E] alterar parâmetro comum (8b)') \g /dev/null
 SELECT 1 FROM conceder_permissao(:'admin', :'inativo', 'analisar_cadastros', '[TESTE E2E] volta ao ativar') \g /dev/null
 SELECT 1 FROM conceder_permissao(:'admin', :'inativo', 'aprovar_reajuste_taxa', '[TESTE E2E] sensível, volta ao ativar') \g /dev/null
 SELECT 1 FROM definir_operador_ativo(:'admin', :'inativo', false, '[TESTE E2E] já começa inativo') \g /dev/null
@@ -203,6 +211,8 @@ SELECT 1 FROM conceder_permissao(:'admin', :'status_alvo', 'aprovar_reajuste_tax
 COMMIT;
 SELECT 'operadores: ' || count(*) || ' (inativos: ' || count(*) FILTER (WHERE NOT ativo) || ')' FROM operador_central;
 SELECT 'concessões vigentes: ' || count(*) FROM vw_permissao_vigente;
+SELECT 'suas permissões (administrador): ' || count(*) || ' (' || string_agg(permissao_codigo, ', ' ORDER BY permissao_codigo) || ')'
+  FROM vw_permissao_vigente WHERE operador_id = '00000000-0000-4000-8000-0000000e2e01';
 SELECT 'usuários da Central sem operador: ' || count(*) || ' (suspensos: '
        || count(*) FILTER (WHERE u.status = 'suspenso') || ')'
   FROM usuario u
@@ -217,7 +227,8 @@ cat <<TXT
    1. pare a API que estiver no ar e suba-a apontando para este banco (só no processo; o .env não muda):
         cd apps/api && API_DB_NOME=$BANCO npm run dev
    2. abra http://localhost:5173/central, entre com a SUA conta (código do autenticador);
-   3. Operadores (o seu, ad•••, tem o selo "Você"); cada um pelo e-mail fictício abreviado:
+   3. Operadores (o seu, ad•••, tem o selo "Você" e 2 permissões: "Administrar permissões" e
+      "Administrar parâmetros"); cada um pelo e-mail fictício abreviado:
       - op•••: Conceder permissão;
       - re•••: Revogar (comum, sensível e "Administrar permissões"); depois tente revogar a SUA
         "Administrar permissões": "último titular";
@@ -230,6 +241,9 @@ cat <<TXT
    4. Operadores → "Cadastrar operador": se••• (2 usuários, e-mail abreviado). Cadastre um: o
       e-mail completo só aparece na revisão, a caixa "Entendo" é obrigatória e o sucesso abre o
       detalhe do novo operador com o aviso. O suspenso mostra o aviso da conta não ativa.
+   5. Parâmetros (etapas 8a e 8b; roteiro em docs/DESENVOLVIMENTO.md): o comum "Alerta de
+      vencimento de documento" (30 dias) muda direto em "Ver detalhe" → "Alterar valor"; o
+      sensível não tem botão (pedido e aprovação ficam para as próximas etapas).
    No fim, pare a API e suba-a de novo sem API_DB_NOME (volta ao safetycar).
 
 TXT
