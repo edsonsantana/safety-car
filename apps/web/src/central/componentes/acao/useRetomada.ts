@@ -20,14 +20,16 @@ export const ACOES_RETOMAVEIS = [
   'status',
   'cadastrar',
   'alterar_parametro',
+  'pedir_parametro',
 ] as const;
 export type AcaoRetomavel = (typeof ACOES_RETOMAVEIS)[number];
 
 export interface Retomada {
   acao: AcaoRetomavel;
   /**
-   * O valor escolhido: o código da permissão (conceder, revogar), o novo status (status) ou o id
-   * do usuário (cadastrar, UUID em minúsculas); null nas ações sem valor.
+   * O valor escolhido: o código da permissão (conceder, revogar), o novo status (status), o id
+   * do usuário (cadastrar, UUID em minúsculas) ou o valor do parâmetro (alterar_parametro,
+   * pedir_parametro, texto decimal com ponto); null nas ações sem valor.
    */
   valor: string | null;
 }
@@ -36,6 +38,7 @@ const PARAMETRO = 'retomar';
 const FORMATO = /^([a-z_]{1,20})(?::([0-9a-zA-Z_.-]{1,63}))?$/;
 const CODIGO = /^[a-z][a-z0-9_]{0,62}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const VALOR_PARAMETRO = /^-?\d{1,9}(\.\d{1,6})?$/;
 
 /** Formato do valor de cada ação; null = a ação não aceita valor. */
 const VALOR_DA_ACAO: Readonly<Record<AcaoRetomavel, RegExp | null>> = {
@@ -46,7 +49,8 @@ const VALOR_DA_ACAO: Readonly<Record<AcaoRetomavel, RegExp | null>> = {
   status: /^(ativo|suspenso|bloqueado)$/,
   cadastrar: UUID,
   // O mesmo formato que a API aceita no valor do parâmetro (texto, com ponto).
-  alterar_parametro: /^-?\d{1,9}(\.\d{1,6})?$/,
+  alterar_parametro: VALOR_PARAMETRO,
+  pedir_parametro: VALOR_PARAMETRO,
 };
 
 const ehAcao = (texto: string): texto is AcaoRetomavel =>

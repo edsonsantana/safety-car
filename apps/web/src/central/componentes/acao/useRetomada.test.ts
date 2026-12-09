@@ -16,6 +16,8 @@ describe('?retomar=<acao>[:<valor>]', () => {
     ['alterar_parametro:45', { acao: 'alterar_parametro', valor: '45' }],
     ['alterar_parametro:25.5', { acao: 'alterar_parametro', valor: '25.5' }],
     ['alterar_parametro:-1.25', { acao: 'alterar_parametro', valor: '-1.25' }],
+    ['pedir_parametro:25', { acao: 'pedir_parametro', valor: '25' }],
+    ['pedir_parametro:25.75', { acao: 'pedir_parametro', valor: '25.75' }],
   ])('aceita %s', (texto, esperado) => {
     expect(lerRetomada(texto)).toEqual(esperado);
   });
@@ -44,6 +46,10 @@ describe('?retomar=<acao>[:<valor>]', () => {
     ['alterar_parametro com 7 casas', 'alterar_parametro:1.1234567'],
     ['alterar_parametro com texto', 'alterar_parametro:motivo'],
     ['alterar_parametro com ponto solto', 'alterar_parametro:45.'],
+    ['pedir_parametro sem valor', 'pedir_parametro'],
+    ['pedir_parametro com vírgula', 'pedir_parametro:4,5'],
+    ['pedir_parametro com expoente', 'pedir_parametro:1e2'],
+    ['pedir_parametro com texto (motivo nunca vai na URL)', 'pedir_parametro:motivo'],
     ['ação com sublinhado desconhecida', 'alterar_status:ativo'],
   ])('recusa: %s', (_nome, texto) => {
     expect(lerRetomada(texto)).toBeNull();
@@ -61,6 +67,9 @@ describe('?retomar=<acao>[:<valor>]', () => {
     );
     expect(destinoComRetomada('/central/parametros/x', 1, 'alterar_parametro', '45.5')).toBe(
       '/central/parametros/x?pagina=1&retomar=alterar_parametro:45.5',
+    );
+    expect(destinoComRetomada('/central/parametros/x', 2, 'pedir_parametro', '25.75')).toBe(
+      '/central/parametros/x?pagina=2&retomar=pedir_parametro:25.75',
     );
   });
 });

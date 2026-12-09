@@ -22,6 +22,7 @@ import type {
   Eu,
   Pagina,
   ParametroVigente,
+  PedidoParametroCriado,
   TrocaDeValorParametro,
   VersaoParametro,
 } from '../api/tipos.ts';
@@ -31,7 +32,7 @@ import { itemMenu } from '../menu.ts';
 import { ExigePermissao } from './ExigePermissao.tsx';
 import { ParametroDetalhe } from './ParametroDetalhe.tsx';
 
-// Detalhe do parâmetro, histórico e alteração direta (etapa 8b). Tudo fictício.
+// Detalhe do parâmetro, histórico, alteração direta (etapa 8b) e pedido (8c). Tudo fictício.
 const ok = <T,>(valor: T): Resultado<T> => ({ ok: true, valor });
 const falha = (erro: ErroCentral): Resultado<never> => ({ ok: false, erro });
 const MOTIVO = 'Motivo fictício de teste da alteração do parâmetro';
@@ -48,6 +49,10 @@ function item(i: number): ParametroVigente {
 }
 const COMUM = item(0);
 const SENSIVEL = item(1);
+/** O sensível da fixture tem pedido em aberto; aqui, sem pedido, para oferecer o painel. */
+const SENSIVEL_LIVRE: ParametroVigente = { ...SENSIVEL, pedidoEmAberto: false };
+const CHAVE_SENSIVEL = 'limite_variacao_reajuste';
+const CAMINHO_SENSIVEL = `/central/parametros/${CHAVE_SENSIVEL}?pagina=1`;
 
 const VERSOES: VersaoParametro[] = [
   {
@@ -93,6 +98,13 @@ const paginaHistorico = (pagina: number, total = VERSOES.length): Pagina<VersaoP
   total,
   itens: VERSOES,
 });
+const PEDIDO: PedidoParametroCriado = {
+  id: uuidFicticio(0x9b02),
+  chave: CHAVE_SENSIVEL,
+  valorNovo: '25',
+  valorNaCriacao: '20.50',
+  situacao: 'solicitado',
+};
 const TROCA: TrocaDeValorParametro = {
   chave: CHAVE,
   valor: '45',
@@ -118,6 +130,7 @@ function abrir({
   lista = [COMUM, SENSIVEL],
   historico,
   alterar,
+  solicitar,
   sessao: parcial,
 }: {
   perfil?: PerfilPermissao;
@@ -126,6 +139,7 @@ function abrir({
   lista?: ParametroVigente[];
   historico?: ClienteCentral['historicoParametro'];
   alterar?: ClienteCentral['alterarParametro'];
+  solicitar?: ClienteCentral['solicitarAlteracaoParametro'];
   sessao?: Partial<SessaoCentral>;
 } = {}) {
   const parametros = vi.fn<ClienteCentral['parametros']>(() => Promise.resolve(ok(lista)));
@@ -135,7 +149,15 @@ function abrir({
   const alterarParametro = vi.fn<ClienteCentral['alterarParametro']>(
     alterar ?? (() => Promise.resolve(ok(TROCA))),
   );
-  const cliente = clienteCentralFalso({ parametros, historicoParametro, alterarParametro });
+  const solicitarAlteracaoParametro = vi.fn<ClienteCentral['solicitarAlteracaoParametro']>(
+    solicitar ?? (() => Promise.resolve(ok(PEDIDO))),
+  );
+  const cliente = clienteCentralFalso({
+    parametros,
+    historicoParametro,
+    alterarParametro,
+    solicitarAlteracaoParametro,
+  });
   const sessao = sessaoCentralFalsa({
     acesso: liberado(eu(perfil, otpRecente)),
     cliente,
@@ -158,7 +180,14 @@ function abrir({
       </MemoryRouter>
     </ContextoSessaoCentral>,
   );
-  return { ...resultado, sessao, parametros, historicoParametro, alterarParametro };
+  return {
+    ...resultado,
+    sessao,
+    parametros,
+    historicoParametro,
+    alterarParametro,
+    solicitarAlteracaoParametro,
+  };
 }
 
 const historicoPronto = () => screen.findByRole('list', { name: 'Versões do valor' });
@@ -353,16 +382,13 @@ describe('histórico', () => {
 });
 
 describe('quem vê a alteração direta', () => {
-  test('sensível: só o aviso de pedido (próxima etapa), sem botão', async () => {
+  test('sensível: "Pedir alteração", nunca "Alterar valor"', async () => {
     const { alterarParametro } = abrir({
       perfil: 'todas',
-      caminho: '/central/parametros/limite_variacao_reajuste?pagina=1',
+      caminho: CAMINHO_SENSIVEL,
+      lista: [COMUM, SENSIVEL_LIVRE],
     });
-    expect(
-      await screen.findByText(
-        'A mudança é por pedido e aprovação de outra pessoa (próxima etapa).',
-      ),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Pedir alteração' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Alterar valor' })).not.toBeInTheDocument();
     expect(alterarParametro).not.toHaveBeenCalled();
   });
@@ -603,7 +629,286 @@ describe('step-up e volta do redirect', () => {
   );
 });
 
+async function revisarPedido(valor: string, motivo = MOTIVO) {
+  await userEvent.click(await screen.findByRole('button', { name: 'Pedir alteração' }));
+  await userEvent.type(screen.getByLabelText('Valor pedido'), valor);
+  await userEvent.type(screen.getByLabelText('Motivo'), motivo);
+  await userEvent.click(screen.getByRole('button', { name: 'Revisar' }));
+}
+const abrirSensivel = (opcoes: Parameters<typeof abrir>[0] = {}) =>
+  abrir({ caminho: CAMINHO_SENSIVEL, lista: [COMUM, SENSIVEL_LIVRE], ...opcoes });
+const CONFIRMAR_PEDIDO = 'Confirmar e pedir a alteração';
+const SUCESSO_PEDIDO = 'Pedido registrado. O valor só muda quando outra pessoa aprovar.';
+const JA_HA_PEDIDO =
+  'Já existe um pedido em aberto para este parâmetro; ele precisa ser decidido antes de um novo.';
+
+describe('pedido de alteração (parâmetro sensível, 8c)', () => {
+  test('o campo: foco no título, valor atual, faixa e unidade', async () => {
+    abrirSensivel();
+    await userEvent.click(await screen.findByRole('button', { name: 'Pedir alteração' }));
+    expect(screen.getByRole('heading', { name: 'Pedir alteração' })).toHaveFocus();
+    expect(screen.getByLabelText('Valor pedido')).toHaveAccessibleDescription(
+      'Valor atual: 20,5%. Em %, entre 1% e 50%, com até 2 casas decimais (vírgula ou ponto).',
+    );
+  });
+
+  test.each([
+    ['', 'Informe o novo valor.'],
+    ['abc', /Use só números/],
+    ['2,555', 'Use no máximo 2 casas decimais.'],
+    ['50,01', 'O valor está fora da faixa permitida.'],
+    ['20,5', 'O novo valor é igual ao vigente: não há nada a alterar.'],
+  ])('valor %j recusado na tela, sem chamar a API', async (valor, texto) => {
+    const { solicitarAlteracaoParametro } = abrirSensivel();
+    await userEvent.click(await screen.findByRole('button', { name: 'Pedir alteração' }));
+    if (valor !== '') await userEvent.type(screen.getByLabelText('Valor pedido'), valor);
+    await userEvent.type(screen.getByLabelText('Motivo'), MOTIVO);
+    await userEvent.click(screen.getByRole('button', { name: 'Revisar' }));
+    expect(screen.getByText(texto)).toBeInTheDocument();
+    expect(screen.getByLabelText('Valor pedido')).toHaveAttribute('aria-invalid', 'true');
+    expect(solicitarAlteracaoParametro).not.toHaveBeenCalled();
+  });
+
+  test('revisão: "atual → pedido", aviso forte de que NÃO muda agora, sem caixa "Entendo"', async () => {
+    abrirSensivel();
+    await revisarPedido('25');
+    expect(
+      await screen.findByRole('heading', { name: 'Revisar o pedido de alteração' }),
+    ).toHaveFocus();
+    expect(screen.getByText('20,5% → 25%')).toBeInTheDocument();
+    expect(screen.getByText('Só depois que outra pessoa aprovar o pedido.')).toBeInTheDocument();
+    expect(screen.getByText('Atenção: o valor NÃO muda agora')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /só vale depois que OUTRA pessoa, com "Aprovar alteração de parâmetro", aprovar o pedido/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Quem pede nunca decide o próprio pedido/)).toBeInTheDocument();
+    expect(screen.getByText('O pedido fica registrado com o motivo.')).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: CONFIRMAR_PEDIDO })).toBeEnabled();
+  });
+
+  test('sucesso: POST com o valor em TEXTO, aviso, recarga silenciosa e "Pedido em aberto"', async () => {
+    const { solicitarAlteracaoParametro, alterarParametro, parametros, historicoParametro } =
+      abrirSensivel();
+    await revisarPedido(' 25,75 ');
+    parametros.mockResolvedValueOnce(ok([COMUM, { ...SENSIVEL_LIVRE, pedidoEmAberto: true }]));
+    await userEvent.click(screen.getByRole('button', { name: CONFIRMAR_PEDIDO }));
+    expect(await screen.findByText(SUCESSO_PEDIDO)).toHaveAttribute('role', 'status');
+    expect(solicitarAlteracaoParametro).toHaveBeenCalledOnce();
+    expect(solicitarAlteracaoParametro).toHaveBeenCalledWith(CHAVE_SENSIVEL, {
+      valor: '25.75',
+      motivo: MOTIVO,
+    });
+    expect(alterarParametro).not.toHaveBeenCalled();
+    expect(screen.queryByText('Carregando parâmetro…')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(parametros).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(historicoParametro).toHaveBeenCalledTimes(2);
+    });
+    // O valor vigente não muda; o parâmetro passa a mostrar o pedido em aberto, sem o painel.
+    const dados = screen.getByRole('region', { name: 'Limite de variação do reajuste' });
+    expect(termo(dados, 'Valor vigente')).toHaveTextContent('20,5%');
+    expect(await within(dados).findByText('Pedido em aberto')).toBeInTheDocument();
+    expect(screen.getByText(JA_HA_PEDIDO)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Pedir alteração' })).not.toBeInTheDocument();
+    expect(avisosDinamicos()).not.toContain('Motivo fictício');
+  });
+
+  test('pedido em aberto: sem o painel, com a frase de espera e sem link', async () => {
+    const { solicitarAlteracaoParametro } = abrir({ perfil: 'todas', caminho: CAMINHO_SENSIVEL });
+    await historicoPronto();
+    const secao = screen.getByRole('region', { name: 'Alteração' });
+    expect(within(secao).getByText(JA_HA_PEDIDO)).toBeInTheDocument();
+    expect(within(secao).queryByRole('button')).not.toBeInTheDocument();
+    expect(within(secao).queryByRole('link')).not.toBeInTheDocument();
+    expect(solicitarAlteracaoParametro).not.toHaveBeenCalled();
+  });
+
+  test('só aprovar_alteracao_parametro: histórico e a nota de quem pede, sem painel', async () => {
+    abrirSensivel({ perfil: 'aprovarParametro' });
+    await historicoPronto();
+    expect(
+      screen.getByText('O pedido de alteração é feito por quem tem "Administrar parâmetros".'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Pedir alteração' })).not.toBeInTheDocument();
+  });
+
+  test.each([
+    [422, 'valor_fora_da_faixa', /fora da faixa ou do tipo do parâmetro/],
+    [422, 'nada_a_alterar', 'O valor informado é igual ao vigente: não há nada a alterar.'],
+    [409, 'caminho_incorreto', 'Este parâmetro é comum: a mudança é direta, sem pedido.'],
+    [403, 'acesso_negado', 'Você não tem acesso a isto.'],
+  ] as const)('%i %s: texto do catálogo, nunca o da API', async (status, codigo, texto) => {
+    abrirSensivel({ solicitar: () => Promise.resolve(falha({ status, codigo })) });
+    await revisarPedido('25');
+    await userEvent.click(screen.getByRole('button', { name: CONFIRMAR_PEDIDO }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(texto);
+  });
+
+  test('409 pedido_em_aberto (outra pessoa pediu antes): tela desatualizada e recarga', async () => {
+    const { parametros, historicoParametro } = abrirSensivel({
+      solicitar: () => Promise.resolve(falha({ status: 409, codigo: 'pedido_em_aberto' })),
+    });
+    await revisarPedido('25');
+    parametros.mockResolvedValueOnce(ok([COMUM, SENSIVEL]));
+    await userEvent.click(screen.getByRole('button', { name: CONFIRMAR_PEDIDO }));
+    expect(
+      await screen.findByText('Já existe um pedido em aberto para este parâmetro.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Os dados foram atualizados.')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(parametros).toHaveBeenCalledTimes(2);
+    });
+    expect(historicoParametro).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText(JA_HA_PEDIDO)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Pedir alteração' })).not.toBeInTheDocument();
+  });
+
+  test('step-up preventivo: o PRÓPRIO clique abre o popup e, confirmado, envia', async () => {
+    const { sessao, solicitarAlteracaoParametro } = abrirSensivel({ otpRecente: false });
+    await revisarPedido('25');
+    fireEvent.click(screen.getByRole('button', { name: CONFIRMAR_PEDIDO }));
+    expect(sessao.confirmarCodigo).toHaveBeenCalledOnce();
+    expect(solicitarAlteracaoParametro).not.toHaveBeenCalled();
+    expect(await screen.findByText(SUCESSO_PEDIDO)).toBeInTheDocument();
+    expect(solicitarAlteracaoParametro).toHaveBeenCalledOnce();
+  });
+
+  test('step-up reativo: 401 otp_recente_exigido → "Confirmar código" → repete UMA vez', async () => {
+    const solicitar = vi
+      .fn<ClienteCentral['solicitarAlteracaoParametro']>()
+      .mockResolvedValueOnce(falha({ status: 401, codigo: 'otp_recente_exigido' }))
+      .mockResolvedValue(ok(PEDIDO));
+    const { solicitarAlteracaoParametro } = abrirSensivel({ solicitar });
+    await revisarPedido('25');
+    await userEvent.click(screen.getByRole('button', { name: CONFIRMAR_PEDIDO }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Confirmar código' }));
+    expect(await screen.findByText(SUCESSO_PEDIDO)).toBeInTheDocument();
+    expect(solicitarAlteracaoParametro).toHaveBeenCalledTimes(2);
+  });
+
+  test('popup bloqueado → "Continuar nesta janela": ?retomar=pedir_parametro, sem o motivo', async () => {
+    const confirmarCodigo = vi.fn(() => Promise.resolve<ResultadoConfirmacao>('bloqueado'));
+    const confirmarCodigoNestaJanela = vi.fn<SessaoCentral['confirmarCodigoNestaJanela']>(() =>
+      Promise.resolve(),
+    );
+    abrirSensivel({
+      otpRecente: false,
+      caminho: `/central/parametros/${CHAVE_SENSIVEL}?pagina=2`,
+      sessao: { confirmarCodigo, confirmarCodigoNestaJanela },
+    });
+    await revisarPedido('25,5');
+    await userEvent.click(screen.getByRole('button', { name: CONFIRMAR_PEDIDO }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('o valor pedido é mantido');
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar nesta janela' }));
+    expect(confirmarCodigoNestaJanela).toHaveBeenCalledWith(
+      `/central/parametros/${CHAVE_SENSIVEL}?pagina=2&retomar=pedir_parametro:25.5`,
+    );
+  });
+
+  test('?retomar=pedir_parametro:25.5: painel aberto com o valor com vírgula; sai da URL', async () => {
+    abrirSensivel({ caminho: `${CAMINHO_SENSIVEL}&retomar=pedir_parametro:25.5` });
+    expect(await screen.findByText('Código confirmado')).toBeInTheDocument();
+    expect(
+      screen.getByText('Digite o motivo de novo para concluir o pedido de alteração.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Pedir alteração' })).toHaveFocus();
+    expect(screen.getByLabelText('Valor pedido')).toHaveValue('25,5');
+    expect(screen.getByLabelText('Motivo')).toHaveValue('');
+    expect(local()).toBe(CAMINHO_SENSIVEL);
+  });
+
+  test.each([
+    ['parâmetro comum', 'pedir_parametro:45', 'administrarParametros', CHAVE, [COMUM]],
+    [
+      'sem administrar_parametros',
+      'pedir_parametro:25',
+      'aprovarParametro',
+      CHAVE_SENSIVEL,
+      [SENSIVEL_LIVRE],
+    ],
+    [
+      'pedido já em aberto',
+      'pedir_parametro:25',
+      'administrarParametros',
+      CHAVE_SENSIVEL,
+      [SENSIVEL],
+    ],
+    [
+      'valor igual ao vigente',
+      'pedir_parametro:20.5',
+      'administrarParametros',
+      CHAVE_SENSIVEL,
+      [SENSIVEL_LIVRE],
+    ],
+    [
+      'fora da faixa',
+      'pedir_parametro:51',
+      'administrarParametros',
+      CHAVE_SENSIVEL,
+      [SENSIVEL_LIVRE],
+    ],
+    [
+      'casas demais',
+      'pedir_parametro:25.555',
+      'administrarParametros',
+      CHAVE_SENSIVEL,
+      [SENSIVEL_LIVRE],
+    ],
+    [
+      'formato com vírgula',
+      'pedir_parametro:25,5',
+      'administrarParametros',
+      CHAVE_SENSIVEL,
+      [SENSIVEL_LIVRE],
+    ],
+    [
+      'ação da alteração direta',
+      'alterar_parametro:25',
+      'administrarParametros',
+      CHAVE_SENSIVEL,
+      [SENSIVEL_LIVRE],
+    ],
+  ] as [string, string, PerfilPermissao, string, ParametroVigente[]][])(
+    '%s: ignorado, mas sai da URL',
+    async (_nome, retomar, perfil, chave, lista) => {
+      abrir({
+        perfil,
+        lista,
+        caminho: `/central/parametros/${chave}?pagina=1&retomar=${encodeURIComponent(retomar)}`,
+      });
+      await historicoPronto();
+      expect(screen.queryByText('Código confirmado')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Valor pedido')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('Novo valor')).not.toBeInTheDocument();
+      expect(local()).toBe(`/central/parametros/${chave}?pagina=1`);
+    },
+  );
+});
+
 describe('acessibilidade', () => {
+  test('sem falhas: pedido com erro no campo, revisão e erro do envio', async () => {
+    const { container } = abrirSensivel({
+      perfil: 'todas',
+      solicitar: () => Promise.resolve(falha({ status: 422, codigo: 'valor_fora_da_faixa' })),
+    });
+    await historicoPronto();
+    await userEvent.click(screen.getByRole('button', { name: 'Pedir alteração' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Revisar' }));
+    expect(await axe(container)).toHaveNoViolations();
+    await userEvent.type(screen.getByLabelText('Valor pedido'), '25');
+    await userEvent.type(screen.getByLabelText('Motivo'), MOTIVO);
+    await userEvent.click(screen.getByRole('button', { name: 'Revisar' }));
+    expect(await axe(container)).toHaveNoViolations();
+    await userEvent.click(screen.getByRole('button', { name: CONFIRMAR_PEDIDO }));
+    await screen.findByRole('alert');
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
   test('sem falhas: detalhe com histórico, campo com erro, revisão e erro do envio', async () => {
     const { container } = abrir({
       perfil: 'todas',

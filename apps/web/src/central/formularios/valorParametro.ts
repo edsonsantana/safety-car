@@ -1,4 +1,6 @@
-import type { ParametroVigente, TipoParametro } from '../api/tipos.ts';
+import type { AcaoOperador } from '../api/erros.ts';
+import type { CaminhoParametro, ParametroVigente, TipoParametro } from '../api/tipos.ts';
+import type { AcaoRetomavel } from '../componentes/acao/useRetomada.ts';
 
 /**
  * O novo valor de um parâmetro (etapa 8b), SEM passar por number: tudo é feito no texto.
@@ -8,6 +10,15 @@ import type { ParametroVigente, TipoParametro } from '../api/tipos.ts';
  *   com até 2 casas, dentro do mínimo e do máximo; e recusa o valor igual ao vigente
  *   (o banco daria 422 nada_a_alterar). Quem decide continua sendo a API e o banco.
  */
+
+/**
+ * A ação de cada caminho do catálogo (8b e 8c): a mesma no ?retomar= e no catálogo de erros
+ * (mensagemDaAcao).
+ */
+export const ACAO_DO_CAMINHO = {
+  direto: 'alterar_parametro',
+  pedido: 'pedir_parametro',
+} as const satisfies Record<CaminhoParametro, AcaoRetomavel & AcaoOperador>;
 
 export type ErroValor =
   'valor_vazio' | 'valor_formato' | 'valor_inteiro' | 'valor_casas' | 'valor_faixa' | 'valor_igual';

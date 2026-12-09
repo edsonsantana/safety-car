@@ -272,6 +272,7 @@ function Conteudo({
         break;
       case 'cadastrar':
       case 'alterar_parametro':
+      case 'pedir_parametro':
         // Retomadas de outras telas (usuários sem operador; parâmetro), não daqui.
         return null;
       default:

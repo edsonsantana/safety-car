@@ -6,12 +6,7 @@ import { Titulo } from '../../paginas/Titulo.tsx';
 import type { Resultado } from '../api/cliente.ts';
 import { type ErroCentral, mensagemDaAcao, mensagemDoErro } from '../api/erros.ts';
 import { ehChaveParametro } from '../api/guardas.ts';
-import type {
-  Pagina,
-  ParametroVigente,
-  TrocaDeValorParametro,
-  VersaoParametro,
-} from '../api/tipos.ts';
+import type { Pagina, ParametroVigente, VersaoParametro } from '../api/tipos.ts';
 import { useSessaoCentral } from '../autenticacao/contexto.ts';
 import { type Retomada, useRetomada } from '../componentes/acao/useRetomada.ts';
 import { ErroCarga } from '../componentes/ErroCarga.tsx';
@@ -24,9 +19,8 @@ import {
   nomeDoParametro,
   paginaDaUrl,
   ROTULO_ORIGEM_VALOR,
-  valorParaTela,
 } from '../formatacao.ts';
-import { validarNovoValor } from '../formularios/valorParametro.ts';
+import { ACAO_DO_CAMINHO, validarNovoValor } from '../formularios/valorParametro.ts';
 import { itemMenu } from '../menu.ts';
 import { AlterarParametro } from './AlterarParametro.tsx';
 import { PERMISSAO_ADMINISTRAR } from './ConcederPermissao.tsx';
@@ -49,13 +43,15 @@ type Aviso = { tipo: 'sucesso'; texto: string } | { tipo: 'desatualizado'; texto
  * - motivo e referência do histórico aparecem como TEXTO (o React escapa; nunca HTML);
  * - quem alterou ou aprovou: link para o operador só com conceder_permissao; senão "outra
  *   pessoa" ("Você" para o próprio operador); a carga inicial (migração) não tem pessoa;
- * - "Alterar valor" (★ PUT) só para parâmetro comum e com administrar_parametros; o sensível só
- *   avisa que a mudança é por pedido (8c); quem só aprova vê o histórico, sem painel;
+ * - só com administrar_parametros, um painel pelo caminho do catálogo: "Alterar valor" (★ PUT,
+ *   comum, 8b) ou "Pedir alteração" (★ POST de pedido, sensível, 8c); com pedido em aberto, o
+ *   sensível não oferece o painel (um novo só depois da decisão); quem só aprova vê o histórico
+ *   e a nota de quem altera ou pede, sem painel (a decisão é da 8d);
  * - sucesso e tela desatualizada são avisados aqui; a lista e o histórico recarregam em
  *   silêncio (os dados anteriores ficam na tela até a resposta);
- * - ?retomar=alterar_parametro:<valor> (volta do redirect do step-up) é lido uma vez, sai da URL
- *   e só vale se a alteração estiver disponível e o valor passar na validação; o motivo nunca
- *   vai na URL.
+ * - ?retomar=alterar_parametro:<valor> ou pedir_parametro:<valor> (volta do redirect do
+ *   step-up) é lido uma vez, sai da URL e só vale se for a ação do caminho do parâmetro, o painel
+ *   estiver disponível e o valor passar na validação; o motivo nunca vai na URL.
  */
 export function ParametroDetalhe() {
   const { chave = '' } = useParams();
@@ -125,15 +121,12 @@ function Conteudo({
     tentarLista();
     tentarHistorico();
   };
-  const tipo = parametro?.tipo ?? 'dias';
-  const aoConcluir = (troca: TrocaDeValorParametro) => {
-    recarregar({
-      tipo: 'sucesso',
-      texto: `Valor alterado de ${valorParaTela(troca.valorAnterior, tipo)} para ${formatarValorParametro(troca.valor, tipo)}.`,
-    });
+  const caminho = parametro?.caminho ?? 'direto';
+  const aoConcluir = (texto: string) => {
+    recarregar({ tipo: 'sucesso', texto });
   };
   const aoDesatualizado = (erro: ErroCentral) => {
-    recarregar({ tipo: 'desatualizado', texto: mensagemDaAcao('alterar_parametro', erro) });
+    recarregar({ tipo: 'desatualizado', texto: mensagemDaAcao(ACAO_DO_CAMINHO[caminho], erro) });
   };
 
   if (lista.tipo === 'carregando') return <p role="status">Carregando parâmetro…</p>;
@@ -144,14 +137,17 @@ function Conteudo({
 
   const permissoes = acesso.tipo === 'liberado' ? acesso.eu.permissoes : [];
   const eu = acesso.tipo === 'liberado' ? acesso.eu.operadorId : undefined;
-  const podeAlterar =
-    parametro.caminho === 'direto' && permissoes.some((p) => p.codigo === ADMINISTRAR_PARAMETROS);
+  const administra = permissoes.some((p) => p.codigo === ADMINISTRAR_PARAMETROS);
+  // Pedido em aberto: um novo só depois que esse for decidido (o banco recusaria, SC024).
+  const bloqueadoPorPedido = parametro.caminho === 'pedido' && parametro.pedidoEmAberto;
+  const podeAlterar = administra && !bloqueadoPorPedido;
   const veOperadores = permissoes.some((p) => p.codigo === PERMISSAO_ADMINISTRAR);
+  const textoBotao = parametro.caminho === 'direto' ? 'Alterar valor' : 'Pedir alteração';
 
-  // A retomada só vale se a alteração estiver disponível e o valor ainda for aceito.
+  // A retomada só vale se o painel deste caminho estiver disponível e o valor ainda for aceito.
   const valorRetomado =
     podeAlterar &&
-    retomadaAtiva?.acao === 'alterar_parametro' &&
+    retomadaAtiva?.acao === ACAO_DO_CAMINHO[parametro.caminho] &&
     retomadaAtiva.valor !== null &&
     validarNovoValor(retomadaAtiva.valor, parametro).ok
       ? retomadaAtiva.valor
@@ -182,17 +178,21 @@ function Conteudo({
         <h2 id="alteracao-parametro" className="text-lg font-bold text-marinho">
           Alteração
         </h2>
-        {parametro.caminho === 'pedido' ? (
+        {!administra ? (
           <p className="text-texto">
-            A mudança é por pedido e aprovação de outra pessoa (próxima etapa).
+            {parametro.caminho === 'direto'
+              ? 'A alteração direta é feita por quem tem "Administrar parâmetros".'
+              : 'O pedido de alteração é feito por quem tem "Administrar parâmetros".'}
           </p>
-        ) : !podeAlterar ? (
+        ) : bloqueadoPorPedido ? (
           <p className="text-texto">
-            A alteração direta é feita por quem tem &quot;Administrar parâmetros&quot;.
+            Já existe um pedido em aberto para este parâmetro; ele precisa ser decidido antes de um
+            novo.
           </p>
         ) : painelAberto ? (
           <AlterarParametro
-            key={`alterar:${valorRetomado ?? ''}`}
+            key={`${parametro.caminho}:${valorRetomado ?? ''}`}
+            modo={parametro.caminho}
             parametro={parametro}
             valorInicial={valorRetomado}
             paginaHistorico={pagina}
@@ -209,7 +209,7 @@ function Conteudo({
               setAberto(true);
             }}
           >
-            Alterar valor
+            {textoBotao}
           </Botao>
         )}
       </section>
