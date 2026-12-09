@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Banco DESCARTÁVEL para validar à mão, de ponta a ponta, as escritas da Central (etapa 6:
 # "Conceder permissão"; etapa 7a: revogar, desativar e ativar; etapa 7b: status da conta e
-# cadastrar operador; etapas 8a e 8b: parâmetros, detalhe e alteração direta) SEM mexer no
+# cadastrar operador; etapas 8a e 8b: parâmetros, detalhe e alteração direta; etapa 8d: pedidos
+# de alteração de parâmetro) SEM mexer no
 # banco real nem no seu operador real. A validação manual dessas escritas é SEMPRE aqui, nunca
 # no banco real.
 #
@@ -17,10 +18,11 @@
 #   3. pede para DIGITAR o nome do banco antes de criar;
 #   4. cria o banco (dono safetycar_migrator), aplica todas as migrações (os GRANTs de banco do
 #      app e da Central vêm da 0007 e da 0014, com current_database());
-#   5. semente: o administrador (perfil central, e-mail fictício, o SEU sub) com 2 permissões, a
-#      concessão inicial de conceder_permissao e administrar_parametros (concedida pelo
-#      alvo-revogar, porque ninguém concede a si mesmo: SC017; sem ela, "Alterar valor" ficaria
-#      inalcançável, já que "Conceder permissão" não aparece no próprio cadastro), e operadores
+#   5. semente: o administrador (perfil central, e-mail fictício, o SEU sub) com 3 permissões, a
+#      concessão inicial de conceder_permissao, administrar_parametros e
+#      aprovar_alteracao_parametro (as duas concedidas pelo alvo-revogar, porque ninguém concede
+#      a si mesmo: SC017; sem elas, "Alterar valor" e a decisão dos pedidos ficariam
+#      inalcançáveis, já que "Conceder permissão" não aparece no próprio cadastro), e operadores
 #      fictícios (@exemplo.invalid, 00000000-…), sem login, chamando as funções do banco como
 #      migrator (o ator é o administrador, salvo nessa concessão):
 #        - operador-alvo: ativo, sem permissões (conceder);
@@ -36,6 +38,11 @@
 #        - dois usuários da Central SEM operador (cadastrar operador): sem-operador-1 (conta
 #          ativa) e sem-operador-2 (conta suspensa: a revisão avisa que ele só acessa quando ela
 #          estiver ativa);
+#      e 3 pedidos de alteração de limite_variacao_reajuste, todos pedidos pelo alvo-revogar
+#      (quem decide é o administrador, com o SEU login; nenhum segundo login é preciso): um
+#      REJEITADO e um CANCELADO (pelo administrador como ator) e, por último, um EM ABERTO. Nenhum
+#      é aprovado: o limite continua 20%. Só há um parâmetro sensível e um pedido em aberto por
+#      vez: para outro cenário ao vivo de decisão, recrie o banco (--apagar e de novo);
 #   6. mostra como subir a API neste banco (API_DB_NOME, só no processo; o .env não muda);
 #   7. espera o fim do teste e apaga o banco quando você DIGITAR o nome de novo (Enter vazio
 #      mantém; apague depois com --apagar). Se algo falhar no meio, o banco criado é apagado.
@@ -133,14 +140,17 @@ fi
 echo "== Banco descartável: $BANCO"
 echo "   - cria o banco e aplica as migrações (o safetycar não é tocado);"
 echo "   - administrador: usuário central fictício (admin-e2e@exemplo.invalid) com o SEU sub"
-echo "     (da variável SAFETYCAR_E2E_SUB, não mostrado) com 2 permissões: a concessão inicial de"
-echo "     conceder_permissao e administrar_parametros (concedida pelo alvo-revogar: ninguém concede"
-echo "     a si mesmo); aprovar_alteracao_parametro não é concedida a ninguém;"
+echo "     (da variável SAFETYCAR_E2E_SUB, não mostrado) com 3 permissões: a concessão inicial de"
+echo "     conceder_permissao, administrar_parametros e aprovar_alteracao_parametro (as duas"
+echo "     concedidas pelo alvo-revogar: ninguém concede a si mesmo); 10 concessões vigentes ao todo;"
 echo "   - operadores fictícios, sem login (@exemplo.invalid): operador-alvo (conceder),"
 echo "     alvo-revogar (3 permissões), alvo-situacao (desativar/ativar), alvo-inativo e"
 echo "     alvo-status (status da conta);"
 echo "   - usuários da Central fictícios SEM operador: sem-operador-1 (ativo) e sem-operador-2"
-echo "     (suspenso), para cadastrar operador."
+echo "     (suspenso), para cadastrar operador;"
+echo "   - pedidos de alteração do limite de variação do reajuste (sensível), pedidos pelo"
+echo "     alvo-revogar: 1 rejeitado e 1 cancelado (pelo administrador) e 1 em aberto, por último;"
+echo "     nenhum aprovado: o limite continua 20%."
 if [[ "$SIMULAR" == "1" ]]; then
   echo "== Simulação: nada foi criado."
   exit 0
@@ -203,11 +213,20 @@ SELECT 1 FROM conceder_permissao(:'admin', :'revogar', 'administrar_parametros',
 SELECT 1 FROM conceder_permissao(:'admin', :'revogar', 'conceder_permissao', '[TESTE E2E] segundo titular, para revogar') \g /dev/null
 -- O administrador não concede a si mesmo (SC017): quem concede é o alvo-revogar, já titular.
 SELECT 1 FROM conceder_permissao(:'revogar', :'admin', 'administrar_parametros', '[TESTE E2E] alterar parâmetro comum (8b)') \g /dev/null
+SELECT 1 FROM conceder_permissao(:'revogar', :'admin', 'aprovar_alteracao_parametro', '[TESTE E2E] decidir pedidos de parâmetro (8d)') \g /dev/null
 SELECT 1 FROM conceder_permissao(:'admin', :'inativo', 'analisar_cadastros', '[TESTE E2E] volta ao ativar') \g /dev/null
 SELECT 1 FROM conceder_permissao(:'admin', :'inativo', 'aprovar_reajuste_taxa', '[TESTE E2E] sensível, volta ao ativar') \g /dev/null
 SELECT 1 FROM definir_operador_ativo(:'admin', :'inativo', false, '[TESTE E2E] já começa inativo') \g /dev/null
 SELECT 1 FROM conceder_permissao(:'admin', :'status_alvo', 'analisar_cadastros', '[TESTE E2E] deixa de valer e volta') \g /dev/null
 SELECT 1 FROM conceder_permissao(:'admin', :'status_alvo', 'aprovar_reajuste_taxa', '[TESTE E2E] sensível, deixa de valer e volta') \g /dev/null
+-- Pedidos de parâmetro (8d), todos do alvo-revogar (administrar_parametros). Um em aberto por
+-- parâmetro (SC024): cada um é decidido antes do próximo, e o em aberto fica por último.
+-- Nenhum é aprovado: o limite continua 20%.
+SELECT solicitar_alteracao_parametro(:'revogar', 'limite_variacao_reajuste', 25, '[TESTE E2E] pedido que será rejeitado') AS pedido_rejeitado \gset
+SELECT 1 FROM rejeitar_alteracao_parametro(:'admin', :'pedido_rejeitado', '[TESTE E2E] rejeitado pelo administrador') \g /dev/null
+SELECT solicitar_alteracao_parametro(:'revogar', 'limite_variacao_reajuste', 30, '[TESTE E2E] pedido que será cancelado') AS pedido_cancelado \gset
+SELECT 1 FROM cancelar_alteracao_parametro(:'admin', :'pedido_cancelado', '[TESTE E2E] cancelado pelo administrador') \g /dev/null
+SELECT 1 FROM solicitar_alteracao_parametro(:'revogar', 'limite_variacao_reajuste', 25, '[TESTE E2E] pedido em aberto, para decidir') \g /dev/null
 COMMIT;
 SELECT 'operadores: ' || count(*) || ' (inativos: ' || count(*) FILTER (WHERE NOT ativo) || ')' FROM operador_central;
 SELECT 'concessões vigentes: ' || count(*) FROM vw_permissao_vigente;
@@ -218,6 +237,14 @@ SELECT 'usuários da Central sem operador: ' || count(*) || ' (suspensos: '
   FROM usuario u
  WHERE u.perfil = 'central' AND u.excluido_em IS NULL
    AND NOT EXISTS (SELECT 1 FROM operador_central o WHERE o.usuario_id = u.id);
+SELECT 'pedidos de alteração de parâmetro: ' || count(*)
+       || ' (em aberto: ' || count(*) FILTER (WHERE situacao = 'solicitado')
+       || ', rejeitados: ' || count(*) FILTER (WHERE situacao = 'rejeitado')
+       || ', cancelados: ' || count(*) FILTER (WHERE situacao = 'cancelado')
+       || ', aprovados: ' || count(*) FILTER (WHERE situacao = 'aprovado') || ')'
+  FROM vw_parametro_alteracao;
+SELECT 'limite de variação do reajuste vigente: ' || valor || '%'
+  FROM vw_parametro_vigente WHERE chave = 'limite_variacao_reajuste';
 SQL
 
 trap - EXIT
@@ -227,8 +254,9 @@ cat <<TXT
    1. pare a API que estiver no ar e suba-a apontando para este banco (só no processo; o .env não muda):
         cd apps/api && API_DB_NOME=$BANCO npm run dev
    2. abra http://localhost:5173/central, entre com a SUA conta (código do autenticador);
-   3. Operadores (o seu, ad•••, tem o selo "Você" e 2 permissões: "Administrar permissões" e
-      "Administrar parâmetros"); cada um pelo e-mail fictício abreviado:
+   3. Operadores (o seu, ad•••, tem o selo "Você" e 3 permissões: "Administrar permissões",
+      "Administrar parâmetros" e "Aprovar alteração de parâmetro"; 10 concessões vigentes ao
+      todo); cada um pelo e-mail fictício abreviado:
       - op•••: Conceder permissão;
       - re•••: Revogar (comum, sensível e "Administrar permissões"); depois tente revogar a SUA
         "Administrar permissões": "último titular";
@@ -243,7 +271,10 @@ cat <<TXT
       detalhe do novo operador com o aviso. O suspenso mostra o aviso da conta não ativa.
    5. Parâmetros (etapas 8a e 8b; roteiro em docs/DESENVOLVIMENTO.md): o comum "Alerta de
       vencimento de documento" (30 dias) muda direto em "Ver detalhe" → "Alterar valor"; o
-      sensível não tem botão (pedido e aprovação ficam para as próximas etapas).
+      sensível "Limite de variação do reajuste" (20%) tem o selo "Pedido em aberto" e não
+      oferece "Pedir alteração" enquanto esse pedido não for decidido.
+   6. Pedidos de parâmetro (etapa 8d): 3 pedidos do re••• (1 rejeitado, 1 cancelado, 1 em
+      aberto). As telas e o roteiro da 8d ainda estão por escrever.
    No fim, pare a API e suba-a de novo sem API_DB_NOME (volta ao safetycar).
 
 TXT
