@@ -393,6 +393,21 @@ describe('quem vê a alteração direta', () => {
     expect(alterarParametro).not.toHaveBeenCalled();
   });
 
+  test('"Ver pedidos deste parâmetro": só no sensível, com ?chave=', async () => {
+    abrir({ caminho: CAMINHO_SENSIVEL });
+    expect(
+      await screen.findByRole('link', { name: 'Ver pedidos deste parâmetro' }),
+    ).toHaveAttribute('href', `/central/pedidos-parametro?pagina=1&chave=${CHAVE_SENSIVEL}`);
+  });
+
+  test('comum: sem "Ver pedidos deste parâmetro" (só o sensível tem pedidos)', async () => {
+    abrir();
+    await historicoPronto();
+    expect(
+      screen.queryByRole('link', { name: 'Ver pedidos deste parâmetro' }),
+    ).not.toBeInTheDocument();
+  });
+
   test('só aprovar_alteracao_parametro: histórico sem o painel', async () => {
     abrir({ perfil: 'aprovarParametro' });
     await historicoPronto();

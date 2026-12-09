@@ -1,4 +1,4 @@
-import type { OrigemValor, StatusUsuario } from './api/tipos.ts';
+import type { OrigemValor, SituacaoPedido, StatusUsuario } from './api/tipos.ts';
 
 /** Status do USUÁRIO (usuario.status), escrito por extenso. */
 export const ROTULO_STATUS_USUARIO: Readonly<Record<StatusUsuario, string>> = {
@@ -45,12 +45,17 @@ export function paginaDaUrl(valor: string | null): number | undefined {
  * zeros à direita das casas saem ("20.50" → "20,5"; "20.00" → "20"), a vírgula é a decimal e a
  * unidade vem do tipo ("20,5%", "30 dias", "1 dia"). Texto fora do formato fica como veio.
  */
-export function formatarValorParametro(valor: string, tipo: 'percentual' | 'dias'): string {
+export function formatarValorParametro(
+  valor: string,
+  /** Sem o tipo (ex.: catálogo indisponível), o número vai sem a unidade. */
+  tipo: 'percentual' | 'dias' | undefined,
+): string {
   const partes = /^(-?)(\d+)(?:\.(\d+))?$/.exec(valor);
   if (partes === null) return valor;
   const [, sinal = '', inteiro = '', casas = ''] = partes;
   const decimais = casas.replace(/0+$/, '');
   const numero = `${sinal}${inteiro}${decimais === '' ? '' : `,${decimais}`}`;
+  if (tipo === undefined) return numero;
   if (tipo === 'percentual') return `${numero}%`;
   return `${numero} ${numero === '1' || numero === '-1' ? 'dia' : 'dias'}`;
 }
@@ -72,6 +77,14 @@ export const ROTULO_ORIGEM_VALOR: Readonly<Record<OrigemValor, string>> = {
   migracao: 'Carga inicial',
   central_direta: 'Alteração direta',
   central_aprovada: 'Aprovada por outra pessoa',
+};
+
+/** Situação de um pedido de alteração de parâmetro (vw_parametro_alteracao, 0018). */
+export const ROTULO_SITUACAO_PEDIDO: Readonly<Record<SituacaoPedido, string>> = {
+  solicitado: 'Em aberto',
+  aprovado: 'Aprovado',
+  rejeitado: 'Rejeitado',
+  cancelado: 'Cancelado',
 };
 
 /** O valor de um parâmetro para a tela: "A definir" quando não há (nunca zero). */

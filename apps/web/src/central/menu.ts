@@ -76,6 +76,16 @@ export const ITENS_MENU: readonly ItemMenu[] = [
     exige: alguma('administrar_parametros', 'aprovar_alteracao_parametro'),
     pronto: true,
   },
+  {
+    id: 'pedidos-parametro',
+    rotulo: 'Pedidos de parâmetro',
+    // Não é /central/parametros/pedidos: "pedidos" tem o formato de uma chave de parâmetro e
+    // esconderia o detalhe de um parâmetro com esse nome (a API usa /parametro-alteracoes).
+    caminho: '/central/pedidos-parametro',
+    // GET /central/parametro-alteracoes (lista, etapa 8d-1): as mesmas permissões de leitura.
+    exige: alguma('administrar_parametros', 'aprovar_alteracao_parametro'),
+    pronto: true,
+  },
 ];
 
 /**

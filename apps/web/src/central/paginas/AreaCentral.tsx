@@ -15,6 +15,7 @@ import { Operadores } from './Operadores.tsx';
 import { PainelCentral } from './PainelCentral.tsx';
 import { ParametroDetalhe } from './ParametroDetalhe.tsx';
 import { Parametros } from './Parametros.tsx';
+import { PedidosParametro } from './PedidosParametro.tsx';
 import { RotaCentralProtegida } from './RotaCentralProtegida.tsx';
 
 interface Props {
@@ -31,6 +32,8 @@ const ITENS_EM_BREVE = ITENS_MENU.filter((item) => !item.pronto);
 const OPERADORES = itemMenu('operadores');
 /** Parâmetros (etapa 8a): a lista, atrás da MESMA exigência do item do menu. */
 const PARAMETROS = itemMenu('parametros');
+/** Pedidos de alteração de parâmetro (etapa 8d-1), com a exigência do próprio item do menu. */
+const PEDIDOS_PARAMETRO = itemMenu('pedidos-parametro');
 
 /**
  * Área da Central (/central/*), carregada sob demanda. Sessão própria, pelo client
@@ -87,6 +90,14 @@ export function AreaCentral({ servico }: Props) {
               element={
                 <ExigePermissao item={PARAMETROS}>
                   <ParametroDetalhe />
+                </ExigePermissao>
+              }
+            />
+            <Route
+              path="pedidos-parametro"
+              element={
+                <ExigePermissao item={PEDIDOS_PARAMETRO}>
+                  <PedidosParametro />
                 </ExigePermissao>
               }
             />

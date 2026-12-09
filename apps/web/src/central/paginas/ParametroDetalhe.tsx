@@ -10,6 +10,7 @@ import type { Pagina, ParametroVigente, VersaoParametro } from '../api/tipos.ts'
 import { useSessaoCentral } from '../autenticacao/contexto.ts';
 import { type Retomada, useRetomada } from '../componentes/acao/useRetomada.ts';
 import { ErroCarga } from '../componentes/ErroCarga.tsx';
+import { Pessoa } from '../componentes/Pessoa.tsx';
 import { Paginacao } from '../componentes/Paginacao.tsx';
 import { Selo } from '../componentes/Selo.tsx';
 import { type EstadoCarga, useCarga } from '../componentes/useCarga.ts';
@@ -26,7 +27,7 @@ import { AlterarParametro } from './AlterarParametro.tsx';
 import { PERMISSAO_ADMINISTRAR } from './ConcederPermissao.tsx';
 
 const CAMINHO_PARAMETROS = itemMenu('parametros').caminho;
-const CAMINHO_OPERADORES = itemMenu('operadores').caminho;
+const CAMINHO_PEDIDOS = itemMenu('pedidos-parametro').caminho;
 /** Página fixa do histórico (decidido); o limite não vai na URL. */
 const TAMANHO_PAGINA = 20;
 const ADMINISTRAR_PARAMETROS = 'administrar_parametros';
@@ -47,6 +48,7 @@ type Aviso = { tipo: 'sucesso'; texto: string } | { tipo: 'desatualizado'; texto
  *   comum, 8b) ou "Pedir alteração" (★ POST de pedido, sensível, 8c); com pedido em aberto, o
  *   sensível não oferece o painel (um novo só depois da decisão); quem só aprova vê o histórico
  *   e a nota de quem altera ou pede, sem painel (a decisão é da 8d);
+ * - no sensível, "Ver pedidos deste parâmetro" abre a lista de pedidos filtrada pela chave (8d-1);
  * - sucesso e tela desatualizada são avisados aqui; a lista e o histórico recarregam em
  *   silêncio (os dados anteriores ficam na tela até a resposta);
  * - ?retomar=alterar_parametro:<valor> ou pedir_parametro:<valor> (volta do redirect do
@@ -173,6 +175,14 @@ function Conteudo({
         ))}
 
       <DadosParametro parametro={parametro} />
+      {parametro.caminho === 'pedido' && (
+        <Link
+          to={`${CAMINHO_PEDIDOS}?pagina=1&chave=${chave}`}
+          className="self-start text-link underline underline-offset-2"
+        >
+          Ver pedidos deste parâmetro
+        </Link>
+      )}
 
       <section aria-labelledby="alteracao-parametro" className="flex flex-col gap-2">
         <h2 id="alteracao-parametro" className="text-lg font-bold text-marinho">
@@ -403,33 +413,5 @@ function ItemHistorico({
         <dd className="break-words">{v.referenciaAlinhamento ?? '—'}</dd>
       </dl>
     </li>
-  );
-}
-
-/** Quem alterou ou aprovou: link só com conceder_permissao; sem e-mail nem UUID na tela. */
-function Pessoa({
-  id,
-  eu,
-  veOperadores,
-  detalhe,
-}: {
-  id: string | null;
-  eu: string | undefined;
-  veOperadores: boolean;
-  /** Completa o nome acessível ("Ver operador que alterou a versão…"), único na página. */
-  detalhe: string;
-}) {
-  if (id === null) return <>—</>;
-  if (eu !== undefined && id.toLowerCase() === eu) return <>Você</>;
-  if (!veOperadores) return <>Outra pessoa</>;
-  return (
-    <Link
-      to={`${CAMINHO_OPERADORES}/${id.toLowerCase()}`}
-      // O nome acessível começa pelo texto visível (WCAG 2.5.3) e o completa.
-      aria-label={`Ver operador ${detalhe}`}
-      className="text-link underline underline-offset-2"
-    >
-      Ver operador
-    </Link>
   );
 }

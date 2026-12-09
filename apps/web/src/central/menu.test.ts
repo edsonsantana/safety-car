@@ -12,11 +12,19 @@ describe('menu por permissão', () => {
     ['conceder', ['painel', 'minhas-permissoes', 'operadores']],
     ['solicitarReajuste', ['painel', 'minhas-permissoes', 'reajustes', 'definicoes']],
     ['aprovarReajuste', ['painel', 'minhas-permissoes', 'reajustes', 'definicoes']],
-    ['administrarParametros', ['painel', 'minhas-permissoes', 'parametros']],
-    ['aprovarParametro', ['painel', 'minhas-permissoes', 'parametros']],
+    ['administrarParametros', ['painel', 'minhas-permissoes', 'parametros', 'pedidos-parametro']],
+    ['aprovarParametro', ['painel', 'minhas-permissoes', 'parametros', 'pedidos-parametro']],
     [
       'todas',
-      ['painel', 'minhas-permissoes', 'operadores', 'reajustes', 'definicoes', 'parametros'],
+      [
+        'painel',
+        'minhas-permissoes',
+        'operadores',
+        'reajustes',
+        'definicoes',
+        'parametros',
+        'pedidos-parametro',
+      ],
     ],
   ] as [PerfilPermissao, string[]][])('%s → %j', (perfil, esperados) => {
     expect(ids(perfil)).toEqual(esperados);
@@ -27,9 +35,16 @@ describe('menu por permissão', () => {
     expect(itensVisiveis(invertidas).map((i) => i.id)).toEqual(ITENS_MENU.map((i) => i.id));
   });
 
-  test('quem só pede ou aprova reajuste não vê "Parâmetros" (decidido)', () => {
-    expect(ids('solicitarReajuste')).not.toContain('parametros');
-    expect(ids('aprovarReajuste')).not.toContain('parametros');
+  test('quem só pede ou aprova reajuste não vê "Parâmetros" nem os pedidos (decidido)', () => {
+    for (const perfil of ['solicitarReajuste', 'aprovarReajuste'] as const) {
+      expect(ids(perfil)).not.toContain('parametros');
+      expect(ids(perfil)).not.toContain('pedidos-parametro');
+    }
+  });
+
+  test('"Pedidos de parâmetro" exige o mesmo que "Parâmetros" (8d-1)', () => {
+    expect(itemMenu('pedidos-parametro').exige).toEqual(itemMenu('parametros').exige);
+    expect(itemMenu('pedidos-parametro').caminho).toBe('/central/pedidos-parametro');
   });
 
   test('analisar_cadastros não tem item (sem rota na API)', () => {
@@ -45,12 +60,13 @@ describe('menu por permissão', () => {
     ).toEqual(['painel', 'minhas-permissoes']);
   });
 
-  test('itens prontos e "em breve" (Operadores na etapa 4; Parâmetros na 8a)', () => {
+  test('itens prontos e "em breve" (Operadores na etapa 4; Parâmetros na 8a; pedidos na 8d-1)', () => {
     expect(ITENS_MENU.filter((i) => i.pronto).map((i) => i.id)).toEqual([
       'painel',
       'minhas-permissoes',
       'operadores',
       'parametros',
+      'pedidos-parametro',
     ]);
   });
 

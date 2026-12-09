@@ -1,6 +1,6 @@
 import { classes } from '../../componentes/classes.ts';
-import type { StatusUsuario } from '../api/tipos.ts';
-import { ROTULO_STATUS_USUARIO, rotuloOperador } from '../formatacao.ts';
+import type { SituacaoPedido, StatusUsuario } from '../api/tipos.ts';
+import { ROTULO_SITUACAO_PEDIDO, ROTULO_STATUS_USUARIO, rotuloOperador } from '../formatacao.ts';
 
 /** Tons com pares de cor já conferidos no teste de contraste (estilos.test.ts). */
 const TONS = {
@@ -40,4 +40,16 @@ export function SeloStatusUsuario({ status }: { status: StatusUsuario }) {
 
 export function SeloOperador({ ativo }: { ativo: boolean }) {
   return <Selo texto={rotuloOperador(ativo)} tom={ativo ? 'positivo' : 'neutro'} />;
+}
+
+const TOM_SITUACAO_PEDIDO: Readonly<Record<SituacaoPedido, TomSelo>> = {
+  solicitado: 'atencao',
+  aprovado: 'positivo',
+  rejeitado: 'negativo',
+  cancelado: 'neutro',
+};
+
+/** Situação de um pedido de alteração de parâmetro ("Em aberto", "Aprovado"…). */
+export function SeloSituacaoPedido({ situacao }: { situacao: SituacaoPedido }) {
+  return <Selo texto={ROTULO_SITUACAO_PEDIDO[situacao]} tom={TOM_SITUACAO_PEDIDO[situacao]} />;
 }

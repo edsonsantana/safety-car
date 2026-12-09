@@ -50,6 +50,11 @@ describe('LayoutCentral', () => {
       'href',
       '/central/parametros',
     );
+    // Pedidos de parâmetro ganhou tela na etapa 8d-1.
+    expect(within(nav).getByRole('link', { name: 'Pedidos de parâmetro' })).toHaveAttribute(
+      'href',
+      '/central/pedidos-parametro',
+    );
     for (const rotulo of ['Reajustes', 'Primeira tarifa']) {
       expect(within(nav).queryByRole('link', { name: new RegExp(rotulo) })).not.toBeInTheDocument();
     }
@@ -62,7 +67,7 @@ describe('LayoutCentral', () => {
   test.each([
     ['nenhuma', ['Painel', 'Minhas permissões']],
     ['conceder', ['Painel', 'Minhas permissões', 'Operadores']],
-    ['aprovarParametro', ['Painel', 'Minhas permissões', 'Parâmetros']],
+    ['aprovarParametro', ['Painel', 'Minhas permissões', 'Parâmetros', 'Pedidos de parâmetro']],
     ['analisarCadastros', ['Painel', 'Minhas permissões']],
   ] as [PerfilPermissao, string[]][])('perfil %s: itens %j', (perfil, esperados) => {
     abrir(perfil);
