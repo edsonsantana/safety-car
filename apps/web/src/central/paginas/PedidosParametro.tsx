@@ -81,9 +81,12 @@ export function PedidosParametro() {
         só muda o valor quando outra pessoa, com &quot;Aprovar alteração de parâmetro&quot;, o
         aprova.
       </p>
-      <Filtros key={canonica} filtro={consulta.filtro} catalogo={catalogo} />
+      {/* Chaves com prefixo: são irmãos e, sem filtro, as duas URLs seriam iguais ("pagina=1").
+          Filtros remonta a cada mudança de URL; Lista só quando o filtro muda (não a página),
+          para o foco no título ao trocar de página. */}
+      <Filtros key={`filtros:${canonica}`} filtro={consulta.filtro} catalogo={catalogo} />
       <Lista
-        key={consultaParaUrl({ pagina: 1, filtro: consulta.filtro })}
+        key={`lista:${consultaParaUrl({ pagina: 1, filtro: consulta.filtro })}`}
         canonica={canonica}
         consulta={consulta}
         catalogo={catalogo}

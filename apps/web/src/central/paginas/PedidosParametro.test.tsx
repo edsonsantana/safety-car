@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
-import { describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, type MockInstance, test, vi } from 'vitest';
 import { axe } from 'vitest-axe';
 import {
   euCom,
@@ -135,6 +135,17 @@ const linha = (valor: string) => {
   return alvo;
 };
 const celulas = (tr: HTMLElement) => [...tr.querySelectorAll('th, td')].map((c) => c.textContent);
+
+// Todo aviso do React (chave repetida, act, prop inválida) vai ao console.error: aqui, falha o teste.
+let erroNoConsole: MockInstance<typeof console.error>;
+beforeEach(() => {
+  erroNoConsole = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+afterEach(() => {
+  const chamadas = erroNoConsole.mock.calls.map((argumentos) => argumentos.map(String).join(' '));
+  erroNoConsole.mockRestore();
+  expect(chamadas, 'console.error durante o teste').toEqual([]);
+});
 
 describe('lista', () => {
   test('título, 20 por página, sem filtro, e as linhas com nome, valores, situação, data e pessoa', async () => {
