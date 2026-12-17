@@ -408,6 +408,53 @@ describe('formulário de filtros', () => {
     });
     expect(screen.getByLabelText('Parâmetro')).toHaveValue('');
   });
+
+  test('"Limpar" na mesma URL depois de período invertido: erro some e campos vazios', async () => {
+    abrir({ caminho: `${CAMINHO}?pagina=1` });
+    await tabela();
+    fireEvent.change(screen.getByLabelText('Pedidos a partir de'), {
+      target: { value: '2026-12-17' },
+    });
+    fireEvent.change(screen.getByLabelText('Até (o dia entra no filtro)'), {
+      target: { value: '2026-12-01' },
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Filtrar' }));
+    expect(screen.getByText('A data final não pode ser anterior à inicial.')).toBeVisible();
+    expect(local()).toBe(`${CAMINHO}?pagina=1`);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Limpar' }));
+    expect(
+      screen.queryByText('A data final não pode ser anterior à inicial.'),
+    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Pedidos a partir de')).toHaveValue('');
+    expect(screen.getByLabelText('Até (o dia entra no filtro)')).toHaveValue('');
+    expect(screen.getByLabelText('Até (o dia entra no filtro)')).toHaveAttribute(
+      'aria-invalid',
+      'false',
+    );
+    expect(screen.getByLabelText('Situação')).toHaveValue('');
+    expect(screen.getByLabelText('Parâmetro')).toHaveValue('');
+    expect(local()).toBe(`${CAMINHO}?pagina=1`);
+  });
+
+  test('"Limpar" na mesma URL descarta o que foi digitado sem filtrar', async () => {
+    abrir({ caminho: `${CAMINHO}?pagina=1` });
+    await tabela();
+    await userEvent.selectOptions(screen.getByLabelText('Situação'), 'rejeitado');
+    await userEvent.selectOptions(screen.getByLabelText('Parâmetro'), CHAVE);
+    fireEvent.change(screen.getByLabelText('Pedidos a partir de'), {
+      target: { value: '2026-12-01' },
+    });
+    fireEvent.change(screen.getByLabelText('Até (o dia entra no filtro)'), {
+      target: { value: '2026-12-17' },
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Limpar' }));
+    expect(screen.getByLabelText('Situação')).toHaveValue('');
+    expect(screen.getByLabelText('Parâmetro')).toHaveValue('');
+    expect(screen.getByLabelText('Pedidos a partir de')).toHaveValue('');
+    expect(screen.getByLabelText('Até (o dia entra no filtro)')).toHaveValue('');
+    expect(local()).toBe(`${CAMINHO}?pagina=1`);
+  });
 });
 
 describe('acessibilidade', () => {

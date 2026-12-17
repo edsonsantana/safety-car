@@ -229,6 +229,13 @@ function Filtros({
         <Botao
           variante="secundario"
           onClick={() => {
+            // Se a URL já for a canônica sem filtros, a navegação não remonta o formulário:
+            // o estado local é zerado aqui.
+            setSituacao('');
+            setChave('');
+            setDe('');
+            setAte('');
+            setErroPeriodo(undefined);
             void navegar(linkDaConsulta({ pagina: 1, filtro: {} }));
           }}
         >
