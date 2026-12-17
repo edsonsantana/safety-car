@@ -163,6 +163,7 @@ describe('lista', () => {
       'Em aberto',
       expect.stringMatching(/^\d{2}\/12\/2026 \d{2}:\d{2}$/),
       'Outra pessoa',
+      'Ver pedido',
     ]);
     // Valor na criação nulo: "—"; zeros à direita saem; o próprio operador é "Você".
     expect(celulas(linha('— → 30%'))).toEqual([
@@ -171,11 +172,13 @@ describe('lista', () => {
       'Cancelado',
       expect.any(String),
       'Você',
+      'Ver pedido',
     ]);
     expect(within(linha('20% → 22%')).getByText('Aprovado')).toBeVisible();
     expect(within(linha('20% → 21%')).getByText('Rejeitado')).toBeVisible();
-    // Sem link para o detalhe ainda (8d-2) e nenhum dado de pessoa na tela.
-    expect(within(screen.getByRole('table')).queryByRole('link')).not.toBeInTheDocument();
+    // Sem conceder_permissao, o único link de cada linha é o do detalhe; nenhum dado de pessoa.
+    const links = within(screen.getByRole('table')).getAllByRole('link');
+    expect(links.map((l) => l.textContent)).toEqual(Array(4).fill('Ver pedido'));
     expect(document.body.textContent).not.toMatch(/00000000-|@/);
     await waitFor(() => {
       expect(document.title).toBe('Pedidos de parâmetro · Safety Car');
@@ -188,11 +191,30 @@ describe('lista', () => {
     const links = screen.getAllByRole('link', { name: /^Ver operador que pediu / });
     expect(links).toHaveLength(3);
     expect(new Set(links.map((l) => l.getAttribute('aria-label'))).size).toBe(3);
-    expect(within(linha('20,5% → 25%')).getByRole('link')).toHaveAttribute(
-      'href',
-      `/central/operadores/${OUTRO_ID}`,
+    expect(
+      within(linha('20,5% → 25%')).getByRole('link', { name: /^Ver operador / }),
+    ).toHaveAttribute('href', `/central/operadores/${OUTRO_ID}`);
+    expect(
+      within(linha('— → 30%')).queryByRole('link', { name: /^Ver operador / }),
+    ).not.toBeInTheDocument();
+  });
+
+  test('"Ver pedido": um por linha, nome acessível único, leva ao detalhe', async () => {
+    abrir({ perfil: 'todas' });
+    await tabela();
+    const links = screen.getAllByRole('link', { name: /^Ver pedido / });
+    expect(links).toHaveLength(4);
+    expect(new Set(links.map((l) => l.getAttribute('aria-label'))).size).toBe(4);
+    const aberto = within(linha('20,5% → 25%')).getByRole('link', { name: /^Ver pedido / });
+    expect(aberto).toHaveAccessibleName(
+      expect.stringMatching(
+        /^Ver pedido 20,5% → 25% de \d{2}\/12\/2026 \d{2}:\d{2} \(Limite de variação do reajuste\)$/,
+      ) as string,
     );
-    expect(within(linha('— → 30%')).queryByRole('link')).not.toBeInTheDocument();
+    expect(aberto).toHaveAttribute('href', `${CAMINHO}/${uuidFicticio(0x9b03)}`);
+    expect(
+      within(linha('— → 30%')).getByRole('link', { name: /^Ver pedido — → 30% de / }),
+    ).toHaveAttribute('href', `${CAMINHO}/${uuidFicticio(0x9b02)}`);
   });
 
   test('catálogo indisponível: a lista segue, sem a unidade', async () => {

@@ -53,7 +53,7 @@ const linkDaConsulta = (consulta: ConsultaPedidos) =>
  *   e-mail nem UUID na tela;
  * - ao trocar de página, o foco vai ao título da lista.
  * A guarda (administrar_parametros ou aprovar_alteracao_parametro) fica na rota; a API e o banco
- * conferem de novo. O detalhe e a decisão do pedido chegam na 8d-2 e na 8d-3.
+ * conferem de novo. Cada linha leva ao detalhe do pedido (8d-2); a decisão chega na 8d-3.
  */
 export function PedidosParametro() {
   const [parametros, setParametros] = useSearchParams();
@@ -353,17 +353,19 @@ function ConteudoPagina({
     <>
       {/* No celular, a tabela rola na horizontal; os links de cada linha são focáveis. */}
       <div className="overflow-x-auto rounded-xl border border-borda bg-branco">
-        <table className="w-full min-w-[720px] border-collapse text-left text-sm text-texto">
+        <table className="w-full min-w-[800px] border-collapse text-left text-sm text-texto">
           <caption className="sr-only">
             {`Pedidos de alteração de parâmetro, página ${String(consulta.pagina)} de ${String(totalPaginas)}`}
           </caption>
           <thead className="bg-fundo text-marinho">
             <tr>
-              {['Parâmetro', 'Valor', 'Situação', 'Pedido em', 'Pedido por'].map((coluna) => (
-                <th key={coluna} scope="col" className="px-3 py-2 font-bold">
-                  {coluna}
-                </th>
-              ))}
+              {['Parâmetro', 'Valor', 'Situação', 'Pedido em', 'Pedido por', 'Detalhe'].map(
+                (coluna) => (
+                  <th key={coluna} scope="col" className="px-3 py-2 font-bold">
+                    {coluna}
+                  </th>
+                ),
+              )}
             </tr>
           </thead>
           <tbody>
@@ -393,6 +395,16 @@ function ConteudoPagina({
                       veOperadores={veOperadores}
                       detalhe={`que pediu ${pedidoValor} para ${nome} em ${quando}`}
                     />
+                  </td>
+                  <td className="px-3 py-2 whitespace-nowrap">
+                    <Link
+                      to={`${CAMINHO_PEDIDOS}/${pedido.id.toLowerCase()}`}
+                      // O nome acessível começa pelo texto visível (WCAG 2.5.3) e o completa.
+                      aria-label={`Ver pedido ${naCriacao} → ${pedidoValor} de ${quando} (${nome})`}
+                      className="text-link underline underline-offset-2"
+                    >
+                      Ver pedido
+                    </Link>
                   </td>
                 </tr>
               );

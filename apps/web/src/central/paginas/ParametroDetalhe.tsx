@@ -21,6 +21,7 @@ import {
   paginaDaUrl,
   ROTULO_ORIGEM_VALOR,
 } from '../formatacao.ts';
+import { consultaParaUrl } from '../formularios/filtroPedidos.ts';
 import { ACAO_DO_CAMINHO, validarNovoValor } from '../formularios/valorParametro.ts';
 import { itemMenu } from '../menu.ts';
 import { AlterarParametro } from './AlterarParametro.tsx';
@@ -49,6 +50,8 @@ type Aviso = { tipo: 'sucesso'; texto: string } | { tipo: 'desatualizado'; texto
  *   sensível não oferece o painel (um novo só depois da decisão); quem só aprova vê o histórico
  *   e a nota de quem altera ou pede, sem painel (a decisão é da 8d);
  * - no sensível, "Ver pedidos deste parâmetro" abre a lista de pedidos filtrada pela chave (8d-1);
+ *   com pedido em aberto, "Ver o pedido em aberto" abre o detalhe dele (8d-2); no histórico, a
+ *   versão que veio de um pedido tem "Ver pedido";
  * - sucesso e tela desatualizada são avisados aqui; a lista e o histórico recarregam em
  *   silêncio (os dados anteriores ficam na tela até a resposta);
  * - ?retomar=alterar_parametro:<valor> ou pedir_parametro:<valor> (volta do redirect do
@@ -183,6 +186,9 @@ function Conteudo({
           Ver pedidos deste parâmetro
         </Link>
       )}
+      {parametro.caminho === 'pedido' && parametro.pedidoEmAberto && (
+        <LinkPedidoEmAberto chave={chave} />
+      )}
 
       <section aria-labelledby="alteracao-parametro" className="flex flex-col gap-2">
         <h2 id="alteracao-parametro" className="text-lg font-bold text-marinho">
@@ -234,6 +240,32 @@ function Conteudo({
         veOperadores={veOperadores}
       />
     </>
+  );
+}
+
+/**
+ * "Ver o pedido em aberto" (8d-2): o id vem de UMA consulta à lista de pedidos (o em aberto da
+ * chave, limite 1). Enquanto carrega, nada; se falhar ou não achar (decidido nesse meio-tempo),
+ * o link cai para a lista de pedidos filtrada, sem quebrar a tela.
+ */
+function LinkPedidoEmAberto({ chave }: { chave: string }) {
+  const { cliente } = useSessaoCentral();
+  const carregar = useCallback(
+    (sinal: AbortSignal) =>
+      cliente.alteracoesParametro({ pagina: 1, limite: 1, chave, situacao: 'solicitado' }, sinal),
+    [cliente, chave],
+  );
+  const { estado } = useCarga(`pedido-em-aberto:${chave}`, carregar);
+  if (estado.tipo === 'carregando') return null;
+  const id = estado.tipo === 'pronto' ? estado.valor.itens[0]?.id : undefined;
+  const destino =
+    id === undefined
+      ? `${CAMINHO_PEDIDOS}?${consultaParaUrl({ pagina: 1, filtro: { situacao: 'solicitado', chave } })}`
+      : `${CAMINHO_PEDIDOS}/${id.toLowerCase()}`;
+  return (
+    <Link to={destino} className="self-start text-link underline underline-offset-2">
+      Ver o pedido em aberto
+    </Link>
   );
 }
 
@@ -412,6 +444,16 @@ function ItemHistorico({
         <dt className="font-semibold">Referência</dt>
         <dd className="break-words">{v.referenciaAlinhamento ?? '—'}</dd>
       </dl>
+      {v.alteracaoId !== null && (
+        <Link
+          to={`${CAMINHO_PEDIDOS}/${v.alteracaoId.toLowerCase()}`}
+          // O nome acessível começa pelo texto visível (WCAG 2.5.3) e o completa (único na lista).
+          aria-label={`Ver pedido da versão ${valor} de ${formatarDataHora(v.inicioVigencia)}`}
+          className="self-start text-sm text-link underline underline-offset-2"
+        >
+          Ver pedido
+        </Link>
+      )}
     </li>
   );
 }

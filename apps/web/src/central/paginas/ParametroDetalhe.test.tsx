@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, type MockInstance, test, vi } from 'vitest';
 import { axe } from 'vitest-axe';
 import {
   euCom,
@@ -19,6 +19,7 @@ import { clienteCentralFalso, liberado, sessaoCentralFalsa } from '../../testes/
 import type { ClienteCentral, Resultado } from '../api/cliente.ts';
 import type { ErroCentral } from '../api/erros.ts';
 import type {
+  AlteracaoParametroResumo,
   Eu,
   Pagina,
   ParametroVigente,
@@ -129,6 +130,7 @@ function abrir({
   otpRecente = true,
   lista = [COMUM, SENSIVEL],
   historico,
+  alteracoes,
   alterar,
   solicitar,
   sessao: parcial,
@@ -138,6 +140,8 @@ function abrir({
   otpRecente?: boolean;
   lista?: ParametroVigente[];
   historico?: ClienteCentral['historicoParametro'];
+  /** A consulta do pedido em aberto (8d-2); sem ela, a do cliente falso nunca resolve. */
+  alteracoes?: ClienteCentral['alteracoesParametro'];
   alterar?: ClienteCentral['alterarParametro'];
   solicitar?: ClienteCentral['solicitarAlteracaoParametro'];
   sessao?: Partial<SessaoCentral>;
@@ -152,9 +156,13 @@ function abrir({
   const solicitarAlteracaoParametro = vi.fn<ClienteCentral['solicitarAlteracaoParametro']>(
     solicitar ?? (() => Promise.resolve(ok(PEDIDO))),
   );
+  const alteracoesParametro = vi.fn<ClienteCentral['alteracoesParametro']>(
+    alteracoes ?? (() => new Promise(() => undefined)),
+  );
   const cliente = clienteCentralFalso({
     parametros,
     historicoParametro,
+    alteracoesParametro,
     alterarParametro,
     solicitarAlteracaoParametro,
   });
@@ -185,6 +193,7 @@ function abrir({
     sessao,
     parametros,
     historicoParametro,
+    alteracoesParametro,
     alterarParametro,
     solicitarAlteracaoParametro,
   };
@@ -336,7 +345,8 @@ describe('histórico', () => {
       'href',
       `/central/operadores/${OUTRO_ID}`,
     );
-    expect(within(versao('25 dias')).getByRole('link')).toHaveAttribute(
+    // A versão aprovada tem também "Ver pedido" (8d-2).
+    expect(within(versao('25 dias')).getByRole('link', { name: /^Ver operador / })).toHaveAttribute(
       'href',
       `/central/operadores/${APROVADOR_ID}`,
     );
@@ -415,6 +425,122 @@ describe('quem vê a alteração direta', () => {
     expect(
       screen.getByText(/A alteração direta é feita por quem tem "Administrar parâmetros"/),
     ).toBeInTheDocument();
+  });
+});
+
+const ID_EM_ABERTO = uuidFicticio(0x9b09);
+const RESUMO_EM_ABERTO: AlteracaoParametroResumo = {
+  id: ID_EM_ABERTO,
+  chave: CHAVE_SENSIVEL,
+  valorNovo: '25',
+  valorNaCriacao: '20.50',
+  situacao: 'solicitado',
+  solicitadoPor: OUTRO_ID,
+  solicitadoEm: '2026-12-08T12:00:00.000Z',
+  decididoPor: null,
+  decididoEm: null,
+  inicioEfetivo: null,
+};
+const umaPagina = (itens: AlteracaoParametroResumo[]) =>
+  Promise.resolve(
+    ok<Pagina<AlteracaoParametroResumo>>({ pagina: 1, limite: 1, total: itens.length, itens }),
+  );
+const LISTA_EM_ABERTO = `/central/pedidos-parametro?pagina=1&situacao=solicitado&chave=${CHAVE_SENSIVEL}`;
+
+describe('links para os pedidos (8d-2)', () => {
+  // Todo aviso do React vai ao console.error: aqui, falha o teste.
+  let erroNoConsole: MockInstance<typeof console.error>;
+  beforeEach(() => {
+    erroNoConsole = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    const chamadas = erroNoConsole.mock.calls.map((a) => a.map(String).join(' '));
+    erroNoConsole.mockRestore();
+    expect(chamadas, 'console.error durante o teste').toEqual([]);
+  });
+
+  test('pedido em aberto: UMA consulta (limite 1) e "Ver o pedido em aberto" leva ao detalhe', async () => {
+    const { alteracoesParametro } = abrir({
+      perfil: 'aprovarParametro',
+      caminho: CAMINHO_SENSIVEL,
+      alteracoes: () => umaPagina([RESUMO_EM_ABERTO]),
+    });
+    expect(await screen.findByRole('link', { name: 'Ver o pedido em aberto' })).toHaveAttribute(
+      'href',
+      `/central/pedidos-parametro/${ID_EM_ABERTO}`,
+    );
+    expect(alteracoesParametro).toHaveBeenCalledOnce();
+    expect(alteracoesParametro).toHaveBeenCalledWith(
+      { pagina: 1, limite: 1, chave: CHAVE_SENSIVEL, situacao: 'solicitado' },
+      expect.any(AbortSignal),
+    );
+    await historicoPronto();
+  });
+
+  test.each([
+    [
+      'a consulta falha',
+      () => Promise.resolve(falha({ status: 503, codigo: 'servico_indisponivel' })),
+    ],
+    ['a consulta vem vazia (decidido nesse meio-tempo)', () => umaPagina([])],
+  ] as [string, ClienteCentral['alteracoesParametro']][])(
+    '%s: o link cai para a lista filtrada, sem quebrar a tela',
+    async (_nome, alteracoes) => {
+      abrir({ caminho: CAMINHO_SENSIVEL, alteracoes });
+      expect(await screen.findByRole('link', { name: 'Ver o pedido em aberto' })).toHaveAttribute(
+        'href',
+        LISTA_EM_ABERTO,
+      );
+      await historicoPronto();
+      // Nenhum aviso de erro por causa da consulta extra.
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    },
+  );
+
+  test('sem pedido em aberto, ou parâmetro comum: sem o link e sem a consulta', async () => {
+    const sensivel = abrir({
+      caminho: CAMINHO_SENSIVEL,
+      lista: [COMUM, SENSIVEL_LIVRE],
+      alteracoes: () => umaPagina([]),
+    });
+    await historicoPronto();
+    expect(screen.queryByRole('link', { name: 'Ver o pedido em aberto' })).not.toBeInTheDocument();
+    expect(sensivel.alteracoesParametro).not.toHaveBeenCalled();
+    sensivel.unmount();
+
+    const comum = abrir({ lista: [{ ...COMUM, pedidoEmAberto: true }] });
+    await historicoPronto();
+    expect(screen.queryByRole('link', { name: 'Ver o pedido em aberto' })).not.toBeInTheDocument();
+    expect(comum.alteracoesParametro).not.toHaveBeenCalled();
+  });
+
+  test('histórico: só a versão que veio de um pedido tem "Ver pedido", com nome acessível único', async () => {
+    abrir();
+    await historicoPronto();
+    const links = screen.getAllByRole('link', { name: /^Ver pedido / });
+    expect(links).toHaveLength(1);
+    expect(within(versao('25 dias')).getByRole('link', { name: /^Ver pedido / })).toHaveAttribute(
+      'href',
+      `/central/pedidos-parametro/${uuidFicticio(0x9b01)}`,
+    );
+    expect(links[0]).toHaveAccessibleName(
+      expect.stringMatching(
+        /^Ver pedido da versão 25 dias de \d{2}\/11\/2026 \d{2}:\d{2}$/,
+      ) as string,
+    );
+    expect(within(versao('30 dias')).queryByRole('link', { name: /^Ver pedido/ })).toBeNull();
+    expect(within(versao('20 dias')).queryByRole('link', { name: /^Ver pedido/ })).toBeNull();
+  });
+
+  test('sem falhas de acessibilidade: sensível com o link do pedido em aberto', async () => {
+    const { container } = abrir({
+      perfil: 'todas',
+      caminho: CAMINHO_SENSIVEL,
+      alteracoes: () => umaPagina([RESUMO_EM_ABERTO]),
+    });
+    await screen.findByRole('link', { name: 'Ver o pedido em aberto' });
+    await historicoPronto();
+    expect(await axe(container)).toHaveNoViolations();
   });
 });
 
