@@ -1,5 +1,31 @@
 import { describe, expect, test } from 'vitest';
-import { dicaDoValor, validarNovoValor } from './valorParametro.ts';
+import { dicaDoValor, mesmoValorDecimal, validarNovoValor } from './valorParametro.ts';
+
+describe('mesmoValorDecimal (texto normalizado, nunca number)', () => {
+  test.each([
+    ['20.50', '20.5'],
+    ['20', '20.00'],
+    ['020.5', '20.50'],
+    ['0', '-0.0'],
+    ['1234567890123.000000000000001', '1234567890123.000000000000001'],
+    [null, null],
+  ])('%j = %j', (a, b) => {
+    expect(mesmoValorDecimal(a, b)).toBe(true);
+    expect(mesmoValorDecimal(b, a)).toBe(true);
+  });
+
+  test.each([
+    ['20', '20.5'],
+    ['20.5', '-20.5'],
+    ['20', null],
+    // Iguais em number (float), diferentes no texto: a comparação não passa por number.
+    ['1234567890123.000000000000001', '1234567890123.000000000000002'],
+    ['texto', '20'],
+  ])('%j ≠ %j', (a, b) => {
+    expect(mesmoValorDecimal(a, b)).toBe(false);
+    expect(mesmoValorDecimal(b, a)).toBe(false);
+  });
+});
 
 // Tudo no texto, sem number (etapa 8b).
 const DIAS = { tipo: 'dias', minimo: '1', maximo: '180', valor: '30' } as const;

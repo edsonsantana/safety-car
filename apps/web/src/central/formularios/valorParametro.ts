@@ -85,6 +85,19 @@ export function dicaDoValor(tipo: TipoParametro, minimo: string, maximo: string)
     : `Em dias, entre ${de ?? minimo} e ${ate ?? maximo}, sem casas decimais.`;
 }
 
+/**
+ * Dois valores da API são o mesmo número? Comparação no TEXTO normalizado (zeros à esquerda e à
+ * direita não contam: "20.50" = "20.5" = "020.5"), nunca por number. null só é igual a null;
+ * texto fora do formato só é igual ao mesmo texto.
+ */
+export function mesmoValorDecimal(a: string | null, b: string | null): boolean {
+  if (a === null || b === null) return a === b;
+  const da = daApi(a);
+  const db = daApi(b);
+  if (da === undefined || db === undefined) return a === b;
+  return comparar(da, db) === 0;
+}
+
 /** Valida o texto digitado contra o parâmetro e devolve o valor canônico (com ponto). */
 export function validarNovoValor(
   digitado: string,

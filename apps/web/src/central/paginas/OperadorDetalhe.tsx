@@ -273,7 +273,10 @@ function Conteudo({
       case 'cadastrar':
       case 'alterar_parametro':
       case 'pedir_parametro':
-        // Retomadas de outras telas (usuários sem operador; parâmetro), não daqui.
+      case 'aprovar_parametro':
+      case 'rejeitar_parametro':
+      case 'cancelar_parametro':
+        // Retomadas de outras telas (usuários sem operador; parâmetro; pedido), não daqui.
         return null;
       default:
         painel = { tipo: acao };

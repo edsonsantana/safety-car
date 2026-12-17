@@ -18,6 +18,9 @@ describe('?retomar=<acao>[:<valor>]', () => {
     ['alterar_parametro:-1.25', { acao: 'alterar_parametro', valor: '-1.25' }],
     ['pedir_parametro:25', { acao: 'pedir_parametro', valor: '25' }],
     ['pedir_parametro:25.75', { acao: 'pedir_parametro', valor: '25.75' }],
+    ['aprovar_parametro', { acao: 'aprovar_parametro', valor: null }],
+    ['rejeitar_parametro', { acao: 'rejeitar_parametro', valor: null }],
+    ['cancelar_parametro', { acao: 'cancelar_parametro', valor: null }],
   ])('aceita %s', (texto, esperado) => {
     expect(lerRetomada(texto)).toEqual(esperado);
   });
@@ -51,6 +54,11 @@ describe('?retomar=<acao>[:<valor>]', () => {
     ['pedir_parametro com expoente', 'pedir_parametro:1e2'],
     ['pedir_parametro com texto (motivo nunca vai na URL)', 'pedir_parametro:motivo'],
     ['ação com sublinhado desconhecida', 'alterar_status:ativo'],
+    // Decisão do pedido (8d-3): sem valor, nunca o motivo.
+    ['aprovar_parametro com valor', 'aprovar_parametro:25'],
+    ['rejeitar_parametro com texto (motivo nunca vai na URL)', 'rejeitar_parametro:motivo'],
+    ['cancelar_parametro com valor vazio', 'cancelar_parametro:'],
+    ['aprovar sem o sufixo', 'aprovar'],
   ])('recusa: %s', (_nome, texto) => {
     expect(lerRetomada(texto)).toBeNull();
   });

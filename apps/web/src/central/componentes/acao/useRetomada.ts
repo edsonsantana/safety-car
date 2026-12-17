@@ -21,6 +21,9 @@ export const ACOES_RETOMAVEIS = [
   'cadastrar',
   'alterar_parametro',
   'pedir_parametro',
+  'aprovar_parametro',
+  'rejeitar_parametro',
+  'cancelar_parametro',
 ] as const;
 export type AcaoRetomavel = (typeof ACOES_RETOMAVEIS)[number];
 
@@ -29,7 +32,8 @@ export interface Retomada {
   /**
    * O valor escolhido: o código da permissão (conceder, revogar), o novo status (status), o id
    * do usuário (cadastrar, UUID em minúsculas) ou o valor do parâmetro (alterar_parametro,
-   * pedir_parametro, texto decimal com ponto); null nas ações sem valor.
+   * pedir_parametro, texto decimal com ponto); null nas ações sem valor (desativar, ativar e a
+   * decisão do pedido de parâmetro: aprovar_parametro, rejeitar_parametro, cancelar_parametro).
    */
   valor: string | null;
 }
@@ -51,6 +55,10 @@ const VALOR_DA_ACAO: Readonly<Record<AcaoRetomavel, RegExp | null>> = {
   // O mesmo formato que a API aceita no valor do parâmetro (texto, com ponto).
   alterar_parametro: VALOR_PARAMETRO,
   pedir_parametro: VALOR_PARAMETRO,
+  // Decisão do pedido (8d-3): só a ação; o pedido é o da URL.
+  aprovar_parametro: null,
+  rejeitar_parametro: null,
+  cancelar_parametro: null,
 };
 
 const ehAcao = (texto: string): texto is AcaoRetomavel =>
