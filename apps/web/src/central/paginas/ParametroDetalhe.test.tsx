@@ -733,7 +733,9 @@ describe('step-up e volta do redirect', () => {
   test('?retomar=alterar_parametro:45: painel aberto com o valor; o parâmetro sai da URL', async () => {
     abrir({ caminho: `/central/parametros/${CHAVE}?pagina=1&retomar=alterar_parametro:45` });
     expect(await screen.findByText('Código confirmado')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Alterar valor' })).toHaveFocus();
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Alterar valor' })).toHaveFocus();
+    });
     expect(screen.getByLabelText('Novo valor')).toHaveValue('45');
     expect(screen.getByLabelText('Motivo')).toHaveValue('');
     expect(local()).toBe(`/central/parametros/${CHAVE}?pagina=1`);
@@ -957,7 +959,9 @@ describe('pedido de alteração (parâmetro sensível, 8c)', () => {
     expect(
       screen.getByText('Digite o motivo de novo para concluir o pedido de alteração.'),
     ).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Pedir alteração' })).toHaveFocus();
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Pedir alteração' })).toHaveFocus();
+    });
     expect(screen.getByLabelText('Valor pedido')).toHaveValue('25,5');
     expect(screen.getByLabelText('Motivo')).toHaveValue('');
     expect(local()).toBe(CAMINHO_SENSIVEL);
