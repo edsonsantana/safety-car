@@ -53,6 +53,10 @@ const naoEncontrado = (erro: ErroCentral) =>
  * - cancelar: com administrar_parametros, inclusive o pedido de outra pessoa (com aviso);
  * - sucesso e tela desatualizada (ja_decidido, pedido_em_aberto) são avisados AQUI, no topo; o
  *   pedido e o catálogo recarregam em silêncio, e o /eu também;
+ * - enquanto o PEDIDO recarrega em silêncio (o da tela é o de antes da decisão), a seção Decisão
+ *   não aparece: nenhum botão sobre um pedido que acabou de ser decidido. Ela volta só se a
+ *   resposta ainda disser "Em aberto" (a API e o banco barram uma segunda decisão); se a
+ *   recarga falhar, a tela de erro com "Tentar de novo" já não tem a seção;
  * - ?retomar=aprovar_parametro, rejeitar_parametro ou cancelar_parametro (volta do redirect do
  *   step-up, sem valor) é lido uma vez, sai da URL e só vale se a ação estiver disponível.
  * A guarda (a mesma de "Pedidos de parâmetro") fica na rota; a API e o banco conferem de novo.
@@ -89,9 +93,11 @@ function Conteudo({ id, retomada }: { id: string; retomada: Retomada | null }) {
     [cliente],
   );
   // Recargas silenciosas depois de uma decisão: os dados ficam na tela até a resposta.
-  const { estado: pedido, tentarDeNovo: tentarPedido } = useCarga(id, carregarPedido, {
-    manterNaRecarga: true,
-  });
+  const {
+    estado: pedido,
+    tentarDeNovo: tentarPedido,
+    atualizando: pedidoAtualizando,
+  } = useCarga(id, carregarPedido, { manterNaRecarga: true });
   const { estado: catalogo, tentarDeNovo: tentarCatalogo } = useCarga(
     'parametros',
     carregarCatalogo,
@@ -154,7 +160,7 @@ function Conteudo({ id, retomada }: { id: string; retomada: Retomada | null }) {
     <>
       {blocoAviso}
       <DadosPedido pedido={pedido.valor} tipo={parametro?.tipo} />
-      {pedido.valor.situacao === 'solicitado' && (
+      {pedido.valor.situacao === 'solicitado' && !pedidoAtualizando && (
         <Decisao
           // Outro pedido (ou o mesmo, recarregado) começa sem painel aberto.
           key={pedido.valor.id}

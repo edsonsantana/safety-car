@@ -69,6 +69,90 @@ describe('useCarga', () => {
     expect(result.current.estado).toEqual({ tipo: 'carregando' });
   });
 
+  test('atualizando: false na primeira carga, true só na recarga silenciosa, false na resposta', async () => {
+    const { carregar, responder } = controlado();
+    const { result } = renderHook(() => useCarga('a', carregar, { manterNaRecarga: true }));
+    expect(result.current.atualizando).toBe(false);
+    responder('primeiro');
+    await waitFor(() => {
+      expect(result.current.estado.tipo).toBe('pronto');
+    });
+    expect(result.current.atualizando).toBe(false);
+    act(() => {
+      result.current.tentarDeNovo();
+    });
+    expect(result.current.atualizando).toBe(true);
+    expect(result.current.estado).toEqual({ tipo: 'pronto', valor: 'primeiro' });
+    await waitFor(() => {
+      expect(carregar).toHaveBeenCalledTimes(2);
+    });
+    responder('segundo');
+    await waitFor(() => {
+      expect(result.current.estado).toEqual({ tipo: 'pronto', valor: 'segundo' });
+    });
+    expect(result.current.atualizando).toBe(false);
+  });
+
+  test('atualizando: a recarga que termina em erro volta a false', async () => {
+    const carregar = vi
+      .fn<(sinal: AbortSignal) => Promise<Resultado<string>>>()
+      .mockResolvedValueOnce({ ok: true, valor: 'primeiro' })
+      .mockResolvedValue({ ok: false, erro: { status: 503, codigo: 'servico_indisponivel' } });
+    const { result } = renderHook(() => useCarga('a', carregar, { manterNaRecarga: true }));
+    await waitFor(() => {
+      expect(result.current.estado.tipo).toBe('pronto');
+    });
+    act(() => {
+      result.current.tentarDeNovo();
+    });
+    expect(result.current.atualizando).toBe(true);
+    await waitFor(() => {
+      expect(result.current.estado.tipo).toBe('erro');
+    });
+    expect(result.current.atualizando).toBe(false);
+  });
+
+  test('atualizando: false na troca de chave e depois de um erro', async () => {
+    const carregar = vi
+      .fn<(sinal: AbortSignal) => Promise<Resultado<string>>>()
+      .mockResolvedValueOnce({ ok: true, valor: 'de a' })
+      .mockResolvedValueOnce({ ok: false, erro: { status: 503, codigo: 'servico_indisponivel' } })
+      .mockReturnValue(new Promise(() => undefined));
+    const { result, rerender } = renderHook(
+      ({ chave }) => useCarga(chave, carregar, { manterNaRecarga: true }),
+      { initialProps: { chave: 'a' } },
+    );
+    await waitFor(() => {
+      expect(result.current.estado.tipo).toBe('pronto');
+    });
+    rerender({ chave: 'b' });
+    expect(result.current.estado).toEqual({ tipo: 'carregando' });
+    expect(result.current.atualizando).toBe(false);
+    await waitFor(() => {
+      expect(result.current.estado.tipo).toBe('erro');
+    });
+    act(() => {
+      result.current.tentarDeNovo();
+    });
+    expect(result.current.estado).toEqual({ tipo: 'carregando' });
+    expect(result.current.atualizando).toBe(false);
+  });
+
+  test('atualizando: sempre false sem manterNaRecarga', async () => {
+    const { carregar, responder } = controlado();
+    const { result } = renderHook(() => useCarga('a', carregar));
+    expect(result.current.atualizando).toBe(false);
+    responder('primeiro');
+    await waitFor(() => {
+      expect(result.current.estado.tipo).toBe('pronto');
+    });
+    act(() => {
+      result.current.tentarDeNovo();
+    });
+    expect(result.current.estado).toEqual({ tipo: 'carregando' });
+    expect(result.current.atualizando).toBe(false);
+  });
+
   test('manterNaRecarga: depois de um erro, repetir mostra "carregando"', async () => {
     const carregar = vi
       .fn<(sinal: AbortSignal) => Promise<Resultado<string>>>()

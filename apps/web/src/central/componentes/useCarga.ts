@@ -15,14 +15,18 @@ const CARREGANDO = { tipo: 'carregando' } as const;
  * - "tentar de novo", que repete a mesma chave;
  * - com `manterNaRecarga` (etapa 8b), "tentar de novo" sobre a MESMA chave já carregada segue
  *   mostrando os dados anteriores até a resposta chegar (recarga silenciosa, sem "carregando");
- *   trocar de chave ou repetir depois de um erro mostra "carregando" como sempre.
+ *   trocar de chave ou repetir depois de um erro mostra "carregando" como sempre;
+ * - `atualizando` (etapa 8d): true SÓ enquanto a tela mostra o dado anterior à espera dessa
+ *   recarga silenciosa (para não oferecer ação sobre um dado que está sendo trocado); false na
+ *   primeira carga, na troca de chave, depois da resposta (pronta ou erro) e sem
+ *   `manterNaRecarga`.
  * `carregar` precisa ser estável (useCallback com as dependências da chave).
  */
 export function useCarga<T>(
   chave: string,
   carregar: (sinal: AbortSignal) => Promise<Resultado<T>>,
   { manterNaRecarga = false }: { manterNaRecarga?: boolean } = {},
-): { estado: EstadoCarga<T>; tentarDeNovo: () => void } {
+): { estado: EstadoCarga<T>; tentarDeNovo: () => void; atualizando: boolean } {
   const [tentativa, setTentativa] = useState(0);
   const requisicao = `${chave}#${String(tentativa)}`;
   const [resultado, setResultado] = useState<{
@@ -59,8 +63,11 @@ export function useCarga<T>(
     manterNaRecarga && resultado?.chave === chave && resultado.estado.tipo === 'pronto'
       ? resultado.estado
       : CARREGANDO;
+  const respondida = resultado?.requisicao === requisicao;
   return {
-    estado: resultado?.requisicao === requisicao ? resultado.estado : anterior,
+    estado: respondida ? resultado.estado : anterior,
     tentarDeNovo,
+    // O anterior só é "pronto" com manterNaRecarga e a mesma chave: é a recarga silenciosa.
+    atualizando: !respondida && anterior.tipo === 'pronto',
   };
 }

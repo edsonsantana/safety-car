@@ -789,6 +789,126 @@ describe('cancelar', () => {
   });
 });
 
+describe('a Decisão enquanto o pedido recarrega', () => {
+  /** A 1ª leitura do pedido é imediata; a 2ª (a recarga) só responde quando o teste mandar. */
+  function recargaPresa() {
+    let responder: (r: Resultado<AlteracaoParametroDetalhe>) => void = () => undefined;
+    const alteracao = vi
+      .fn<ClienteCentral['alteracaoParametro']>()
+      .mockResolvedValueOnce(ok(SOLICITADO))
+      .mockReturnValueOnce(
+        new Promise((r) => {
+          responder = r;
+        }),
+      )
+      .mockReturnValue(new Promise(() => undefined));
+    return {
+      alteracao,
+      responder: (r: Resultado<AlteracaoParametroDetalhe>) => {
+        responder(r);
+      },
+    };
+  }
+  const semDecisao = () => {
+    expect(screen.queryByRole('heading', { name: 'Decisão' })).not.toBeInTheDocument();
+    expect(botoesDeDecisao()).toEqual([]);
+  };
+  const FINAL: Readonly<Record<DecisaoPedido, [AlteracaoParametroDetalhe, string]>> = {
+    aprovar_parametro: [APROVADO, 'Aprovado'],
+    rejeitar_parametro: [REJEITADO, 'Rejeitado'],
+    cancelar_parametro: [CANCELADO, 'Cancelado'],
+  };
+
+  test.each(DECISOES)(
+    '%s com sucesso: sem a Decisão até a recarga responder, e depois também',
+    async (decisao) => {
+      const { alteracao, responder } = recargaPresa();
+      abrir({ perfil: PERFIL_DA_DECISAO[decisao], alteracao });
+      await revisar(decisao);
+      await userEvent.click(confirmar(decisao));
+      await avisoDeSucesso();
+      await waitFor(() => {
+        expect(alteracao).toHaveBeenCalledTimes(2);
+      });
+      // A recarga ainda não respondeu: o pedido na tela ainda é o "Em aberto".
+      expect(termo('Situação')).toHaveTextContent('Em aberto');
+      semDecisao();
+      const [final, rotulo] = FINAL[decisao];
+      responder(ok(final));
+      await waitFor(() => {
+        expect(termo('Situação')).toHaveTextContent(rotulo);
+      });
+      semDecisao();
+    },
+  );
+
+  test('409 ja_decidido: sem a Decisão enquanto o pedido recarrega', async () => {
+    const { alteracao, responder } = recargaPresa();
+    abrir({
+      perfil: 'aprovarParametro',
+      alteracao,
+      aprovar: () => Promise.resolve(falha({ status: 409, codigo: 'ja_decidido' })),
+    });
+    await revisar('aprovar_parametro');
+    await userEvent.click(confirmar('aprovar_parametro'));
+    await screen.findByRole('alert');
+    await waitFor(() => {
+      expect(alteracao).toHaveBeenCalledTimes(2);
+    });
+    semDecisao();
+    responder(ok(REJEITADO));
+    await waitFor(() => {
+      expect(termo('Situação')).toHaveTextContent('Rejeitado');
+    });
+    semDecisao();
+  });
+
+  test('recarga com falha depois do sucesso: aviso, "Tentar de novo" e nenhum botão de decisão', async () => {
+    const { alteracao, responder } = recargaPresa();
+    abrir({ perfil: 'aprovarParametro', alteracao });
+    await revisar('rejeitar_parametro');
+    await userEvent.click(confirmar('rejeitar_parametro'));
+    await avisoDeSucesso();
+    await waitFor(() => {
+      expect(alteracao).toHaveBeenCalledTimes(2);
+    });
+    responder(falha({ status: 503, codigo: 'servico_indisponivel' }));
+    expect(await screen.findByRole('button', { name: 'Tentar de novo' })).toBeInTheDocument();
+    expect(await avisoDeSucesso()).toHaveTextContent('Pedido rejeitado.');
+    semDecisao();
+  });
+
+  test('corrida: a recarga ainda diz "Em aberto" e a Decisão volta (a API barra a 2ª decisão)', async () => {
+    const { alteracao, responder } = recargaPresa();
+    abrir({ perfil: 'aprovarParametro', alteracao });
+    await revisar('rejeitar_parametro');
+    await userEvent.click(confirmar('rejeitar_parametro'));
+    await avisoDeSucesso();
+    await waitFor(() => {
+      expect(alteracao).toHaveBeenCalledTimes(2);
+    });
+    semDecisao();
+    responder(ok(SOLICITADO));
+    expect(await screen.findByRole('heading', { name: 'Decisão' })).toBeInTheDocument();
+    expect(botoesDeDecisao()).toEqual(['Aprovar pedido', 'Rejeitar pedido']);
+  });
+
+  test('abrir "Aprovar pedido" relê o catálogo e NÃO esconde a Decisão', async () => {
+    const parametros = vi
+      .fn<ClienteCentral['parametros']>()
+      .mockResolvedValueOnce(ok(CATALOGO))
+      .mockReturnValue(new Promise(() => undefined));
+    abrir({ perfil: 'aprovarParametro', parametros });
+    await userEvent.click(await screen.findByRole('button', { name: 'Aprovar pedido' }));
+    await waitFor(() => {
+      expect(parametros).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByRole('heading', { name: 'Decisão' })).toBeInTheDocument();
+    expect(botoesDeDecisao()).toEqual(['Aprovar pedido', 'Rejeitar pedido']);
+    expect(screen.getByRole('heading', { level: 3, name: 'Aprovar pedido' })).toBeInTheDocument();
+  });
+});
+
 describe('um painel por vez', () => {
   test('com motivo digitado, abrir outro pede confirmação', async () => {
     abrir({ perfil: 'todas' });
