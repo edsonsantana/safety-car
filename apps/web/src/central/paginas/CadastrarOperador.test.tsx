@@ -290,7 +290,10 @@ describe('cadastro', () => {
     expect(cadastrarOperador).toHaveBeenCalledOnce();
     expect(cadastrarOperador).toHaveBeenCalledWith(U1.id, { motivo: MOTIVO });
     expect(local()).toBe(`/central/operadores/${U1.id}?pagina=1`);
-    expect(operador).toHaveBeenCalledWith(U1.id, expect.any(AbortSignal));
+    // A carga do detalhe sai de um efeito, depois do render do aviso: espera.
+    await waitFor(() => {
+      expect(operador).toHaveBeenCalledWith(U1.id, expect.any(AbortSignal));
+    });
     const aviso = screen.getByText(/^Operador cadastrado\./);
     expect(aviso).toHaveAttribute('role', 'status');
     expect(aviso).toHaveTextContent('começa ativo e sem permissões');
@@ -434,7 +437,10 @@ describe('step-up e volta do redirect', () => {
   test('?retomar=cadastrar:<id da página>: painel aberto e aviso; o parâmetro sai da URL', async () => {
     abrir({ caminho: `${CAMINHO}?pagina=1&retomar=cadastrar:${U2.id}` });
     expect(await screen.findByText('Código confirmado')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Cadastrar como operador' })).toHaveFocus();
+    // O foco vem de um efeito, depois do render: espera, como no detalhe do pedido (8d-2).
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Cadastrar como operador' })).toHaveFocus();
+    });
     expect(screen.getByLabelText('Motivo')).toHaveValue('');
     expect(local()).toBe(`${CAMINHO}?pagina=1`);
     await userEvent.type(screen.getByLabelText('Motivo'), MOTIVO);
