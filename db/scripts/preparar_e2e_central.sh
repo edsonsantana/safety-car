@@ -274,7 +274,8 @@ cat <<TXT
       sensível "Limite de variação do reajuste" (20%) tem o selo "Pedido em aberto" e não
       oferece "Pedir alteração" enquanto esse pedido não for decidido.
    6. Pedidos de parâmetro (etapa 8d): 3 pedidos do re••• (1 rejeitado, 1 cancelado, 1 em
-      aberto). As telas e o roteiro da 8d ainda estão por escrever.
+      aberto), em "Pedidos de parâmetro": lista, detalhe e decisão de pedidos. Roteiro em
+      docs/DESENVOLVIMENTO.md, seção "Roteiro manual da etapa 8d".
    No fim, pare a API e suba-a de novo sem API_DB_NOME (volta ao safetycar).
 
 TXT
