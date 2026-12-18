@@ -7,6 +7,7 @@ import {
   PAGINA_OPERADORES_FICTICIA,
   PARAMETROS_FICTICIOS,
   PEDIDO_PARAMETRO_FICTICIO,
+  REAJUSTE_FICTICIO,
   paginaSemOperadorFicticia,
   TOKEN_FICTICIO,
   uuidFicticio,
@@ -975,5 +976,83 @@ describe('parâmetros: escritas ★ (etapa 8a)', () => {
       fetchFalso({ status, corpo: corpoErroFicticio(codigo, 'TEXTO-DA-API') }),
     ).solicitarAlteracaoParametro('limite_variacao_reajuste', { valor: '25', motivo: MOTIVO });
     expect(r).toEqual({ ok: false, erro: { status, codigo } });
+  });
+});
+
+describe('reajustes (GET /central/reajustes, etapa 9-1)', () => {
+  test('filtros na query, só os informados; o percentual chega em pontos-base inteiros', async () => {
+    const pagina = { pagina: 2, limite: 20, total: 21, itens: [REAJUSTE_FICTICIO] };
+    const buscar = fetchFalso({ status: 200, corpo: pagina });
+    const r = await cliente(buscar).reajustes({
+      pagina: 2,
+      limite: 20,
+      situacao: 'solicitado',
+      de: '2026-12-01T00:00:00.000Z',
+      ate: '2026-12-02T00:00:00.000Z',
+    });
+    expect(r).toEqual({ ok: true, valor: pagina });
+    const url = new URL(urlDe(buscar), 'http://teste.invalid');
+    expect(url.pathname).toBe('/api/central/reajustes');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      pagina: '2',
+      limite: '20',
+      situacao: 'solicitado',
+      de: '2026-12-01T00:00:00.000Z',
+      ate: '2026-12-02T00:00:00.000Z',
+    });
+    expect(initDe(buscar).method).toBe('GET');
+
+    const sem = fetchFalso({ status: 200, corpo: { ...pagina, pagina: 1 } });
+    await cliente(sem).reajustes({ pagina: 1, limite: 20 });
+    expect(urlDe(sem)).toBe('/api/central/reajustes?pagina=1&limite=20');
+  });
+
+  test.each([
+    ['situação desconhecida', { situacao: 'aguardando' }],
+    ['de sem fuso', { de: '2026-12-01T00:00:00' }],
+    ['ate fora do formato', { ate: 'amanhã' }],
+    ['período invertido', { de: '2026-12-02T00:00:00Z', ate: '2026-12-01T00:00:00Z' }],
+    ['período vazio', { de: '2026-12-01T00:00:00Z', ate: '2026-12-01T00:00:00Z' }],
+    ['página fora da faixa', { pagina: 0 }],
+    ['limite acima de 100', { limite: 101 }],
+  ])('%s: requisicao_invalida, sem chamar a API', async (_nome, extra) => {
+    const buscar = fetchFalso({ status: 200, corpo: {} });
+    const filtro = { pagina: 1, limite: 20, ...extra } as Parameters<
+      ReturnType<typeof cliente>['reajustes']
+    >[0];
+    expect(await cliente(buscar).reajustes(filtro)).toEqual({
+      ok: false,
+      erro: { status: null, codigo: 'requisicao_invalida' },
+    });
+    expect(buscar).not.toHaveBeenCalled();
+  });
+
+  test('resposta de outra página ou com percentual fracionário: resposta_invalida', async () => {
+    const outra = { pagina: 3, limite: 20, total: 50, itens: [] };
+    expect(
+      await cliente(fetchFalso({ status: 200, corpo: outra })).reajustes({ pagina: 2, limite: 20 }),
+    ).toEqual({ ok: false, erro: { status: 200, codigo: 'resposta_invalida' } });
+    const fracao = {
+      pagina: 1,
+      limite: 20,
+      total: 1,
+      itens: [{ ...REAJUSTE_FICTICIO, percentualBp: 1000.5 }],
+    };
+    expect(
+      await cliente(fetchFalso({ status: 200, corpo: fracao })).reajustes({
+        pagina: 1,
+        limite: 20,
+      }),
+    ).toEqual({ ok: false, erro: { status: 200, codigo: 'resposta_invalida' } });
+  });
+
+  test('403 da API: o código, e o texto do catálogo (nunca o da API)', async () => {
+    const buscar = fetchFalso({
+      status: 403,
+      corpo: corpoErroFicticio('acesso_negado', 'Texto da API.'),
+    });
+    const r = await cliente(buscar).reajustes({ pagina: 1, limite: 20 });
+    expect(r).toEqual({ ok: false, erro: { status: 403, codigo: 'acesso_negado' } });
+    if (!r.ok) expect(mensagemDoErro(r.erro)).not.toContain('Texto da API');
   });
 });

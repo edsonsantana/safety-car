@@ -1,6 +1,11 @@
 import { classes } from '../../componentes/classes.ts';
-import type { SituacaoPedido, StatusUsuario } from '../api/tipos.ts';
-import { ROTULO_SITUACAO_PEDIDO, ROTULO_STATUS_USUARIO, rotuloOperador } from '../formatacao.ts';
+import type { SituacaoPedido, SituacaoReajuste, StatusUsuario } from '../api/tipos.ts';
+import {
+  ROTULO_SITUACAO_PEDIDO,
+  ROTULO_SITUACAO_REAJUSTE,
+  ROTULO_STATUS_USUARIO,
+  rotuloOperador,
+} from '../formatacao.ts';
 
 /** Tons com pares de cor já conferidos no teste de contraste (estilos.test.ts). */
 const TONS = {
@@ -52,4 +57,16 @@ const TOM_SITUACAO_PEDIDO: Readonly<Record<SituacaoPedido, TomSelo>> = {
 /** Situação de um pedido de alteração de parâmetro ("Em aberto", "Aprovado"…). */
 export function SeloSituacaoPedido({ situacao }: { situacao: SituacaoPedido }) {
   return <Selo texto={ROTULO_SITUACAO_PEDIDO[situacao]} tom={TOM_SITUACAO_PEDIDO[situacao]} />;
+}
+
+/** Situação de um lote de reajuste: os mesmos textos e tons dos pedidos de parâmetro. */
+const TOM_SITUACAO_REAJUSTE: Readonly<Record<SituacaoReajuste, TomSelo>> = {
+  solicitado: 'atencao',
+  aprovado: 'positivo',
+  rejeitado: 'negativo',
+  cancelado: 'neutro',
+};
+
+export function SeloSituacaoReajuste({ situacao }: { situacao: SituacaoReajuste }) {
+  return <Selo texto={ROTULO_SITUACAO_REAJUSTE[situacao]} tom={TOM_SITUACAO_REAJUSTE[situacao]} />;
 }

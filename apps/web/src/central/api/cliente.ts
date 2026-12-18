@@ -18,8 +18,10 @@ import type {
   PedidoParametroCriado,
   PermissaoCatalogo,
   PermissaoVigente,
+  ReajusteResumo,
   RevogacaoCriada,
   FiltroAlteracoesParametro,
+  FiltroReajustes,
   NovoValorParametro,
   StatusAlteravel,
   TrocaDeValorParametro,
@@ -169,6 +171,17 @@ export interface ClienteCentral {
     pedido: { motivo: string },
     sinal?: AbortSignal,
   ) => Promise<Resultado<undefined>>;
+
+  // Reajustes de taxa (etapa 9-1: só a lista; o detalhe, as simulações, as regiões e as
+  // escritas entram nas subetapas que as usam).
+  /**
+   * GET /central/reajustes (lotes, do mais recente para o mais antigo). Exige
+   * solicitar_reajuste_taxa ou aprovar_reajuste_taxa; o percentual vem em pontos-base inteiros.
+   */
+  reajustes: (
+    filtro: FiltroReajustes,
+    sinal?: AbortSignal,
+  ) => Promise<Resultado<Pagina<ReajusteResumo>>>;
 }
 
 const TEMPO_LIMITE_PADRAO_MS = 10_000;
@@ -584,6 +597,28 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
         semConteudo,
         sinal,
       );
+    },
+
+    reajustes({ pagina, limite, situacao, de, ate }, sinal) {
+      const filtros: Record<string, string> = {};
+      if (situacao !== undefined) {
+        if (!guardas.ehSituacaoReajuste(situacao)) {
+          return Promise.resolve(local('requisicao_invalida'));
+        }
+        filtros.situacao = situacao;
+      }
+      for (const [nome, instante] of [
+        ['de', de],
+        ['ate', ate],
+      ] as const) {
+        if (instante === undefined) continue;
+        if (!guardas.ehInstante(instante)) return Promise.resolve(local('requisicao_invalida'));
+        filtros[nome] = instante;
+      }
+      if (de !== undefined && ate !== undefined && Date.parse(de) >= Date.parse(ate)) {
+        return Promise.resolve(local('requisicao_invalida'));
+      }
+      return lerPagina('/reajustes', { pagina, limite }, guardas.reajusteResumo, sinal, filtros);
     },
 
     operador(id, sinal) {

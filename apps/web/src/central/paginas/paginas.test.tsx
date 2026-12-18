@@ -220,7 +220,8 @@ describe('PainelCentral', () => {
   test.each([
     ['nenhuma', 'Você ainda não tem permissões na Central.', []],
     ['conceder', 'Você tem 1 permissão.', []],
-    ['todas', 'Você tem 6 permissões.', ['Reajustes (em breve)', 'Primeira tarifa (em breve)']],
+    // Reajustes ganhou tela na 9-1: só a primeira tarifa continua "em breve".
+    ['todas', 'Você tem 6 permissões.', ['Primeira tarifa (em breve)']],
   ] as [PerfilPermissao, string, string[]][])(
     'perfil %s: contagem e atalhos pelo mesmo mapa do menu',
     (perfil, contagem, emBreve) => {
@@ -256,13 +257,18 @@ describe('PainelCentral', () => {
 });
 
 describe('guarda (ExigePermissao) e "Em breve"', () => {
-  function abrirRota(perfil: PerfilPermissao, caminho: string) {
+  /** Por padrão, as rotas "em breve"; `itens` troca a lista (a guarda vem antes da página). */
+  function abrirRota(
+    perfil: PerfilPermissao,
+    caminho: string,
+    itens = ITENS_MENU.filter((i) => !i.pronto),
+  ) {
     const cliente = clienteCentralFalso();
     const sessao = sessaoCentralFalsa({ acesso: liberado(euCom(perfil)), cliente });
     const resultado = renderizarCentral(
       <Routes>
         <Route path="central">
-          {ITENS_MENU.filter((i) => !i.pronto).map((item) => (
+          {itens.map((item) => (
             <Route
               key={item.id}
               path={item.caminho.replace(/^\/central\//, '')}
@@ -281,9 +287,10 @@ describe('guarda (ExigePermissao) e "Em breve"', () => {
   }
 
   test.each([
-    ['solicitarReajuste', '/central/reajustes', 'Reajustes'],
+    ['solicitarReajuste', '/central/definicoes', 'Primeira tarifa'],
     ['aprovarReajuste', '/central/definicoes', 'Primeira tarifa'],
-    // Parâmetros ganhou tela na 8a: a guarda dela está em Parametros.test.tsx.
+    // Parâmetros ganhou tela na 8a e Reajustes na 9-1: as guardas delas estão em
+    // Parametros.test.tsx e Reajustes.test.tsx.
   ] as [PerfilPermissao, string, string][])(
     'com a permissão (%s), %s mostra "Em breve", sem chamar a API',
     (perfil, caminho, titulo) => {
@@ -295,10 +302,9 @@ describe('guarda (ExigePermissao) e "Em breve"', () => {
   );
 
   test.each([
-    ['nenhuma', '/central/reajustes'],
-    ['conceder', '/central/reajustes'],
+    ['nenhuma', '/central/definicoes'],
     ['conceder', '/central/definicoes'],
-    ['administrarParametros', '/central/reajustes'],
+    ['administrarParametros', '/central/definicoes'],
   ] as [PerfilPermissao, string][])(
     'sem a permissão (%s), %s mostra o "Acesso restrito" uniforme',
     async (perfil, caminho) => {
@@ -317,8 +323,10 @@ describe('guarda (ExigePermissao) e "Em breve"', () => {
   );
 
   test('o "Acesso restrito" é o mesmo texto em todas as rotas', () => {
-    const textos = ['/central/definicoes', '/central/reajustes'].map((caminho) => {
-      const { unmount } = abrirRota('nenhuma', caminho);
+    // Todas as rotas com permissão (prontas ou não): a guarda responde antes da página.
+    const comPermissao = ITENS_MENU.filter((i) => i.exige.tipo === 'alguma');
+    const textos = comPermissao.map((item) => {
+      const { unmount } = abrirRota('nenhuma', item.caminho, comPermissao);
       const texto = document.body.textContent;
       unmount();
       return texto;

@@ -60,11 +60,12 @@ describe('menu por permissão', () => {
     ).toEqual(['painel', 'minhas-permissoes']);
   });
 
-  test('itens prontos e "em breve" (Operadores na etapa 4; Parâmetros na 8a; pedidos na 8d-1)', () => {
+  test('itens prontos e "em breve" (Operadores na 4; Parâmetros na 8a; pedidos na 8d-1; Reajustes na 9-1)', () => {
     expect(ITENS_MENU.filter((i) => i.pronto).map((i) => i.id)).toEqual([
       'painel',
       'minhas-permissoes',
       'operadores',
+      'reajustes',
       'parametros',
       'pedidos-parametro',
     ]);

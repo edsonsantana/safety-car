@@ -54,9 +54,10 @@ export const ITENS_MENU: readonly ItemMenu[] = [
     id: 'reajustes',
     rotulo: 'Reajustes',
     caminho: '/central/reajustes',
-    // GET /central/reajustes
+    // GET /central/reajustes (lista, etapa 9-1): as mesmas permissões da API
+    // (PERMISSOES_VER_REAJUSTES).
     exige: alguma('solicitar_reajuste_taxa', 'aprovar_reajuste_taxa'),
-    pronto: false,
+    pronto: true,
   },
   {
     id: 'definicoes',

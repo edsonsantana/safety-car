@@ -41,7 +41,8 @@ function abrir({
   const fParametros = vi.fn(parametros);
   const cliente = clienteCentralFalso({ parametros: fParametros });
   const sessao = sessaoCentralFalsa({ acesso: liberado(euCom(perfil)), cliente });
-  const reajustes = itemMenu('reajustes');
+  // Reajustes ganhou tela na 9-1: a rota "em breve" de comparação passou a ser a primeira tarifa.
+  const definicoes = itemMenu('definicoes');
   const resultado = renderizarCentral(
     <Routes>
       <Route path="central">
@@ -55,10 +56,10 @@ function abrir({
         />
         {/* Uma rota "em breve", para comparar o texto do "Acesso restrito". */}
         <Route
-          path="reajustes"
+          path="definicoes"
           element={
-            <ExigePermissao item={reajustes}>
-              <EmBreve item={reajustes} />
+            <ExigePermissao item={definicoes}>
+              <EmBreve item={definicoes} />
             </ExigePermissao>
           }
         />
@@ -230,7 +231,7 @@ describe('guarda (administrar_parametros ou aprovar_alteracao_parametro)', () =>
   });
 
   test('o "Acesso restrito" é o mesmo texto das outras rotas', () => {
-    const textos = ['/central/parametros', '/central/reajustes'].map((caminho) => {
+    const textos = ['/central/parametros', '/central/definicoes'].map((caminho) => {
       const { unmount } = abrir({ perfil: 'nenhuma', caminho });
       const texto = document.body.textContent;
       unmount();

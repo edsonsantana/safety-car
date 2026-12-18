@@ -32,8 +32,11 @@ export interface ConsultaPedidos {
 
 const DATA = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-/** Meia-noite local do dia `data` mais `dias` (sem a armadilha do Date com anos < 100). */
-function meiaNoiteLocal(data: string, dias: number): Date | undefined {
+/**
+ * Meia-noite local do dia `data` mais `dias` (sem a armadilha do Date com anos < 100). Usada
+ * também pelo filtro dos reajustes (filtroReajustes.ts).
+ */
+export function meiaNoiteLocal(data: string, dias: number): Date | undefined {
   const partes = DATA.exec(data);
   if (partes === null) return undefined;
   const [, a = '', m = '', d = ''] = partes;

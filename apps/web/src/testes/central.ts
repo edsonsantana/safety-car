@@ -301,3 +301,46 @@ export const PEDIDO_PARAMETRO_FICTICIO = {
   decididoEm: null,
   inicioEfetivo: null,
 } as const;
+
+/** Lote de reajuste EM ABERTO (GET /central/reajustes), como a API devolve: +30% em bateria. */
+export const REAJUSTE_FICTICIO = {
+  id: uuidFicticio(0x9c01),
+  situacao: 'solicitado',
+  percentualBp: 3000,
+  escopo: {
+    tiposParceiro: ['mecanica'],
+    servicos: ['bateria'],
+    ufs: null,
+    regioes: null,
+    incluiNacional: true,
+    componentes: ['base', 'por_km', 'minimo', 'cancelamento'],
+    incluiPontosBase: false,
+  },
+  solicitadoPor: uuidFicticio(0xb012),
+  solicitadoEm: '2026-12-01T10:00:00.000Z',
+  decididoPor: null,
+  decididoEm: null,
+  inicioEfetivo: null,
+  regrasAfetadas: null,
+} as const;
+
+/** Lote APROVADO: +10% em guincho leve, nacional, SP e MG; 12 regras. */
+export const REAJUSTE_APROVADO_FICTICIO = {
+  ...REAJUSTE_FICTICIO,
+  id: uuidFicticio(0x9c02),
+  situacao: 'aprovado',
+  percentualBp: 1000,
+  escopo: {
+    tiposParceiro: ['guincho'],
+    servicos: ['guincho_leve'],
+    ufs: null,
+    regioes: null,
+    incluiNacional: true,
+    componentes: ['base', 'por_km', 'minimo', 'cancelamento'],
+    incluiPontosBase: false,
+  },
+  decididoPor: uuidFicticio(0xe0),
+  decididoEm: '2026-12-01T11:00:00.000Z',
+  inicioEfetivo: '2026-12-01T11:00:00.000Z',
+  regrasAfetadas: 12,
+} as const;

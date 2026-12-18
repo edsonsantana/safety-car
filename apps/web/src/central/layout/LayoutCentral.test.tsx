@@ -55,11 +55,15 @@ describe('LayoutCentral', () => {
       'href',
       '/central/pedidos-parametro',
     );
-    for (const rotulo of ['Reajustes', 'Primeira tarifa']) {
-      expect(within(nav).queryByRole('link', { name: new RegExp(rotulo) })).not.toBeInTheDocument();
-    }
-    const emBreve = screen.getByTestId('menu-em-breve-reajustes');
-    expect(emBreve).toHaveTextContent('Reajustesem breve');
+    // Reajustes ganhou tela na etapa 9-1; só "Primeira tarifa" continua "em breve".
+    expect(within(nav).getByRole('link', { name: 'Reajustes' })).toHaveAttribute(
+      'href',
+      '/central/reajustes',
+    );
+    expect(within(nav).queryByRole('link', { name: /Primeira tarifa/ })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('menu-em-breve-reajustes')).not.toBeInTheDocument();
+    const emBreve = screen.getByTestId('menu-em-breve-definicoes');
+    expect(emBreve).toHaveTextContent('Primeira tarifaem breve');
     expect(emBreve).toHaveAttribute('aria-disabled', 'true');
     expect(emBreve).not.toHaveAttribute('tabindex');
   });

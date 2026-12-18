@@ -7,6 +7,8 @@ import {
   PAGINA_OPERADORES_FICTICIA,
   PARAMETROS_FICTICIOS,
   PEDIDO_PARAMETRO_FICTICIO,
+  REAJUSTE_APROVADO_FICTICIO,
+  REAJUSTE_FICTICIO,
   paginaSemOperadorFicticia,
   usuarioSemOperadorFicticio,
   uuidFicticio,
@@ -330,5 +332,109 @@ describe('parâmetros (etapa 8a)', () => {
     ).toBeUndefined();
     expect(guardas.aprovacaoParametro({ ...aprovado, valorId: undefined }, ID)).toBeUndefined();
     expect(guardas.aprovacaoParametro({ ...aprovado, chave: 'X' }, ID)).toBeUndefined();
+  });
+});
+
+describe('reajustes (etapa 9-1)', () => {
+  test('lote em aberto e aprovado: objeto novo, sem campo extra', () => {
+    expect(guardas.reajusteResumo({ ...REAJUSTE_FICTICIO, extra: 1 })).toEqual(REAJUSTE_FICTICIO);
+    expect(guardas.reajusteResumo(REAJUSTE_APROVADO_FICTICIO)).toEqual(REAJUSTE_APROVADO_FICTICIO);
+    const escopo = guardas.escopoReajuste({ ...REAJUSTE_FICTICIO.escopo, extra: 1 });
+    expect(escopo).toEqual(REAJUSTE_FICTICIO.escopo);
+    expect(escopo).not.toBe(REAJUSTE_FICTICIO.escopo);
+  });
+
+  test('lote antigo "por valor" (percentual nulo) e rejeitado ou cancelado: aceitos', () => {
+    expect(guardas.reajusteResumo({ ...REAJUSTE_FICTICIO, percentualBp: null })?.percentualBp).toBe(
+      null,
+    );
+    for (const situacao of ['rejeitado', 'cancelado']) {
+      const encerrado = {
+        ...REAJUSTE_FICTICIO,
+        situacao,
+        decididoPor: uuidFicticio(0xe0),
+        decididoEm: '2026-12-01T11:00:00.000Z',
+      };
+      expect(guardas.reajusteResumo(encerrado)?.situacao).toBe(situacao);
+    }
+  });
+
+  test.each([-5000, -1, 1, 5000])('percentual de %i pontos-base: aceito', (bp) => {
+    expect(guardas.reajusteResumo({ ...REAJUSTE_FICTICIO, percentualBp: bp })?.percentualBp).toBe(
+      bp,
+    );
+  });
+
+  test.each([
+    ['percentual com fração', 'percentualBp', 1000.5],
+    ['percentual 0', 'percentualBp', 0],
+    ['percentual acima de 5000', 'percentualBp', 5001],
+    ['percentual abaixo de -5000', 'percentualBp', -5001],
+    ['percentual em texto', 'percentualBp', '1000'],
+    ['situação desconhecida', 'situacao', 'aguardando'],
+    ['id fora do formato', 'id', 'x'],
+    ['quem pediu ausente', 'solicitadoPor', undefined],
+    ['data sem fuso', 'solicitadoEm', '2026-12-01T10:00:00'],
+    ['regras afetadas com fração', 'regrasAfetadas', 1.5],
+    ['escopo ausente', 'escopo', undefined],
+  ])('%s: inválido', (_nome, campo, valor) => {
+    expect(guardas.reajusteResumo(com(REAJUSTE_FICTICIO, campo, valor))).toBeUndefined();
+  });
+
+  test('coerência da situação com a decisão, o início e as regras afetadas', () => {
+    for (const ruim of [
+      // em aberto com decisão
+      { ...REAJUSTE_FICTICIO, decididoEm: '2026-12-01T11:00:00.000Z' },
+      { ...REAJUSTE_FICTICIO, decididoPor: uuidFicticio(0xe0) },
+      // decidido sem decisão
+      { ...REAJUSTE_APROVADO_FICTICIO, decididoEm: null },
+      { ...REAJUSTE_APROVADO_FICTICIO, decididoPor: null },
+      // aprovado sem início ou sem regras
+      { ...REAJUSTE_APROVADO_FICTICIO, inicioEfetivo: null },
+      { ...REAJUSTE_APROVADO_FICTICIO, regrasAfetadas: null },
+      // rejeitado com início ou regras
+      { ...REAJUSTE_APROVADO_FICTICIO, situacao: 'rejeitado' },
+      { ...REAJUSTE_APROVADO_FICTICIO, situacao: 'cancelado', inicioEfetivo: null },
+    ]) {
+      expect(guardas.reajusteResumo(ruim)).toBeUndefined();
+    }
+  });
+
+  test.each([
+    ['tipo fora do formato', 'tiposParceiro', ['Mecanica']],
+    ['serviço fora do formato', 'servicos', ['../x']],
+    ['UF minúscula', 'ufs', ['sp']],
+    ['UF com três letras', 'ufs', ['SPX']],
+    ['região fora do formato', 'regioes', ['Sul']],
+    ['lista que não é lista', 'tiposParceiro', 'guincho'],
+    ['componente desconhecido', 'componentes', ['base', 'taxa']],
+    ['sem componentes', 'componentes', []],
+    ['componentes nulos', 'componentes', null],
+    ['nacional ausente', 'incluiNacional', undefined],
+    ['pontos-base em texto', 'incluiPontosBase', 'false'],
+  ])('escopo com %s: inválido', (_nome, campo, valor) => {
+    const escopo = com(REAJUSTE_FICTICIO.escopo, campo, valor);
+    expect(guardas.escopoReajuste(escopo)).toBeUndefined();
+    expect(guardas.reajusteResumo({ ...REAJUSTE_FICTICIO, escopo })).toBeUndefined();
+  });
+
+  test('escopo com UFs e regiões: as listas chegam como vieram', () => {
+    const escopo = { ...REAJUSTE_FICTICIO.escopo, ufs: ['SP', 'MG'], regioes: ['sudeste'] };
+    expect(guardas.escopoReajuste(escopo)).toEqual(escopo);
+  });
+
+  test('página de reajustes: um item inválido invalida a página', () => {
+    const pagina = {
+      pagina: 1,
+      limite: 20,
+      total: 2,
+      itens: [REAJUSTE_FICTICIO, REAJUSTE_APROVADO_FICTICIO],
+    };
+    expect(guardas.pagina(pagina, guardas.reajusteResumo)).toEqual(pagina);
+    const ruim = {
+      ...pagina,
+      itens: [REAJUSTE_FICTICIO, { ...REAJUSTE_FICTICIO, percentualBp: 10.5 }],
+    };
+    expect(guardas.pagina(ruim, guardas.reajusteResumo)).toBeUndefined();
   });
 });

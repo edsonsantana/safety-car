@@ -3,7 +3,9 @@ import {
   type AlteracaoParametroResumo,
   type AprovacaoParametro,
   type ConcessaoCriada,
+  COMPONENTES_TAXA,
   type ConcessaoOperador,
+  type EscopoReajuste,
   type Eu,
   type OperadorCadastrado,
   type OperadorDetalhe,
@@ -14,8 +16,10 @@ import {
   type PedidoParametroCriado,
   type PermissaoCatalogo,
   type PermissaoVigente,
+  type ReajusteResumo,
   type RevogacaoCriada,
   SITUACOES_PEDIDO,
+  SITUACOES_REAJUSTE,
   STATUS_USUARIO,
   type StatusUsuario,
   TIPOS_PARAMETRO,
@@ -455,4 +459,109 @@ export function aprovacaoParametro(
   if (valor.id.toLowerCase() !== idEnviado.toLowerCase()) return undefined;
   const troca = trocaDeValorParametro(valor, valor.chave);
   return troca === undefined ? undefined : { ...troca, id: idEnviado.toLowerCase() };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reajustes de taxa (etapa 9-1: a lista). Todo número é inteiro seguro (pontos-base ou
+// contagem): um número com fração invalida a resposta, para que nada passe por float.
+// ---------------------------------------------------------------------------------------------
+
+export const ehSituacaoReajuste = umDe(SITUACOES_REAJUSTE);
+const ehComponenteTaxa = umDe(COMPONENTES_TAXA);
+
+/** UF como a API devolve (duas maiúsculas). */
+const UF = /^[A-Z]{2}$/;
+const ehUf = (valor: unknown): valor is string => ehTexto(valor) && UF.test(valor);
+
+/** Percentual do reajuste: pontos-base inteiros de -5000 a 5000, diferente de 0 (0019). */
+const ehPercentualBp = (valor: unknown): valor is number =>
+  typeof valor === 'number' &&
+  Number.isSafeInteger(valor) &&
+  valor !== 0 &&
+  valor >= -5000 &&
+  valor <= 5000;
+
+/** Lista nula (= todos) ou lista em que cada item passa na guarda. */
+function listaOuNula(
+  valor: unknown,
+  guarda: (item: unknown) => item is string,
+): string[] | null | undefined {
+  if (valor === null) return null;
+  return lista(valor, (item) => (guarda(item) ? item : undefined));
+}
+
+export function escopoReajuste(valor: unknown): EscopoReajuste | undefined {
+  if (
+    !ehObjeto(valor) ||
+    !ehBooleano(valor.incluiNacional) ||
+    !ehBooleano(valor.incluiPontosBase)
+  ) {
+    return undefined;
+  }
+  const tiposParceiro = listaOuNula(valor.tiposParceiro, ehCodigo);
+  const servicos = listaOuNula(valor.servicos, ehCodigo);
+  const ufs = listaOuNula(valor.ufs, ehUf);
+  const regioes = listaOuNula(valor.regioes, ehCodigo);
+  const componentes = lista(valor.componentes, (item) =>
+    ehComponenteTaxa(item) ? item : undefined,
+  );
+  if (
+    tiposParceiro === undefined ||
+    servicos === undefined ||
+    ufs === undefined ||
+    regioes === undefined ||
+    componentes === undefined ||
+    componentes.length === 0
+  ) {
+    return undefined;
+  }
+  return {
+    tiposParceiro,
+    servicos,
+    ufs,
+    regioes,
+    incluiNacional: valor.incluiNacional,
+    componentes,
+    incluiPontosBase: valor.incluiPontosBase,
+  };
+}
+
+export function reajusteResumo(valor: unknown): ReajusteResumo | undefined {
+  if (
+    !ehObjeto(valor) ||
+    !ehUuid(valor.id) ||
+    !ehSituacaoReajuste(valor.situacao) ||
+    !(valor.percentualBp === null || ehPercentualBp(valor.percentualBp)) ||
+    !ehUuid(valor.solicitadoPor) ||
+    !ehInstante(valor.solicitadoEm) ||
+    !ehUuidOuNulo(valor.decididoPor) ||
+    !ehInstanteOuNulo(valor.decididoEm) ||
+    !ehInstanteOuNulo(valor.inicioEfetivo) ||
+    !(valor.regrasAfetadas === null || ehInteiro(valor.regrasAfetadas, 0))
+  ) {
+    return undefined;
+  }
+  const escopo = escopoReajuste(valor.escopo);
+  if (escopo === undefined) return undefined;
+  // Coerência: só o lote em aberto não tem decisão; só o aprovado tem início e regras afetadas.
+  const emAberto = valor.situacao === 'solicitado';
+  if (emAberto !== (valor.decididoEm === null) || emAberto !== (valor.decididoPor === null)) {
+    return undefined;
+  }
+  const aprovado = valor.situacao === 'aprovado';
+  if (aprovado !== (valor.inicioEfetivo !== null) || aprovado !== (valor.regrasAfetadas !== null)) {
+    return undefined;
+  }
+  return {
+    id: valor.id,
+    situacao: valor.situacao,
+    percentualBp: valor.percentualBp,
+    escopo,
+    solicitadoPor: valor.solicitadoPor,
+    solicitadoEm: valor.solicitadoEm,
+    decididoPor: valor.decididoPor,
+    decididoEm: valor.decididoEm,
+    inicioEfetivo: valor.inicioEfetivo,
+    regrasAfetadas: valor.regrasAfetadas,
+  };
 }

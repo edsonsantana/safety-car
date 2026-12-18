@@ -134,13 +134,15 @@ Etapa do frontend da Central (as etapas 1 a 8d estão no `CLAUDE.md`). Plano de 
 
 **Menu e limite:** o item `reajustes` do `menu.ts` fica pronto na 9-1, com a mesma guarda (`solicitar_reajuste_taxa` ou `aprovar_reajuste_taxa`); "Novo pedido" e `/central/reajustes/novo` só com `solicitar_reajuste_taxa`. Para quem não vê "Parâmetros", o limite aparece na tela de pedir (`limiteVariacaoBp`) e no detalhe (`limiteBpNaCriacao`).
 
+**Cliente e guardas:** guardas à mão, como as de `api/guardas.ts` (o `zod/mini` fica só nos formulários). Cada chamada entra com a tela que a usa, com a guarda dela: 9-1 a lista (`GET /central/reajustes`); 9-2 o detalhe (`GET …/:id`) e a simulação do lote (`GET …/:id/simulacao`); 9-3a a simulação por escopo (`POST …/simulacao`) e as regiões; 9-3b o pedido; 9-4 aprovar, rejeitar e cancelar. São 8 rotas de reajuste mais `GET /central/regioes`, a 9ª.
+
 **Subetapas** (um commit por subetapa, com `lint`, `test` e `build`):
 - **9-0 Semente:** `preparar_e2e_central.sh` com o administrador com 5 permissões (13 concessões vigentes); primeira tarifa fictícia pelas funções da 0017; lotes +10% aprovado, +5% rejeitado, -3% cancelado e +30% com exceção em aberto em `mecanica/bateria`; `chaveiro` fica "a definir". Testa: `--simular` e o resumo no banco descartável; contagens dos roteiros 7 e 8 atualizadas.
-- **9-1 Base e lista:** tipos, guardas, cliente (8 chamadas), textos de erro por ação, formatação inteira (pontos-base, centavos, por km) e `/central/reajustes` com filtros na URL. Testa: guardas e cliente antes da rede, formatação, lista, filtros, guarda da rota e `axe`.
-- **9-2 Detalhe:** `/central/reajustes/:id` com percentual, escopo legível, limite copiado, motivos como texto, pessoas e regras reajustadas; "Simular com as regras de agora" no lote em aberto. Testa: id inválido e 404, cada situação, lote antigo sem percentual e `axe`.
-- **9-3a Percentual, escopo e simulação:** conversor do percentual, formulário do escopo e resultado da simulação. Testa: fronteiras do conversor, problemas da simulação e descarte ao mudar um campo.
-- **9-3b Motivo, exceção, envio e step-up:** revisão, motivo, motivo de exceção, envio e retomada. Testa: exceção acima e abaixo do limite, limite nulo, cada recusa da API, step-up, retomada sem o motivo e motivo fora do storage.
-- **9-4 Decidir:** aprovar, rejeitar e cancelar no detalhe. Testa: quem vê o quê, próprio pedido, cada recusa, tela desatualizada, recarga, retomada e `axe`.
+- **9-1 Base e lista:** tipos e guarda do resumo e do escopo, `reajustes(filtro)`, formatação inteira (pontos-base, centavos, por km), nomes dos componentes e `/central/reajustes` com filtros na URL (20 por página, sem `limite` na URL). Testa: guardas e cliente antes da rede, formatação, lista, filtros, guarda da rota e `axe`.
+- **9-2 Detalhe:** detalhe e simulação do lote no cliente; `/central/reajustes/:id` com percentual, escopo legível, limite copiado, motivos como texto, pessoas e regras reajustadas; "Simular com as regras de agora" no lote em aberto. Testa: id inválido e 404, cada situação, lote antigo sem percentual e `axe`.
+- **9-3a Percentual, escopo e simulação:** simulação por escopo e regiões no cliente; conversor do percentual, formulário do escopo e resultado da simulação. Testa: fronteiras do conversor, problemas da simulação e descarte ao mudar um campo.
+- **9-3b Motivo, exceção, envio e step-up:** o pedido no cliente; textos de erro por ação; revisão, motivo, motivo de exceção, envio e retomada. Testa: exceção acima e abaixo do limite, limite nulo, cada recusa da API, step-up, retomada sem o motivo e motivo fora do storage.
+- **9-4 Decidir:** aprovar, rejeitar e cancelar no cliente e no detalhe. Testa: quem vê o quê, próprio pedido, cada recusa, tela desatualizada, recarga, retomada e `axe`.
 - **9-5 Roteiro e `CLAUDE.md`:** roteiro manual no `docs/DESENVOLVIMENTO.md` e a entrada da 9 no `CLAUDE.md`.
 
 **Riscos:**

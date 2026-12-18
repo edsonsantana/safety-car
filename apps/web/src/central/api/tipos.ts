@@ -227,3 +227,61 @@ export interface AprovacaoParametro extends TrocaDeValorParametro {
 
 /** Encerramento de um pedido sem gravar valor (204). */
 export type EncerramentoPedido = 'rejeicao' | 'cancelamento';
+
+// ---------------------------------------------------------------------------------------------
+// Reajustes de taxa (etapa 9-1: só o que a lista usa). Os números são INTEIROS: pontos-base
+// (1000 = 10%); o "%" só aparece na formatação.
+// ---------------------------------------------------------------------------------------------
+
+export const SITUACOES_REAJUSTE = ['solicitado', 'aprovado', 'rejeitado', 'cancelado'] as const;
+export type SituacaoReajuste = (typeof SITUACOES_REAJUSTE)[number];
+
+/** Componentes de regra_taxa (CHECK da 0010), na ordem da API. */
+export const COMPONENTES_TAXA = [
+  'base',
+  'por_km',
+  'minimo',
+  'cancelamento',
+  'nao_comparecimento',
+  'comissao_plataforma',
+] as const;
+export type ComponenteTaxa = (typeof COMPONENTES_TAXA)[number];
+
+/** Escopo do lote. Lista null = todos (tipos, serviços, UFs estaduais); regiões viram UFs. */
+export interface EscopoReajuste {
+  tiposParceiro: string[] | null;
+  servicos: string[] | null;
+  ufs: string[] | null;
+  regioes: string[] | null;
+  /** A regra nacional só entra com true. */
+  incluiNacional: boolean;
+  componentes: ComponenteTaxa[];
+  /** Valores em pontos-base (a comissão) só entram com true. */
+  incluiPontosBase: boolean;
+}
+
+/** Lote de reajuste (GET /central/reajustes), sem os motivos. */
+export interface ReajusteResumo {
+  id: string;
+  situacao: SituacaoReajuste;
+  /** Pontos-base inteiros (1000 = 10%). Nulo só num lote antigo "por valor", anterior à 0019. */
+  percentualBp: number | null;
+  escopo: EscopoReajuste;
+  solicitadoPor: string;
+  solicitadoEm: string;
+  decididoPor: string | null;
+  decididoEm: string | null;
+  /** Só no aprovado. */
+  inicioEfetivo: string | null;
+  /** Só no aprovado. */
+  regrasAfetadas: number | null;
+}
+
+/** Filtro de GET /central/reajustes. */
+export interface FiltroReajustes extends Paginacao {
+  situacao?: SituacaoReajuste;
+  /** solicitado_em >= de (ISO 8601 com fuso). */
+  de?: string;
+  /** solicitado_em < ate (ISO 8601 com fuso). */
+  ate?: string;
+}

@@ -1,4 +1,11 @@
-import type { OrigemValor, SituacaoPedido, StatusUsuario } from './api/tipos.ts';
+import type {
+  ComponenteTaxa,
+  EscopoReajuste,
+  OrigemValor,
+  SituacaoPedido,
+  SituacaoReajuste,
+  StatusUsuario,
+} from './api/tipos.ts';
 
 /** Status do USUÁRIO (usuario.status), escrito por extenso. */
 export const ROTULO_STATUS_USUARIO: Readonly<Record<StatusUsuario, string>> = {
@@ -90,3 +97,146 @@ export const ROTULO_SITUACAO_PEDIDO: Readonly<Record<SituacaoPedido, string>> = 
 /** O valor de um parâmetro para a tela: "A definir" quando não há (nunca zero). */
 export const valorParaTela = (valor: string | null, tipo: 'percentual' | 'dias'): string =>
   valor === null ? 'A definir' : formatarValorParametro(valor, tipo);
+
+// ---------------------------------------------------------------------------------------------
+// Reajustes de taxa (etapa 9-1). Tudo INTEIRO até virar texto: os números são separados em
+// dígitos na string, sem divisão nem float; o "%" e o "R$" só aparecem aqui.
+// ---------------------------------------------------------------------------------------------
+
+/** Situação de um lote de reajuste (vw_reajuste_taxa, 0019): os mesmos textos dos pedidos. */
+export const ROTULO_SITUACAO_REAJUSTE: Readonly<Record<SituacaoReajuste, string>> = {
+  solicitado: 'Em aberto',
+  aprovado: 'Aprovado',
+  rejeitado: 'Rejeitado',
+  cancelado: 'Cancelado',
+};
+
+/** Nome de cada componente de regra_taxa (o banco não tem nome para eles; decidido na 9-1). */
+export const NOMES_COMPONENTE: Readonly<Record<ComponenteTaxa, string>> = {
+  base: 'Base',
+  por_km: 'Por km',
+  minimo: 'Mínimo',
+  cancelamento: 'Cancelamento',
+  nao_comparecimento: 'Não comparecimento',
+  comissao_plataforma: 'Comissão da plataforma',
+};
+
+/** Nomes do catálogo tipo_parceiro (0004). Código novo aparece pelo próprio código. */
+const NOMES_TIPO_PARCEIRO: Readonly<Record<string, string>> = {
+  guincho: 'Guincho',
+  mecanica: 'Mecânica',
+  chaveiro: 'Chaveiro',
+  seguros: 'Seguros',
+};
+
+/** Nomes do catálogo servico_catalogo (0004). */
+const NOMES_SERVICO: Readonly<Record<string, string>> = {
+  guincho_leve: 'Guincho leve',
+  guincho_pesado: 'Guincho pesado',
+  mecanica_movel: 'Mecânica móvel',
+  chaveiro: 'Chaveiro automotivo',
+  bateria: 'Carga e troca de bateria',
+  pneu: 'Troca de pneu',
+  combustivel: 'Pane seca / combustível',
+};
+
+/** Nomes das regiões do IBGE (0017). */
+const NOMES_REGIAO: Readonly<Record<string, string>> = {
+  norte: 'Norte',
+  nordeste: 'Nordeste',
+  centro_oeste: 'Centro-Oeste',
+  sudeste: 'Sudeste',
+  sul: 'Sul',
+};
+
+const nomeOuCodigo = (nomes: Readonly<Record<string, string>>, codigo: string): string =>
+  Object.hasOwn(nomes, codigo) ? (nomes[codigo] ?? codigo) : codigo;
+
+export const nomeDoTipoParceiro = (codigo: string) => nomeOuCodigo(NOMES_TIPO_PARCEIRO, codigo);
+export const nomeDoServico = (codigo: string) => nomeOuCodigo(NOMES_SERVICO, codigo);
+export const nomeDaRegiao = (codigo: string) => nomeOuCodigo(NOMES_REGIAO, codigo);
+export const nomeDoComponente = (codigo: string) => nomeOuCodigo(NOMES_COMPONENTE, codigo);
+
+/**
+ * Inteiro com duas casas implícitas (centavos ou centésimos de ponto percentual), em texto:
+ * separa os dois últimos dígitos na string. Devolve o sinal à parte; undefined se não for
+ * inteiro seguro (a guarda já recusa; aqui é defesa).
+ */
+function duasCasas(n: number): { negativo: boolean; inteiro: string; casas: string } | undefined {
+  if (!Number.isSafeInteger(n)) return undefined;
+  const digitos = String(Math.abs(n)).padStart(3, '0');
+  return { negativo: n < 0, inteiro: digitos.slice(0, -2), casas: digitos.slice(-2) };
+}
+
+/**
+ * Pontos-base para percentual: 1000 → "10%", 1050 → "10,5%", 1025 → "10,25%", 25 → "0,25%",
+ * -300 → "-3%". Com `comSinal`, o positivo leva "+" ("+10%"). Fora de inteiro seguro: "—".
+ */
+export function formatarPontosBase(bp: number, comSinal = false): string {
+  const partes = duasCasas(bp);
+  if (partes === undefined) return '—';
+  const casas = partes.casas.replace(/0+$/, '');
+  const sinal = partes.negativo ? '-' : comSinal && bp > 0 ? '+' : '';
+  return `${sinal}${partes.inteiro}${casas === '' ? '' : `,${casas}`}%`;
+}
+
+/** Centavos para reais: 150000 → "R$ 1.500,00", 5 → "R$ 0,05", -100 → "-R$ 1,00". */
+export function formatarCentavos(centavos: number): string {
+  const partes = duasCasas(centavos);
+  if (partes === undefined) return '—';
+  const milhares = partes.inteiro.replace(/\B(?=(\d{3})+$)/g, '.');
+  return `${partes.negativo ? '-' : ''}R$ ${milhares},${partes.casas}`;
+}
+
+/** Unidades de regra_taxa (CHECK da 0010). */
+export type UnidadeTaxa = 'centavos' | 'centavos_por_km' | 'pontos_base';
+
+/** Valor de uma regra na unidade dela: "R$ 150,00", "R$ 4,50/km" ou "15%". */
+export function formatarValorRegra(valor: number, unidade: UnidadeTaxa): string {
+  if (unidade === 'pontos_base') return formatarPontosBase(valor);
+  const reais = formatarCentavos(valor);
+  return unidade === 'centavos_por_km' && reais !== '—' ? `${reais}/km` : reais;
+}
+
+const listaOuTodos = (lista: string[] | null, nome: (codigo: string) => string, todos: string) =>
+  lista === null ? todos : lista.length === 0 ? 'Nenhum' : lista.map(nome).join(', ');
+
+/** Abrangência: regra nacional, UFs (todas com regra própria ou as escolhidas) e regiões. */
+function abrangencia({ ufs, regioes, incluiNacional }: EscopoReajuste): string {
+  const partes: string[] = [];
+  if (incluiNacional) partes.push('Regra nacional');
+  if (ufs === null) {
+    partes.push(
+      incluiNacional ? 'todas as UFs com regra própria' : 'Todas as UFs com regra própria',
+    );
+  } else if (ufs.length > 0) {
+    partes.push(`UFs: ${ufs.join(', ')}`);
+  }
+  if (partes.length === 0) return 'Nenhuma';
+  const texto = partes.join(' + ');
+  return regioes === null || regioes.length === 0
+    ? texto
+    : `${texto} (regiões: ${regioes.map(nomeDaRegiao).join(', ')})`;
+}
+
+/**
+ * Escopo de um lote em palavras, uma linha por aspecto (rótulo e texto), na ordem da tela.
+ * Nunca mostra código onde há nome conhecido; código novo aparece como veio.
+ */
+export function descreverEscopo(escopo: EscopoReajuste): { rotulo: string; texto: string }[] {
+  const componentes = escopo.componentes.map(nomeDoComponente).join(', ');
+  return [
+    {
+      rotulo: 'Tipos de parceiro',
+      texto: listaOuTodos(escopo.tiposParceiro, nomeDoTipoParceiro, 'Todos'),
+    },
+    { rotulo: 'Serviços', texto: listaOuTodos(escopo.servicos, nomeDoServico, 'Todos') },
+    { rotulo: 'Abrangência', texto: abrangencia(escopo) },
+    {
+      rotulo: 'Componentes',
+      texto: escopo.incluiPontosBase
+        ? `${componentes}; inclui valores em pontos-base`
+        : componentes,
+    },
+  ];
+}

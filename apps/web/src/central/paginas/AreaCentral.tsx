@@ -17,6 +17,7 @@ import { ParametroDetalhe } from './ParametroDetalhe.tsx';
 import { Parametros } from './Parametros.tsx';
 import { PedidoParametroDetalhe } from './PedidoParametroDetalhe.tsx';
 import { PedidosParametro } from './PedidosParametro.tsx';
+import { Reajustes } from './Reajustes.tsx';
 import { RotaCentralProtegida } from './RotaCentralProtegida.tsx';
 
 interface Props {
@@ -38,6 +39,8 @@ const PARAMETROS = itemMenu('parametros');
  * exigência do próprio item do menu.
  */
 const PEDIDOS_PARAMETRO = itemMenu('pedidos-parametro');
+/** Lotes de reajuste (etapa 9-1, só a lista), com a exigência do próprio item do menu. */
+const REAJUSTES = itemMenu('reajustes');
 
 /**
  * Área da Central (/central/*), carregada sob demanda. Sessão própria, pelo client
@@ -110,6 +113,14 @@ export function AreaCentral({ servico }: Props) {
               element={
                 <ExigePermissao item={PEDIDOS_PARAMETRO}>
                   <PedidoParametroDetalhe />
+                </ExigePermissao>
+              }
+            />
+            <Route
+              path="reajustes"
+              element={
+                <ExigePermissao item={REAJUSTES}>
+                  <Reajustes />
                 </ExigePermissao>
               }
             />
