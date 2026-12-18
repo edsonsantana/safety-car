@@ -5,6 +5,7 @@ import type {
   SituacaoPedido,
   SituacaoReajuste,
   StatusUsuario,
+  UnidadeTaxa,
 } from './api/tipos.ts';
 
 /** Status do USUÁRIO (usuario.status), escrito por extenso. */
@@ -188,9 +189,6 @@ export function formatarCentavos(centavos: number): string {
   return `${partes.negativo ? '-' : ''}R$ ${milhares},${partes.casas}`;
 }
 
-/** Unidades de regra_taxa (CHECK da 0010). */
-export type UnidadeTaxa = 'centavos' | 'centavos_por_km' | 'pontos_base';
-
 /** Valor de uma regra na unidade dela: "R$ 150,00", "R$ 4,50/km" ou "15%". */
 export function formatarValorRegra(valor: number, unidade: UnidadeTaxa): string {
   if (unidade === 'pontos_base') return formatarPontosBase(valor);
@@ -240,3 +238,19 @@ export function descreverEscopo(escopo: EscopoReajuste): { rotulo: string; texto
     },
   ];
 }
+
+/** Abrangência de UMA regra: a UF, ou "Nacional" (vale para as UFs sem regra própria). */
+export const abrangenciaDaRegra = (uf: string | null): string => uf ?? 'Nacional';
+
+/** O percentual de um lote, sempre com sinal; o lote antigo "por valor" (anterior à 0019) não tem. */
+export const percentualDoLote = (percentualBp: number | null): string =>
+  percentualBp === null ? 'Lote antigo, sem percentual' : formatarPontosBase(percentualBp, true);
+
+/**
+ * O lote numa frase, para completar nomes acessíveis ("Ver operador que pediu {isto} em …"):
+ * "o reajuste de +10%" ou "o lote antigo, sem percentual,".
+ */
+export const loteNaFrase = (percentualBp: number | null): string =>
+  percentualBp === null
+    ? 'o lote antigo, sem percentual,'
+    : `o reajuste de ${formatarPontosBase(percentualBp, true)}`;

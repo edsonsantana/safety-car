@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import type { EscopoReajuste } from './api/tipos.ts';
 import {
+  abrangenciaDaRegra,
+  loteNaFrase,
+  percentualDoLote,
   descreverEscopo,
   formatarCentavos,
   formatarPontosBase,
@@ -191,5 +194,22 @@ describe('descreverEscopo', () => {
       'Tipos de parceiro': 'Nenhum',
       Abrangência: 'Nenhuma',
     });
+  });
+});
+
+describe('abrangenciaDaRegra', () => {
+  test('UF nula é a regra nacional; UF aparece como veio', () => {
+    expect(abrangenciaDaRegra(null)).toBe('Nacional');
+    expect(abrangenciaDaRegra('SP')).toBe('SP');
+  });
+});
+
+describe('percentualDoLote e loteNaFrase', () => {
+  test('com percentual: sempre com sinal; lote antigo: por extenso', () => {
+    expect(percentualDoLote(1000)).toBe('+10%');
+    expect(percentualDoLote(-300)).toBe('-3%');
+    expect(percentualDoLote(null)).toBe('Lote antigo, sem percentual');
+    expect(loteNaFrase(525)).toBe('o reajuste de +5,25%');
+    expect(loteNaFrase(null)).toBe('o lote antigo, sem percentual,');
   });
 });

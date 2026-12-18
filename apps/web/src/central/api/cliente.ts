@@ -18,6 +18,7 @@ import type {
   PedidoParametroCriado,
   PermissaoCatalogo,
   PermissaoVigente,
+  ReajusteDetalhe,
   ReajusteResumo,
   RevogacaoCriada,
   FiltroAlteracoesParametro,
@@ -182,6 +183,8 @@ export interface ClienteCentral {
     filtro: FiltroReajustes,
     sinal?: AbortSignal,
   ) => Promise<Resultado<Pagina<ReajusteResumo>>>;
+  /** GET /central/reajustes/:id (etapa 9-2a): com os motivos e, no aprovado, as regras gravadas. */
+  reajuste: (id: string, sinal?: AbortSignal) => Promise<Resultado<ReajusteDetalhe>>;
 }
 
 const TEMPO_LIMITE_PADRAO_MS = 10_000;
@@ -619,6 +622,12 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
         return Promise.resolve(local('requisicao_invalida'));
       }
       return lerPagina('/reajustes', { pagina, limite }, guardas.reajusteResumo, sinal, filtros);
+    },
+
+    reajuste(id, sinal) {
+      // Só UUID vai para o caminho.
+      if (!guardas.ehUuid(id)) return Promise.resolve(local('nao_encontrado'));
+      return ler(`/reajustes/${id.toLowerCase()}`, guardas.reajusteDetalhe, sinal);
     },
 
     operador(id, sinal) {

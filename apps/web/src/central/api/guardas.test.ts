@@ -438,3 +438,123 @@ describe('reajustes (etapa 9-1)', () => {
     expect(guardas.pagina(ruim, guardas.reajusteResumo)).toBeUndefined();
   });
 });
+
+describe('detalhe do reajuste (etapa 9-2a)', () => {
+  const REGRA = {
+    regraId: uuidFicticio(0x9d01),
+    regraOrigemId: uuidFicticio(0x9d00),
+    tipoParceiro: 'guincho',
+    servico: 'guincho_leve',
+    uf: null,
+    componente: 'base',
+    unidade: 'centavos',
+    valorBase: 15000,
+    valorNovo: 16500,
+    inicioVigencia: '2026-12-01T11:00:00.000Z',
+  };
+  const ABERTO = {
+    ...REAJUSTE_FICTICIO,
+    motivo: 'Motivo fictício do pedido',
+    motivoExcecao: 'Exceção fictícia',
+    indiceReferencia: null,
+    limiteBpNaCriacao: 2000,
+    motivoDecisao: null,
+    regras: [],
+  };
+  const APROVADO = {
+    ...REAJUSTE_APROVADO_FICTICIO,
+    motivo: 'Motivo fictício do pedido',
+    motivoExcecao: null,
+    indiceReferencia: 'Índice fictício',
+    limiteBpNaCriacao: 2000,
+    motivoDecisao: 'Motivo fictício da decisão',
+    regras: [
+      REGRA,
+      {
+        ...REGRA,
+        regraId: uuidFicticio(0x9d02),
+        uf: 'SP',
+        unidade: 'pontos_base',
+        componente: 'comissao_plataforma',
+        valorBase: 1500,
+        valorNovo: 10000,
+      },
+    ],
+  };
+
+  test('em aberto e aprovado: objeto novo, sem campo extra (nem nas regras)', () => {
+    expect(guardas.reajusteDetalhe({ ...ABERTO, extra: 1 })).toEqual(ABERTO);
+    const conferido = guardas.reajusteDetalhe({
+      ...APROVADO,
+      regras: APROVADO.regras.map((r) => ({ ...r, extra: 1 })),
+    });
+    expect(conferido).toEqual(APROVADO);
+  });
+
+  test('lote antigo: percentual e limite nulos', () => {
+    const antigo = { ...ABERTO, percentualBp: null, limiteBpNaCriacao: null, motivoExcecao: null };
+    expect(guardas.reajusteDetalhe(antigo)?.limiteBpNaCriacao).toBe(null);
+  });
+
+  test('coerência: só o aprovado tem regras; o aprovado pode vir sem conferir a contagem', () => {
+    expect(guardas.reajusteDetalhe({ ...ABERTO, regras: [REGRA] })).toBeUndefined();
+    for (const situacao of ['rejeitado', 'cancelado']) {
+      const encerrado = {
+        ...ABERTO,
+        situacao,
+        decididoPor: uuidFicticio(0xe0),
+        decididoEm: '2026-12-01T11:00:00.000Z',
+      };
+      expect(guardas.reajusteDetalhe(encerrado)?.situacao).toBe(situacao);
+      expect(guardas.reajusteDetalhe({ ...encerrado, regras: [REGRA] })).toBeUndefined();
+    }
+    // regrasAfetadas (12) diferente do tamanho da lista (2): aceito (não conferido com dado real).
+    expect(guardas.reajusteDetalhe(APROVADO)?.regras).toHaveLength(2);
+  });
+
+  test.each([
+    ['motivo ausente', 'motivo', undefined],
+    ['motivo nulo', 'motivo', null],
+    ['exceção em número', 'motivoExcecao', 1],
+    ['índice em número', 'indiceReferencia', 1],
+    ['decisão em número', 'motivoDecisao', 1],
+    ['limite abaixo de 100', 'limiteBpNaCriacao', 99],
+    ['limite acima de 5000', 'limiteBpNaCriacao', 5001],
+    ['limite com fração', 'limiteBpNaCriacao', 2000.5],
+    ['limite em texto', 'limiteBpNaCriacao', '2000'],
+    ['regras ausentes', 'regras', undefined],
+    ['regras nulas', 'regras', null],
+  ])('%s: inválido', (_nome, campo, valor) => {
+    expect(guardas.reajusteDetalhe(com(ABERTO, campo, valor))).toBeUndefined();
+  });
+
+  test('o resumo inválido invalida o detalhe', () => {
+    expect(guardas.reajusteDetalhe({ ...ABERTO, percentualBp: 10.5 })).toBeUndefined();
+  });
+
+  test.each([
+    ['valor base negativo', 'valorBase', -1],
+    ['valor novo negativo', 'valorNovo', -1],
+    ['valor com fração', 'valorNovo', 16500.5],
+    ['valor em texto', 'valorNovo', '16500'],
+    ['unidade desconhecida', 'unidade', 'reais'],
+    ['componente desconhecido', 'componente', 'taxa'],
+    ['UF minúscula', 'uf', 'sp'],
+    ['origem ausente', 'regraOrigemId', undefined],
+    ['origem nula', 'regraOrigemId', null],
+    ['tipo fora do formato', 'tipoParceiro', 'Guincho'],
+    ['início sem fuso', 'inicioVigencia', '2026-12-01T11:00:00'],
+  ])('regra com %s: inválida (e invalida o detalhe)', (_nome, campo, valor) => {
+    const regra = com(REGRA, campo, valor);
+    expect(guardas.regraReajustada(regra)).toBeUndefined();
+    expect(guardas.reajusteDetalhe({ ...APROVADO, regras: [regra] })).toBeUndefined();
+  });
+
+  test('pontos-base gravados: até 10000; acima é inválido (só a simulação passa disso)', () => {
+    const pb = { ...REGRA, unidade: 'pontos_base', componente: 'comissao_plataforma' };
+    expect(guardas.regraReajustada({ ...pb, valorNovo: 10000 })?.valorNovo).toBe(10000);
+    expect(guardas.regraReajustada({ ...pb, valorNovo: 10001 })).toBeUndefined();
+    // Em centavos não há teto de 10000.
+    expect(guardas.regraReajustada({ ...REGRA, valorNovo: 10001 })?.valorNovo).toBe(10001);
+  });
+});

@@ -13,7 +13,8 @@ import { useCarga } from '../componentes/useCarga.ts';
 import {
   descreverEscopo,
   formatarDataHora,
-  formatarPontosBase,
+  loteNaFrase,
+  percentualDoLote,
   ROTULO_SITUACAO_REAJUSTE,
 } from '../formatacao.ts';
 import { ehDataDoCalendario } from '../formularios/filtroPedidos.ts';
@@ -35,10 +36,6 @@ const CAMINHO_REAJUSTES = itemMenu('reajustes').caminho;
 const linkDaConsulta = (consulta: ConsultaReajustes) =>
   `${CAMINHO_REAJUSTES}?${consultaReajustesParaUrl(consulta)}`;
 
-/** O percentual do lote para a tela, sempre com sinal; o lote antigo "por valor" não tem. */
-const percentualDoLote = (percentualBp: number | null): string =>
-  percentualBp === null ? 'Lote antigo, sem percentual' : formatarPontosBase(percentualBp, true);
-
 /**
  * Reajustes de taxa (etapa 9-1, só leitura): GET /central/reajustes, 20 por página, do mais
  * recente para o mais antigo.
@@ -50,7 +47,7 @@ const percentualDoLote = (percentualBp: number | null): string =>
  *   e-mail nem UUID na tela; o motivo nem vem na lista;
  * - ao trocar de página, o foco vai ao título da lista.
  * A guarda (solicitar_reajuste_taxa ou aprovar_reajuste_taxa) fica na rota; a API e o banco
- * conferem de novo. Sem link para o detalhe: a rota do detalhe chega na 9-2.
+ * conferem de novo. Cada linha leva ao detalhe do lote (9-2a).
  */
 export function Reajustes() {
   const [parametros, setParametros] = useSearchParams();
@@ -287,7 +284,7 @@ function ConteudoPagina({
   }
   return (
     <>
-      {/* No celular, a tabela rola na horizontal. */}
+      {/* No celular, a tabela rola na horizontal; os links de cada linha são focáveis. */}
       <div className="overflow-x-auto rounded-xl border border-borda bg-branco">
         <table className="w-full min-w-[900px] border-collapse text-left text-sm text-texto">
           <caption className="sr-only">
@@ -295,13 +292,19 @@ function ConteudoPagina({
           </caption>
           <thead className="bg-fundo text-marinho">
             <tr>
-              {['Percentual', 'Escopo', 'Situação', 'Pedido em', 'Pedido por', 'Decisão'].map(
-                (coluna) => (
-                  <th key={coluna} scope="col" className="px-3 py-2 font-bold">
-                    {coluna}
-                  </th>
-                ),
-              )}
+              {[
+                'Percentual',
+                'Escopo',
+                'Situação',
+                'Pedido em',
+                'Pedido por',
+                'Decisão',
+                'Detalhe',
+              ].map((coluna) => (
+                <th key={coluna} scope="col" className="px-3 py-2 font-bold">
+                  {coluna}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -331,7 +334,7 @@ function ConteudoPagina({
                       id={lote.solicitadoPor}
                       eu={eu}
                       veOperadores={veOperadores}
-                      detalhe={`que pediu o reajuste de ${percentual} em ${quando}`}
+                      detalhe={`que pediu ${loteNaFrase(lote.percentualBp)} em ${quando}`}
                     />
                   </td>
                   <td className="px-3 py-2 whitespace-nowrap">
@@ -348,6 +351,16 @@ function ConteudoPagina({
                         )}
                       </>
                     )}
+                  </td>
+                  <td className="px-3 py-2 whitespace-nowrap">
+                    <Link
+                      to={`${CAMINHO_REAJUSTES}/${lote.id.toLowerCase()}`}
+                      // O nome acessível começa pelo texto visível (WCAG 2.5.3) e o completa.
+                      aria-label={`Ver reajuste ${percentual} de ${quando} (${ROTULO_SITUACAO_REAJUSTE[lote.situacao]})`}
+                      className="text-link underline underline-offset-2"
+                    >
+                      Ver reajuste
+                    </Link>
                   </td>
                 </tr>
               );

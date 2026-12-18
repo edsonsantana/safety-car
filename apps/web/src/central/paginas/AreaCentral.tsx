@@ -17,6 +17,7 @@ import { ParametroDetalhe } from './ParametroDetalhe.tsx';
 import { Parametros } from './Parametros.tsx';
 import { PedidoParametroDetalhe } from './PedidoParametroDetalhe.tsx';
 import { PedidosParametro } from './PedidosParametro.tsx';
+import { ReajusteDetalhe } from './ReajusteDetalhe.tsx';
 import { Reajustes } from './Reajustes.tsx';
 import { RotaCentralProtegida } from './RotaCentralProtegida.tsx';
 
@@ -39,7 +40,7 @@ const PARAMETROS = itemMenu('parametros');
  * exigência do próprio item do menu.
  */
 const PEDIDOS_PARAMETRO = itemMenu('pedidos-parametro');
-/** Lotes de reajuste (etapa 9-1, só a lista), com a exigência do próprio item do menu. */
+/** Lotes de reajuste: a lista (9-1) e o detalhe (9-2a), com a exigência do próprio item do menu. */
 const REAJUSTES = itemMenu('reajustes');
 
 /**
@@ -121,6 +122,14 @@ export function AreaCentral({ servico }: Props) {
               element={
                 <ExigePermissao item={REAJUSTES}>
                   <Reajustes />
+                </ExigePermissao>
+              }
+            />
+            <Route
+              path="reajustes/:id"
+              element={
+                <ExigePermissao item={REAJUSTES}>
+                  <ReajusteDetalhe />
                 </ExigePermissao>
               }
             />

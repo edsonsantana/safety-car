@@ -285,3 +285,37 @@ export interface FiltroReajustes extends Paginacao {
   /** solicitado_em < ate (ISO 8601 com fuso). */
   ate?: string;
 }
+
+/** Unidades de regra_taxa (CHECK da 0010). */
+export const UNIDADES_TAXA = ['centavos', 'centavos_por_km', 'pontos_base'] as const;
+export type UnidadeTaxa = (typeof UNIDADES_TAXA)[number];
+
+/** Regra criada pela aprovação de um lote: o valor da regra substituída e o novo. */
+export interface RegraReajustada {
+  regraId: string;
+  /** A regra substituída (encerrada no mesmo instante). */
+  regraOrigemId: string;
+  tipoParceiro: string;
+  servico: string;
+  /** Nula = regra nacional. */
+  uf: string | null;
+  componente: ComponenteTaxa;
+  unidade: UnidadeTaxa;
+  /** Inteiros na unidade da regra (centavos, centavos por km ou pontos-base). */
+  valorBase: number;
+  valorNovo: number;
+  inicioVigencia: string;
+}
+
+/** GET /central/reajustes/:id (com os motivos: texto livre). */
+export interface ReajusteDetalhe extends ReajusteResumo {
+  /** Texto livre: nunca em URL, storage, título ou aviso dinâmico. */
+  motivo: string;
+  motivoExcecao: string | null;
+  indiceReferencia: string | null;
+  /** Limite de variação copiado no pedido, em pontos-base; nulo só em lote anterior à 0019. */
+  limiteBpNaCriacao: number | null;
+  motivoDecisao: string | null;
+  /** Só no aprovado; vazia nas outras situações. */
+  regras: RegraReajustada[];
+}

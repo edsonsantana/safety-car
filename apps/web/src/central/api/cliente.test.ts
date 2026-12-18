@@ -1056,3 +1056,53 @@ describe('reajustes (GET /central/reajustes, etapa 9-1)', () => {
     if (!r.ok) expect(mensagemDoErro(r.erro)).not.toContain('Texto da API');
   });
 });
+
+describe('reajuste (GET /central/reajustes/:id, etapa 9-2a)', () => {
+  const DETALHE = {
+    ...REAJUSTE_FICTICIO,
+    motivo: 'Motivo fictício do pedido',
+    motivoExcecao: null,
+    indiceReferencia: null,
+    limiteBpNaCriacao: 2000,
+    motivoDecisao: null,
+    regras: [],
+  };
+
+  test('id em minúsculas no caminho; 200 conferido pela guarda', async () => {
+    const buscar = fetchFalso({ status: 200, corpo: DETALHE });
+    const r = await cliente(buscar).reajuste(DETALHE.id.toUpperCase());
+    expect(urlDe(buscar)).toBe(`/api/central/reajustes/${DETALHE.id}`);
+    expect(initDe(buscar).method).toBe('GET');
+    expect(r).toEqual({ ok: true, valor: DETALHE });
+  });
+
+  test.each(['../reajustes', '', 'x', `${uuidFicticio(1)}/simulacao`])(
+    'id fora do formato (%j): nao_encontrado, sem chamar a API',
+    async (id) => {
+      const buscar = fetchFalso({ status: 200, corpo: DETALHE });
+      expect(await cliente(buscar).reajuste(id)).toEqual({
+        ok: false,
+        erro: { status: null, codigo: 'nao_encontrado' },
+      });
+      expect(buscar).not.toHaveBeenCalled();
+    },
+  );
+
+  test('404 da API: o código; resposta fora do formato: resposta_invalida', async () => {
+    expect(
+      await cliente(
+        fetchFalso({ status: 404, corpo: corpoErroFicticio('nao_encontrado') }),
+      ).reajuste(DETALHE.id),
+    ).toEqual({ ok: false, erro: { status: 404, codigo: 'nao_encontrado' } });
+    expect(
+      await cliente(fetchFalso({ status: 200, corpo: { ...DETALHE, motivo: null } })).reajuste(
+        DETALHE.id,
+      ),
+    ).toEqual({ ok: false, erro: { status: 200, codigo: 'resposta_invalida' } });
+    // 204 numa leitura não vale.
+    expect(await cliente(fetchFalso({ status: 204 })).reajuste(DETALHE.id)).toEqual({
+      ok: false,
+      erro: { status: 204, codigo: 'resposta_invalida' },
+    });
+  });
+});

@@ -1,6 +1,13 @@
 // Respostas fictícias da API da Central, no formato das rotas (apps/api/src/central/rotas).
 // Só dados inventados: e-mails @exemplo.invalid e UUIDs 00000000-…; nenhum token real.
-import type { OperadorDetalhe, OperadorResumo, UsuarioSemOperador } from '../central/api/tipos.ts';
+import type {
+  OperadorDetalhe,
+  OperadorResumo,
+  ReajusteDetalhe,
+  ReajusteResumo,
+  RegraReajustada,
+  UsuarioSemOperador,
+} from '../central/api/tipos.ts';
 
 export const uuidFicticio = (n: number) =>
   `00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
@@ -303,7 +310,7 @@ export const PEDIDO_PARAMETRO_FICTICIO = {
 } as const;
 
 /** Lote de reajuste EM ABERTO (GET /central/reajustes), como a API devolve: +30% em bateria. */
-export const REAJUSTE_FICTICIO = {
+export const REAJUSTE_FICTICIO: ReajusteResumo = {
   id: uuidFicticio(0x9c01),
   situacao: 'solicitado',
   percentualBp: 3000,
@@ -322,10 +329,10 @@ export const REAJUSTE_FICTICIO = {
   decididoEm: null,
   inicioEfetivo: null,
   regrasAfetadas: null,
-} as const;
+};
 
 /** Lote APROVADO: +10% em guincho leve, nacional, SP e MG; 12 regras. */
-export const REAJUSTE_APROVADO_FICTICIO = {
+export const REAJUSTE_APROVADO_FICTICIO: ReajusteResumo = {
   ...REAJUSTE_FICTICIO,
   id: uuidFicticio(0x9c02),
   situacao: 'aprovado',
@@ -343,4 +350,71 @@ export const REAJUSTE_APROVADO_FICTICIO = {
   decididoEm: '2026-12-01T11:00:00.000Z',
   inicioEfetivo: '2026-12-01T11:00:00.000Z',
   regrasAfetadas: 12,
-} as const;
+};
+
+/**
+ * `n` regras gravadas fictícias, na ordem da API (tipo, serviço, UF nula primeiro, componente):
+ * a 1ª é nacional; as outras vão a UFs fictícias em sequência. Valores inteiros em centavos.
+ */
+export function regrasReajustadasFicticias(n: number): RegraReajustada[] {
+  const ufs = ['AC', 'AL', 'AM', 'AP', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MG', 'MS', 'MT', 'PA'];
+  return Array.from({ length: n }, (_, i) => ({
+    regraId: uuidFicticio(0x9e000 + i),
+    regraOrigemId: uuidFicticio(0x9f000 + i),
+    tipoParceiro: 'guincho',
+    servico: 'guincho_leve',
+    uf: i === 0 ? null : (ufs[i % ufs.length] ?? null),
+    componente: 'base',
+    unidade: 'centavos',
+    valorBase: 15000 + i,
+    valorNovo: 16500 + i,
+    inicioVigencia: '2026-12-01T11:00:00.000Z',
+  }));
+}
+
+/** Detalhe do lote APROVADO: as 12 regras, com uma comissão em pontos-base e uma por km. */
+export const REAJUSTE_APROVADO_DETALHE_FICTICIO: ReajusteDetalhe = {
+  ...REAJUSTE_APROVADO_FICTICIO,
+  motivo: 'Motivo fictício do pedido',
+  motivoExcecao: null,
+  indiceReferencia: 'Índice fictício',
+  limiteBpNaCriacao: 2000,
+  motivoDecisao: 'Motivo fictício da decisão',
+  regras: [
+    {
+      regraId: uuidFicticio(0x9d01),
+      regraOrigemId: uuidFicticio(0x9d00),
+      tipoParceiro: 'guincho',
+      servico: 'guincho_leve',
+      uf: null,
+      componente: 'base',
+      unidade: 'centavos',
+      valorBase: 15000,
+      valorNovo: 16500,
+      inicioVigencia: '2026-12-01T11:00:00.000Z',
+    },
+    {
+      regraId: uuidFicticio(0x9d03),
+      regraOrigemId: uuidFicticio(0x9d02),
+      tipoParceiro: 'guincho',
+      servico: 'guincho_leve',
+      uf: 'SP',
+      componente: 'por_km',
+      unidade: 'centavos_por_km',
+      valorBase: 500,
+      valorNovo: 550,
+      inicioVigencia: '2026-12-01T11:00:00.000Z',
+    },
+  ],
+};
+
+/** Detalhe do lote EM ABERTO (+30%, acima do limite de 20%, com exceção). */
+export const REAJUSTE_ABERTO_DETALHE_FICTICIO: ReajusteDetalhe = {
+  ...REAJUSTE_FICTICIO,
+  motivo: 'Motivo fictício do pedido',
+  motivoExcecao: 'Exceção fictícia acima do limite',
+  indiceReferencia: null,
+  limiteBpNaCriacao: 2000,
+  motivoDecisao: null,
+  regras: [],
+};

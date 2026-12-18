@@ -30,9 +30,9 @@ const OUTRO_ID = uuidFicticio(0xb012);
 
 const LOTES: ReajusteResumo[] = [
   // +30% em aberto, do outro operador.
-  REAJUSTE_FICTICIO as unknown as ReajusteResumo,
+  REAJUSTE_FICTICIO,
   {
-    ...(REAJUSTE_FICTICIO as unknown as ReajusteResumo),
+    ...REAJUSTE_FICTICIO,
     id: uuidFicticio(0x9c04),
     situacao: 'cancelado',
     percentualBp: -300,
@@ -51,7 +51,7 @@ const LOTES: ReajusteResumo[] = [
     decididoEm: '2026-11-30T13:00:00.000Z',
   },
   {
-    ...(REAJUSTE_FICTICIO as unknown as ReajusteResumo),
+    ...REAJUSTE_FICTICIO,
     id: uuidFicticio(0x9c03),
     situacao: 'rejeitado',
     percentualBp: 525,
@@ -68,10 +68,10 @@ const LOTES: ReajusteResumo[] = [
     decididoPor: uuidFicticio(0xb013),
     decididoEm: '2026-11-29T13:00:00.000Z',
   },
-  REAJUSTE_APROVADO_FICTICIO as unknown as ReajusteResumo,
+  REAJUSTE_APROVADO_FICTICIO,
   // Lote antigo "por valor" (anterior à 0019): sem percentual.
   {
-    ...(REAJUSTE_FICTICIO as unknown as ReajusteResumo),
+    ...REAJUSTE_FICTICIO,
     id: uuidFicticio(0x9c00),
     percentualBp: null,
     situacao: 'cancelado',
@@ -159,6 +159,7 @@ describe('lista', () => {
       expect.stringMatching(/^\d{2}\/12\/2026 \d{2}:\d{2}$/),
       'Outra pessoa',
       'Aguardando decisão',
+      'Ver reajuste',
     ]);
     // Negativo, do próprio operador: "Você"; uma UF.
     const cancelado = textoDe(linha('-3%'));
@@ -180,9 +181,13 @@ describe('lista', () => {
     expect(aprovado[5]).toMatch(/^\d{2}\/12\/2026 \d{2}:\d{2}12 regras reajustadas$/);
     // Lote antigo: sem percentual.
     expect(textoDe(linha('Lote antigo, sem percentual'))[2]).toBe('Cancelado');
-    // Sem conceder_permissao, nenhum link na tabela (o detalhe chega na 9-2); nenhum dado de
-    // pessoa, nenhum UUID, nenhum código cru de componente.
-    expect(within(screen.getByRole('table')).queryAllByRole('link')).toEqual([]);
+    // Sem conceder_permissao, os únicos links da tabela são os "Ver reajuste" (9-2a); nenhum
+    // dado de pessoa, nenhum UUID, nenhum código cru de componente.
+    expect(
+      within(screen.getByRole('table'))
+        .getAllByRole('link')
+        .map((l) => l.textContent),
+    ).toEqual(Array.from({ length: 5 }, () => 'Ver reajuste'));
     expect(document.body.textContent).not.toMatch(/00000000-|@|por_km|comissao_plataforma/);
     await waitFor(() => {
       expect(document.title).toBe('Reajustes · Safety Car');
@@ -192,14 +197,49 @@ describe('lista', () => {
   test('com conceder_permissao: "Ver operador" com nome acessível único; "Você" sem link', async () => {
     abrir({ perfil: 'todas' });
     await tabela();
-    const links = screen.getAllByRole('link', { name: /^Ver operador que pediu o reajuste de / });
+    const links = screen.getAllByRole('link', { name: /^Ver operador que pediu / });
     expect(links).toHaveLength(4);
     expect(new Set(links.map((l) => l.getAttribute('aria-label'))).size).toBe(4);
-    expect(within(linha('+30%')).getByRole('link')).toHaveAttribute(
-      'href',
-      `/central/operadores/${OUTRO_ID}`,
+    expect(
+      within(linha('+30%')).getByRole('link', {
+        name: /^Ver operador que pediu o reajuste de \+30% em /,
+      }),
+    ).toHaveAttribute('href', `/central/operadores/${OUTRO_ID}`);
+    // O próprio operador: "Você", sem link de operador (só o "Ver reajuste").
+    expect(
+      within(linha('-3%'))
+        .getAllByRole('link')
+        .map((l) => l.textContent),
+    ).toEqual(['Ver reajuste']);
+  });
+
+  test('lote antigo: "Ver operador" com uma frase que se lê ("o lote antigo, sem percentual,")', async () => {
+    abrir({ perfil: 'todas' });
+    await tabela();
+    const link = within(linha('Lote antigo, sem percentual')).getByRole('link', {
+      name: /^Ver operador /,
+    });
+    expect(link.getAttribute('aria-label')).toMatch(
+      /^Ver operador que pediu o lote antigo, sem percentual, em \d{2}\/11\/2026 \d{2}:\d{2}$/,
     );
-    expect(within(linha('-3%')).queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  test('"Ver reajuste" por linha: nome acessível único e o caminho do detalhe em minúsculas', async () => {
+    abrir();
+    await tabela();
+    const links = screen.getAllByRole('link', { name: /^Ver reajuste / });
+    expect(links).toHaveLength(LOTES.length);
+    expect(new Set(links.map((l) => l.getAttribute('aria-label'))).size).toBe(LOTES.length);
+    const doAberto = within(linha('+30%')).getByRole('link', { name: /^Ver reajuste / });
+    expect(doAberto.getAttribute('aria-label')).toMatch(
+      /^Ver reajuste \+30% de \d{2}\/12\/2026 \d{2}:\d{2} \(Em aberto\)$/,
+    );
+    expect(doAberto).toHaveAttribute('href', `/central/reajustes/${REAJUSTE_FICTICIO.id}`);
+    expect(
+      within(linha('Lote antigo, sem percentual'))
+        .getByRole('link', { name: /^Ver reajuste / })
+        .getAttribute('aria-label'),
+    ).toMatch(/^Ver reajuste Lote antigo, sem percentual de .+ \(Cancelado\)$/);
   });
 
   test('vazio: "Nenhum reajuste encontrado."', async () => {

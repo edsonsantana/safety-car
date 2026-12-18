@@ -16,13 +16,16 @@ import {
   type PedidoParametroCriado,
   type PermissaoCatalogo,
   type PermissaoVigente,
+  type ReajusteDetalhe,
   type ReajusteResumo,
+  type RegraReajustada,
   type RevogacaoCriada,
   SITUACOES_PEDIDO,
   SITUACOES_REAJUSTE,
   STATUS_USUARIO,
   type StatusUsuario,
   TIPOS_PARAMETRO,
+  UNIDADES_TAXA,
   type TrocaDeValorParametro,
   type UsuarioSemOperador,
   type VersaoParametro,
@@ -563,5 +566,79 @@ export function reajusteResumo(valor: unknown): ReajusteResumo | undefined {
     decididoEm: valor.decididoEm,
     inicioEfetivo: valor.inicioEfetivo,
     regrasAfetadas: valor.regrasAfetadas,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Detalhe do reajuste (etapa 9-2a).
+// ---------------------------------------------------------------------------------------------
+
+const ehUnidadeTaxa = umDe(UNIDADES_TAXA);
+
+/**
+ * Regra gravada pela aprovação. Os valores são inteiros >= 0 (CHECK da 0010); em pontos-base, o
+ * novo vai até 10000 (100%). Um valor negativo ou acima disso só existe na SIMULAÇÃO, nunca aqui.
+ */
+export function regraReajustada(valor: unknown): RegraReajustada | undefined {
+  if (
+    !ehObjeto(valor) ||
+    !ehUuid(valor.regraId) ||
+    !ehUuid(valor.regraOrigemId) ||
+    !ehCodigo(valor.tipoParceiro) ||
+    !ehCodigo(valor.servico) ||
+    !(valor.uf === null || ehUf(valor.uf)) ||
+    !ehComponenteTaxa(valor.componente) ||
+    !ehUnidadeTaxa(valor.unidade) ||
+    !ehInteiro(valor.valorBase, 0) ||
+    !ehInteiro(valor.valorNovo, 0) ||
+    !ehInstante(valor.inicioVigencia)
+  ) {
+    return undefined;
+  }
+  if (valor.unidade === 'pontos_base' && valor.valorNovo > 10000) return undefined;
+  return {
+    regraId: valor.regraId,
+    regraOrigemId: valor.regraOrigemId,
+    tipoParceiro: valor.tipoParceiro,
+    servico: valor.servico,
+    uf: valor.uf,
+    componente: valor.componente,
+    unidade: valor.unidade,
+    valorBase: valor.valorBase,
+    valorNovo: valor.valorNovo,
+    inicioVigencia: valor.inicioVigencia,
+  };
+}
+
+/** Limite copiado no pedido: inteiro de 100 a 5000 pontos-base (CHECK da 0019) ou nulo. */
+const ehLimiteNaCriacao = (valor: unknown): valor is number | null =>
+  valor === null || (ehInteiro(valor, 100) && valor <= 5000);
+
+export function reajusteDetalhe(valor: unknown): ReajusteDetalhe | undefined {
+  const resumo = reajusteResumo(valor);
+  if (
+    resumo === undefined ||
+    !ehObjeto(valor) ||
+    !ehTexto(valor.motivo) ||
+    !ehTextoOuNulo(valor.motivoExcecao) ||
+    !ehTextoOuNulo(valor.indiceReferencia) ||
+    !ehLimiteNaCriacao(valor.limiteBpNaCriacao) ||
+    !ehTextoOuNulo(valor.motivoDecisao)
+  ) {
+    return undefined;
+  }
+  const regras = lista(valor.regras, regraReajustada);
+  if (regras === undefined) return undefined;
+  // Coerência: só a aprovação cria regras (vw_reajuste_taxa_regra). Não se exige
+  // regras.length === regrasAfetadas nem a mesma data de início: não conferido com dado real.
+  if (resumo.situacao !== 'aprovado' && regras.length > 0) return undefined;
+  return {
+    ...resumo,
+    motivo: valor.motivo,
+    motivoExcecao: valor.motivoExcecao,
+    indiceReferencia: valor.indiceReferencia,
+    limiteBpNaCriacao: valor.limiteBpNaCriacao,
+    motivoDecisao: valor.motivoDecisao,
+    regras,
   };
 }
