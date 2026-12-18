@@ -76,7 +76,7 @@ export const nomeDoParametro = (chave: string): string =>
 export const ROTULO_ORIGEM_VALOR: Readonly<Record<OrigemValor, string>> = {
   migracao: 'Carga inicial',
   central_direta: 'Alteração direta',
-  central_aprovada: 'Aprovada por outra pessoa',
+  central_aprovada: 'Aprovada por pedido',
 };
 
 /** Situação de um pedido de alteração de parâmetro (vw_parametro_alteracao, 0018). */

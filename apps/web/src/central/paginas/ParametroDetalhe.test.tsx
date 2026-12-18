@@ -316,7 +316,7 @@ describe('histórico', () => {
     expect(termo(atual, 'Referência')).toHaveTextContent('—');
 
     const aprovada = versao('25 dias');
-    expect(within(aprovada).getByText('Aprovada por outra pessoa')).toBeInTheDocument();
+    expect(within(aprovada).getByText('Aprovada por pedido')).toBeInTheDocument();
     expect(termo(aprovada, 'Vigência')).toHaveTextContent(/^De .+ até .+/);
     expect(termo(aprovada, 'Referência')).toHaveTextContent('Referência fictícia da aprovação');
 
@@ -333,6 +333,33 @@ describe('histórico', () => {
     expect(termo(versao('25 dias'), 'Aprovado por')).toHaveTextContent('Outra pessoa');
     expect(screen.queryByRole('link', { name: /Ver operador/ })).not.toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/00000000-|@/);
+  });
+
+  test('aprovada pelo próprio operador: o selo não contradiz "Aprovado por: Você"', async () => {
+    // Histórico próprio do teste (a fixture comum não muda): só uma versão aprovada, por mim.
+    const aprovadaPorMim: VersaoParametro = {
+      id: uuidFicticio(0x9a05),
+      valor: '35',
+      origem: 'central_aprovada',
+      referenciaAlinhamento: null,
+      motivo: 'Motivo fictício da versão aprovada por mim',
+      alteradoPor: OUTRO_ID,
+      aprovadoPor: EU_ID,
+      alteracaoId: uuidFicticio(0x9b03),
+      inicioVigencia: '2026-12-05T12:00:00.000Z',
+      fimVigencia: null,
+    };
+    abrir({
+      perfil: 'administrarParametros',
+      historico: (_chave, { pagina }) =>
+        Promise.resolve(ok({ pagina, limite: 20, total: 1, itens: [aprovadaPorMim] })),
+    });
+    await historicoPronto();
+    const aprovada = versao('35 dias');
+    expect(within(aprovada).getByText('Aprovada por pedido')).toBeInTheDocument();
+    expect(termo(aprovada, 'Pedido por')).toHaveTextContent('Outra pessoa');
+    expect(termo(aprovada, 'Aprovado por')).toHaveTextContent('Você');
+    expect(screen.queryByText('Aprovada por outra pessoa')).not.toBeInTheDocument();
   });
 
   test('com conceder_permissao: link para o operador, com nome acessível único', async () => {
