@@ -32,6 +32,9 @@ const ehDesatualizado = (erro: ErroCentral) => CODIGOS_DESATUALIZADO.includes(er
  *
  * - O motivo fica só no estado deste componente: nunca no log, no storage, na URL, no título
  *   nem em aviso ao leitor de tela. Some no sucesso e ao fechar.
+ * - O erro do motivo só nasce no "Revisar"; digitar nunca o cria. Na tela, ele some assim que o
+ *   motivo fica válido (10 a 500 caracteres depois do trim), sem esperar outro "Revisar"; se o
+ *   motivo voltar a ficar inválido, o erro só reaparece no próximo "Revisar".
  * - `X` são os campos próprios da ação (ex.: o código da permissão na concessão); quem usa o
  *   painel os controla e os valida em `validarCampos`, mostrando os próprios erros.
  * - Erro de tela desatualizada (CODIGOS_DESATUALIZADO): o painel não o mostra; avisa a página
@@ -125,6 +128,12 @@ export function PainelAcao<X extends object, T>({
     [aoMudarSituacao],
   );
 
+  // Digitar nunca cria erro; só o tira quando o motivo fica válido (sem piscar a cada tecla).
+  function mudarMotivo(texto: string) {
+    setMotivo(texto);
+    if (erroMotivo !== undefined && validarMotivo(texto).ok) setErroMotivo(undefined);
+  }
+
   function revisar(evento: { preventDefault: () => void }) {
     evento.preventDefault();
     // Valida tudo (para mostrar todos os erros de uma vez).
@@ -150,7 +159,7 @@ export function PainelAcao<X extends object, T>({
           )}
           <form noValidate onSubmit={revisar} className="flex flex-col gap-3">
             {campos}
-            <CampoMotivo valor={motivo} aoMudar={setMotivo} erro={erroMotivo} />
+            <CampoMotivo valor={motivo} aoMudar={mudarMotivo} erro={erroMotivo} />
             <div className="flex flex-wrap gap-3">
               <Botao type="submit">Revisar</Botao>
               {aoFechar && (
