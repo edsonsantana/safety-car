@@ -102,3 +102,47 @@ Um commit por etapa. Ao fim de cada uma, mostrar a saída de `lint`, `test` e `b
 4. Layouts, roteamento e `/componentes` (só em desenvolvimento).
 5. Estado da API na página inicial.
 6. README e `CLAUDE.md`.
+
+## Etapa 9: Reajustes
+Etapa do frontend da Central (as etapas 1 a 8d estão no `CLAUDE.md`). Plano de 2026-12-18; a implementação ainda não começou. Telas sobre as rotas `/central/reajustes*` da API (etapa 6a), sem rota nova.
+
+**Ordem:** 9 (Reajustes), depois **9-API** (leituras das regras vigentes e das combinações aceitas, com migração e rota) e depois **10** (Primeira tarifa). Motivo: no banco real todas as regras estão "a definir" (carga da 0012), então a simulação só mostra o problema `a_definir`, o pedido é recusado (`409 valor_a_definir`) e a tela só tem uso real depois da primeira tarifa.
+
+**Regras da API (as reais, não as do desenho de 23/11):**
+- Situações: `solicitado`, `aprovado`, `rejeitado` e `cancelado`.
+- Reajuste **em lote**, por UF ou nacional: escopo com tipos de parceiro, serviços, UFs, regiões (viram UFs no banco), `incluiNacional`, componentes e `incluiPontosBase`. Lista `null` = todos; `ufs: null` = todas as regras estaduais.
+- SC024 (`409 pedido_em_aberto`) só recusa lotes em aberto **com regra vigente em comum**; escopos separados podem ficar em aberto ao mesmo tempo.
+- Valores sempre **inteiros**: `valorAtual`, `valorNovo` e `valorBase` na unidade da regra (`centavos`, `centavos_por_km` ou `pontos_base`).
+- Percentual do reajuste em **pontos-base** (`percentualBp`, 1000 = 10%), assim como `limiteBpNaCriacao` (detalhe) e `limiteVariacaoBp` (simulação). Em **%** só o parâmetro `limite_variacao_reajuste` de `GET /central/parametros` ("20" = 20%).
+
+**Percentual:** campo de texto decimal (vírgula ou ponto, sinal opcional, até 2 casas), convertido a pontos-base **inteiros** na própria string, sem `number` com fração. Válido de 1 a 5000 em módulo, diferente de 0. Por dentro, tudo em pontos-base; o "%" só aparece na formatação.
+
+**Pedir:**
+- A simulação (`POST /central/reajustes/simulacao`) é **obrigatória antes da revisão**; mudar qualquer campo descarta o resultado.
+- Resumo e tabela agrupada por tipo e serviço ("atual → novo" e o problema por extenso), com aviso de que o pedido será recusado se houver regra "a definir", futura ou resultado inválido.
+- Tipos de parceiro e serviços: "todos" por padrão; depois da simulação, a tela oferece os que apareceram no resultado para restringir e simular de novo.
+- Motivo de exceção **só acima do limite** (`|percentualBp| > limiteVariacaoBp`, comparação inteira). Se `limiteVariacaoBp` vier `null`, a tela **não confirma** o pedido. O banco decide por último (`422 motivo_excecao_exigido` mostra o campo).
+- Aviso na revisão: o valor novo é calculado **na aprovação**, sobre a tarifa vigente naquele momento.
+- Step-up como na etapa 6; no redirect, `?retomar=pedir_reajuste` sem valor. Escopo e percentual ficam na query da página; o motivo e o motivo de exceção se perdem, com aviso, e nunca vão à URL.
+
+**Decidir:**
+- Padrão da 8d (`PainelAcao`, um painel por vez, `ConfirmarTroca`, Decisão oculta enquanto o lote recarrega), com um componente próprio.
+- Aprovar e rejeitar com `aprovar_reajuste_taxa`; **quem pediu nunca decide** (SC017). A revisão da aprovação usa `GET /central/reajustes/:id/simulacao` (regras de agora).
+- Cancelar conforme o SC016 (o próprio solicitante com uma das duas permissões ou quem tem `aprovar_reajuste_taxa`): **conferir no SQL na 9-4**.
+- Recusas de aplicabilidade na aprovação (SC013, SC019, SC021, SC022): **conferir no SQL na 9-4**.
+- `?retomar=aprovar_reajuste`, `rejeitar_reajuste` ou `cancelar_reajuste`, sem valor e nunca com o motivo.
+
+**Menu e limite:** o item `reajustes` do `menu.ts` fica pronto na 9-1, com a mesma guarda (`solicitar_reajuste_taxa` ou `aprovar_reajuste_taxa`); "Novo pedido" e `/central/reajustes/novo` só com `solicitar_reajuste_taxa`. Para quem não vê "Parâmetros", o limite aparece na tela de pedir (`limiteVariacaoBp`) e no detalhe (`limiteBpNaCriacao`).
+
+**Subetapas** (um commit por subetapa, com `lint`, `test` e `build`):
+- **9-0 Semente:** `preparar_e2e_central.sh` com o administrador com 5 permissões (13 concessões vigentes); primeira tarifa fictícia pelas funções da 0017; lotes +10% aprovado, +5% rejeitado, -3% cancelado e +30% com exceção em aberto em `mecanica/bateria`; `chaveiro` fica "a definir". Testa: `--simular` e o resumo no banco descartável; contagens dos roteiros 7 e 8 atualizadas.
+- **9-1 Base e lista:** tipos, guardas, cliente (8 chamadas), textos de erro por ação, formatação inteira (pontos-base, centavos, por km) e `/central/reajustes` com filtros na URL. Testa: guardas e cliente antes da rede, formatação, lista, filtros, guarda da rota e `axe`.
+- **9-2 Detalhe:** `/central/reajustes/:id` com percentual, escopo legível, limite copiado, motivos como texto, pessoas e regras reajustadas; "Simular com as regras de agora" no lote em aberto. Testa: id inválido e 404, cada situação, lote antigo sem percentual e `axe`.
+- **9-3a Percentual, escopo e simulação:** conversor do percentual, formulário do escopo e resultado da simulação. Testa: fronteiras do conversor, problemas da simulação e descarte ao mudar um campo.
+- **9-3b Motivo, exceção, envio e step-up:** revisão, motivo, motivo de exceção, envio e retomada. Testa: exceção acima e abaixo do limite, limite nulo, cada recusa da API, step-up, retomada sem o motivo e motivo fora do storage.
+- **9-4 Decidir:** aprovar, rejeitar e cancelar no detalhe. Testa: quem vê o quê, próprio pedido, cada recusa, tela desatualizada, recarga, retomada e `axe`.
+- **9-5 Roteiro e `CLAUDE.md`:** roteiro manual no `docs/DESENVOLVIMENTO.md` e a entrada da 9 no `CLAUDE.md`.
+
+**Riscos:**
+- Simulação sem paginação, de até cerca de 1.180 linhas: a tela agrupa e recolhe os detalhes; teste com lote grande.
+- Mistura de escalas (% e pontos-base) muda valores reais: um único conversor, testes de fronteira e "%" só na formatação.
