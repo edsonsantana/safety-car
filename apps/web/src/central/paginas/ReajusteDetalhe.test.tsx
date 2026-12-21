@@ -8,7 +8,9 @@ import {
   type PerfilPermissao,
   REAJUSTE_ABERTO_DETALHE_FICTICIO,
   REAJUSTE_APROVADO_DETALHE_FICTICIO,
+  itemSimulacaoFicticio,
   regrasReajustadasFicticias,
+  SIMULACAO_FICTICIA,
   uuidFicticio,
 } from '../../testes/central.ts';
 import { local } from '../../testes/detalheOperador.tsx';
@@ -16,8 +18,9 @@ import { Local } from '../../testes/RotasDetalhe.tsx';
 import { clienteCentralFalso, liberado, sessaoCentralFalsa } from '../../testes/sessaoCentral.tsx';
 import type { ClienteCentral, Resultado } from '../api/cliente.ts';
 import type { ErroCentral } from '../api/erros.ts';
-import type { ReajusteDetalhe as Lote } from '../api/tipos.ts';
+import type { ReajusteDetalhe as Lote, SimulacaoReajuste } from '../api/tipos.ts';
 import { ContextoSessaoCentral } from '../autenticacao/contexto.ts';
+import type { ResultadoConfirmacao } from '../autenticacao/tipos.ts';
 import { itemMenu } from '../menu.ts';
 import { ExigePermissao } from './ExigePermissao.tsx';
 import { REGRAS_VISIVEIS, ReajusteDetalhe } from './ReajusteDetalhe.tsx';
@@ -33,18 +36,25 @@ function abrir({
   perfil = 'solicitarReajuste',
   id = ABERTO.id,
   reajuste,
+  simularLote,
 }: {
   perfil?: PerfilPermissao;
   id?: string;
   reajuste?: ClienteCentral['reajuste'];
+  simularLote?: ClienteCentral['simularLote'];
 } = {}) {
   const fReajuste = vi.fn<ClienteCentral['reajuste']>(
     reajuste ?? (() => Promise.resolve(ok(ABERTO))),
   );
-  const cliente = clienteCentralFalso({ reajuste: fReajuste });
+  const fSimular = vi.fn<ClienteCentral['simularLote']>(
+    simularLote ?? (() => Promise.resolve(ok(SIMULACAO_FICTICIA))),
+  );
+  const confirmarCodigo = vi.fn(() => Promise.resolve<ResultadoConfirmacao>('confirmado'));
+  const cliente = clienteCentralFalso({ reajuste: fReajuste, simularLote: fSimular });
   const sessao = sessaoCentralFalsa({
     acesso: liberado({ ...euCom(perfil), operadorId: EU_ID }),
     cliente,
+    confirmarCodigo,
   });
   const resultado = render(
     <ContextoSessaoCentral value={sessao}>
@@ -64,7 +74,7 @@ function abrir({
       </MemoryRouter>
     </ContextoSessaoCentral>,
   );
-  return { ...resultado, reajuste: fReajuste };
+  return { ...resultado, reajuste: fReajuste, simularLote: fSimular, confirmarCodigo };
 }
 
 const dados = () => screen.findByRole('heading', { level: 2, name: /^Reajuste de / });
@@ -178,8 +188,10 @@ describe('dados do lote', () => {
     expect(rotulos()).not.toContain('Decidido por');
     expect(rotulos()).not.toContain('Começou a valer em');
     expect(screen.queryByRole('heading', { name: 'Regras reajustadas' })).not.toBeInTheDocument();
-    // Nenhum botão nesta subetapa (simulação na 9-2b; decisão na 9-4).
-    expect(screen.queryAllByRole('button')).toEqual([]);
+    // Só o botão da simulação (9-2b); a decisão chega na 9-4.
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'Simular com as regras de agora',
+    ]);
   });
 
   test('dentro do limite: só o limite; limite nulo: "Sem limite registrado"; lote antigo', async () => {
@@ -318,6 +330,215 @@ describe('regras reajustadas (aprovado)', () => {
   });
 });
 
+describe('simulação do lote em aberto (etapa 9-2b)', () => {
+  const botaoSimular = () =>
+    screen.getByRole('button', { name: /^Simular (com as regras de agora|de novo)$/ });
+  const statusSimulacao = () =>
+    within(screen.getByRole('region', { name: 'Simulação com as regras de agora' })).getByRole(
+      'status',
+    );
+  /** simularLote que só termina quando `resolver` é chamado; guarda o sinal recebido. */
+  function adiada() {
+    const sinais: AbortSignal[] = [];
+    const resolvedores: ((r: Resultado<SimulacaoReajuste>) => void)[] = [];
+    const simularLote: ClienteCentral['simularLote'] = (_id, sinal) =>
+      new Promise((resolver, rejeitar) => {
+        if (sinal !== undefined) {
+          sinais.push(sinal);
+          sinal.addEventListener('abort', () => {
+            rejeitar(new DOMException('cancelada', 'AbortError'));
+          });
+        }
+        resolvedores.push(resolver);
+      });
+    return { simularLote, sinais, resolvedores };
+  }
+
+  test('nada é chamado ao abrir; o clique simula, sem OTP; o resultado e "Simular de novo"', async () => {
+    const { simularLote, confirmarCodigo } = abrir();
+    await dados();
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Simulação com as regras de agora' }),
+    ).toBeVisible();
+    expect(simularLote).not.toHaveBeenCalled();
+    expect(statusSimulacao()).toHaveTextContent('');
+
+    await userEvent.click(botaoSimular());
+    expect(await screen.findByText('4 regras no escopo; 4 mudariam de valor.')).toBeVisible();
+    expect(simularLote).toHaveBeenCalledTimes(1);
+    expect(simularLote).toHaveBeenCalledWith(ABERTO.id, expect.any(AbortSignal));
+    expect(confirmarCodigo).not.toHaveBeenCalled();
+    expect(statusSimulacao()).toHaveTextContent('Simulação pronta: 4 regras no escopo.');
+    expect(botaoSimular()).toHaveTextContent('Simular de novo');
+    expect(botaoSimular()).toHaveFocus();
+    // Limite vigente informativo e o do pedido, que vale na aprovação.
+    expect(screen.getByText('Limite vigente: 20%')).toBeVisible();
+    expect(
+      screen.getByText('Só para informação: a aprovação usa o limite registrado no pedido (20%).'),
+    ).toBeVisible();
+    const tabela = screen.getByRole('table', {
+      name: 'Simulação do reajuste: valor atual e simulado de cada regra',
+    });
+    expect(within(tabela).getAllByRole('row')).toHaveLength(5);
+    expect(screen.queryByText('A aprovação seria recusada agora')).not.toBeInTheDocument();
+    expect(textoDaTela()).not.toMatch(/00000000-|@|_|SC0/);
+  });
+
+  test('"Simulando…" em role="status"; durante a carga o botão fica aria-disabled e não chama de novo', async () => {
+    const adiado = adiada();
+    const { simularLote } = abrir({ simularLote: adiado.simularLote });
+    await dados();
+    await userEvent.click(botaoSimular());
+    expect(statusSimulacao()).toHaveTextContent('Simulando…');
+    expect(botaoSimular()).toHaveAttribute('aria-disabled', 'true');
+    expect(botaoSimular()).toHaveTextContent('Simular com as regras de agora');
+    await userEvent.click(botaoSimular());
+    expect(simularLote).toHaveBeenCalledTimes(1);
+
+    adiado.resolvedores[0]?.(ok(SIMULACAO_FICTICIA));
+    expect(await screen.findByText('Simulação pronta: 4 regras no escopo.')).toBeVisible();
+    expect(botaoSimular()).toHaveAttribute('aria-disabled', 'false');
+  });
+
+  test('"Simular de novo": nova chamada, o resultado antigo some e o novo o substitui', async () => {
+    const adiado = adiada();
+    const { simularLote } = abrir({ simularLote: adiado.simularLote });
+    await dados();
+    await userEvent.click(botaoSimular());
+    adiado.resolvedores[0]?.(ok(SIMULACAO_FICTICIA));
+    await screen.findByText('4 regras no escopo; 4 mudariam de valor.');
+
+    await userEvent.click(botaoSimular());
+    expect(simularLote).toHaveBeenCalledTimes(2);
+    expect(statusSimulacao()).toHaveTextContent('Simulando…');
+    expect(botaoSimular()).toHaveTextContent('Simular de novo');
+    expect(screen.queryByText('4 regras no escopo; 4 mudariam de valor.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+
+    const uma = { limiteVariacaoBp: 2500, itens: [itemSimulacaoFicticio(1)] };
+    adiado.resolvedores[1]?.(ok(uma));
+    expect(await screen.findByText('1 regra no escopo; 1 mudaria de valor.')).toBeVisible();
+    expect(screen.getByText('Limite vigente: 25%')).toBeVisible();
+  });
+
+  test('sair da página durante a simulação cancela a chamada', async () => {
+    const adiado = adiada();
+    const { unmount } = abrir({ simularLote: adiado.simularLote });
+    await dados();
+    await userEvent.click(botaoSimular());
+    expect(adiado.sinais[0]?.aborted).toBe(false);
+    unmount();
+    expect(adiado.sinais[0]?.aborted).toBe(true);
+  });
+
+  test('erro: o texto do catálogo (nunca o código) e "Tentar de novo" simula de novo', async () => {
+    let vez = 0;
+    const { simularLote } = abrir({
+      simularLote: () => {
+        vez += 1;
+        return Promise.resolve(
+          vez === 1 ? falha({ status: null, codigo: 'rede' }) : ok(SIMULACAO_FICTICIA),
+        );
+      },
+    });
+    await dados();
+    await userEvent.click(botaoSimular());
+    expect(
+      await screen.findByText('A Central está indisponível no momento. Tente de novo.'),
+    ).toBeVisible();
+    expect(statusSimulacao()).toHaveTextContent('');
+    await userEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }));
+    expect(await screen.findByText('4 regras no escopo; 4 mudariam de valor.')).toBeVisible();
+    expect(simularLote).toHaveBeenCalledTimes(2);
+  });
+
+  test('403 na simulação: o texto uniforme de acesso', async () => {
+    abrir({
+      simularLote: () => Promise.resolve(falha({ status: 403, codigo: 'acesso_negado' })),
+    });
+    await dados();
+    await userEvent.click(botaoSimular());
+    expect(await screen.findByText('Você não tem acesso a isto.')).toBeVisible();
+  });
+
+  test('com problemas: resumo, aviso da recusa por extenso e só as linhas com problema', async () => {
+    const itens = [
+      itemSimulacaoFicticio(1),
+      itemSimulacaoFicticio(2, {
+        uf: 'SP',
+        situacao: 'a_definir',
+        valorAtual: 0,
+        valorNovo: 0,
+        problema: 'a_definir',
+      }),
+    ];
+    abrir({ simularLote: () => Promise.resolve(ok({ limiteVariacaoBp: null, itens })) });
+    await dados();
+    await userEvent.click(botaoSimular());
+    expect(await screen.findByText('2 regras no escopo; 1 mudaria de valor.')).toBeVisible();
+    expect(screen.getByText('Valor ainda a definir: 1 regra')).toBeVisible();
+    expect(
+      screen.getByText(
+        'Se fosse aprovado agora, o pedido seria recusado: há valores ainda a definir.',
+      ),
+    ).toBeVisible();
+    expect(screen.getByText('Limite vigente: indisponível')).toBeVisible();
+    const linhas = within(screen.getByRole('table')).getAllByRole('row').slice(1);
+    expect(linhas.map((tr) => [...tr.children].map((c) => c.textContent))).toEqual([
+      [
+        'Mecânica',
+        'Carga e troca de bateria',
+        'SP',
+        'Base',
+        'A definir',
+        '—',
+        'Valor ainda a definir',
+      ],
+    ]);
+    expect(textoDaTela()).not.toMatch(/00000000-|a_definir|valor_a_definir|SC013/);
+  });
+
+  test('escopo vazio: o resumo e o aviso, sem tabela', async () => {
+    abrir({ simularLote: () => Promise.resolve(ok({ limiteVariacaoBp: 2000, itens: [] })) });
+    await dados();
+    await userEvent.click(botaoSimular());
+    expect(await screen.findByText('0 regras no escopo; 0 mudariam de valor.')).toBeVisible();
+    expect(
+      screen.getByText(
+        'Se fosse aprovado agora, o pedido seria recusado: nenhuma regra vigente está no escopo.',
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  test.each(['aprovado', 'rejeitado', 'cancelado'] as const)(
+    '%s: sem a seção de simulação',
+    async (situacao) => {
+      const lote: Lote =
+        situacao === 'aprovado'
+          ? APROVADO
+          : { ...ABERTO, situacao, decididoPor: EU_ID, decididoEm: '2026-12-02T12:00:00.000Z' };
+      const { simularLote } = abrir({ reajuste: () => Promise.resolve(ok(lote)) });
+      await dados();
+      expect(
+        screen.queryByRole('heading', { name: 'Simulação com as regras de agora' }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Simular/ })).not.toBeInTheDocument();
+      expect(simularLote).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each(['solicitarReajuste', 'aprovarReajuste'] as const)(
+    '%s: pode simular',
+    async (perfil) => {
+      abrir({ perfil });
+      await dados();
+      await userEvent.click(botaoSimular());
+      expect(await screen.findByText('4 regras no escopo; 4 mudariam de valor.')).toBeVisible();
+    },
+  );
+});
+
 describe('guarda e acessibilidade', () => {
   test.each(['nenhuma', 'conceder', 'administrarParametros', 'aprovarParametro'] as const)(
     'sem permissão de reajuste (%s): "Acesso restrito" e nenhuma chamada',
@@ -336,9 +557,12 @@ describe('guarda e acessibilidade', () => {
     },
   );
 
-  test('sem violações do axe (em aberto e aprovado com o botão)', async () => {
+  test('sem violações do axe (em aberto, com a simulação pronta, e aprovado com o botão)', async () => {
     const { container, unmount } = abrir();
     await dados();
+    expect(await axe(container)).toHaveNoViolations();
+    await userEvent.click(screen.getByRole('button', { name: 'Simular com as regras de agora' }));
+    await screen.findByText('4 regras no escopo; 4 mudariam de valor.');
     expect(await axe(container)).toHaveNoViolations();
     unmount();
     const aprovado = abrir({

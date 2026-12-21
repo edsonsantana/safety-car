@@ -1,11 +1,13 @@
 // Respostas fictícias da API da Central, no formato das rotas (apps/api/src/central/rotas).
 // Só dados inventados: e-mails @exemplo.invalid e UUIDs 00000000-…; nenhum token real.
 import type {
+  ItemSimulacao,
   OperadorDetalhe,
   OperadorResumo,
   ReajusteDetalhe,
   ReajusteResumo,
   RegraReajustada,
+  SimulacaoReajuste,
   UsuarioSemOperador,
 } from '../central/api/tipos.ts';
 
@@ -405,6 +407,47 @@ export const REAJUSTE_APROVADO_DETALHE_FICTICIO: ReajusteDetalhe = {
       valorNovo: 550,
       inicioVigencia: '2026-12-01T11:00:00.000Z',
     },
+  ],
+};
+
+/**
+ * Uma regra simulada fictícia, sem problema: mecânica × bateria, nacional, base, +30%
+ * (80,00 → 104,00). `parcial` troca campos.
+ */
+export function itemSimulacaoFicticio(
+  n: number,
+  parcial: Partial<ItemSimulacao> = {},
+): ItemSimulacao {
+  return {
+    regraId: uuidFicticio(0x9a000 + n),
+    tipoParceiro: 'mecanica',
+    servico: 'bateria',
+    uf: null,
+    componente: 'base',
+    unidade: 'centavos',
+    situacao: 'definido',
+    inicioVigencia: '2026-12-01T09:00:00.000Z',
+    fimVigencia: null,
+    valorAtual: 8000,
+    valorNovo: 10400,
+    problema: null,
+    ...parcial,
+  };
+}
+
+/** Simulação do lote em aberto da semente 9-0: 4 regras de bateria, nenhuma com problema. */
+export const SIMULACAO_FICTICIA: SimulacaoReajuste = {
+  limiteVariacaoBp: 2000,
+  itens: [
+    itemSimulacaoFicticio(1),
+    itemSimulacaoFicticio(2, {
+      componente: 'por_km',
+      unidade: 'centavos_por_km',
+      valorAtual: 300,
+      valorNovo: 390,
+    }),
+    itemSimulacaoFicticio(3, { componente: 'minimo', valorAtual: 10000, valorNovo: 13000 }),
+    itemSimulacaoFicticio(4, { componente: 'cancelamento', valorAtual: 3000, valorNovo: 3900 }),
   ],
 };
 

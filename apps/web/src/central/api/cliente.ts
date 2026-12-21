@@ -21,6 +21,7 @@ import type {
   ReajusteDetalhe,
   ReajusteResumo,
   RevogacaoCriada,
+  SimulacaoReajuste,
   FiltroAlteracoesParametro,
   FiltroReajustes,
   NovoValorParametro,
@@ -185,6 +186,11 @@ export interface ClienteCentral {
   ) => Promise<Resultado<Pagina<ReajusteResumo>>>;
   /** GET /central/reajustes/:id (etapa 9-2a): com os motivos e, no aprovado, as regras gravadas. */
   reajuste: (id: string, sinal?: AbortSignal) => Promise<Resultado<ReajusteDetalhe>>;
+  /**
+   * GET /central/reajustes/:id/simulacao (etapa 9-2b): o lote com as regras DE AGORA. Só
+   * leitura, sem OTP recente. A API aceita lote já decidido; a tela só oferece no em aberto.
+   */
+  simularLote: (id: string, sinal?: AbortSignal) => Promise<Resultado<SimulacaoReajuste>>;
 }
 
 const TEMPO_LIMITE_PADRAO_MS = 10_000;
@@ -628,6 +634,12 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
       // Só UUID vai para o caminho.
       if (!guardas.ehUuid(id)) return Promise.resolve(local('nao_encontrado'));
       return ler(`/reajustes/${id.toLowerCase()}`, guardas.reajusteDetalhe, sinal);
+    },
+
+    simularLote(id, sinal) {
+      // Só UUID vai para o caminho.
+      if (!guardas.ehUuid(id)) return Promise.resolve(local('nao_encontrado'));
+      return ler(`/reajustes/${id.toLowerCase()}/simulacao`, guardas.simulacaoReajuste, sinal);
     },
 
     operador(id, sinal) {

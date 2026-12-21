@@ -307,6 +307,60 @@ export interface RegraReajustada {
   inicioVigencia: string;
 }
 
+/**
+ * Problemas de uma regra na simulação (reajuste_calculo, 0015:270-278), na ordem do CASE do
+ * banco, que é a ordem em que a aprovação recusa. Desde a 0019, termina_antes_do_inicio,
+ * negativo e zeraria não acontecem (início = instante; percentual de -50% a +50% sobre valor
+ * inteiro >= 0), mas a função ainda os declara: a guarda os aceita.
+ */
+export const PROBLEMAS_SIMULACAO = [
+  'a_definir',
+  'regra_futura',
+  'termina_antes_do_inicio',
+  'negativo',
+  'zeraria',
+  'acima_10000_pb',
+  'sem_alteracao',
+] as const;
+export type ProblemaSimulacao = (typeof PROBLEMAS_SIMULACAO)[number];
+
+/** Situação de regra_taxa (CHECK da 0010). */
+export const SITUACOES_REGRA = ['a_definir', 'definido'] as const;
+export type SituacaoRegra = (typeof SITUACOES_REGRA)[number];
+
+/**
+ * Uma regra na simulação (GET /central/reajustes/:id/simulacao e, na 9-3a, POST
+ * /central/reajustes/simulacao). Valores INTEIROS na unidade da regra. Na regra "a definir" os
+ * dois valem 0 (regra_taxa.valor é NOT NULL e o CHECK da 0010 o zera), o que NÃO é zero de
+ * verdade: a tela mostra "A definir".
+ */
+export interface ItemSimulacao {
+  regraId: string;
+  tipoParceiro: string;
+  servico: string;
+  /** Nula = regra nacional. */
+  uf: string | null;
+  componente: ComponenteTaxa;
+  unidade: UnidadeTaxa;
+  situacao: SituacaoRegra;
+  inicioVigencia: string;
+  fimVigencia: string | null;
+  /** >= 0 (CHECK da 0010). */
+  valorAtual: number;
+  /** Qualquer inteiro seguro: na simulação pode ser negativo ou passar de 10000 pb. */
+  valorNovo: number;
+  /** Nulo: a regra mudaria de valor sem problema. */
+  problema: ProblemaSimulacao | null;
+}
+
+/** Resposta da simulação. */
+export interface SimulacaoReajuste {
+  /** limite_variacao_reajuste VIGENTE em pontos-base (só informativo); nulo se sem valor. */
+  limiteVariacaoBp: number | null;
+  /** Na ordem da API (sem ORDER BY garantido na consulta externa); pode ser vazia. */
+  itens: ItemSimulacao[];
+}
+
 /** GET /central/reajustes/:id (com os motivos: texto livre). */
 export interface ReajusteDetalhe extends ReajusteResumo {
   /** Texto livre: nunca em URL, storage, título ou aviso dinâmico. */

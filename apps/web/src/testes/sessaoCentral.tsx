@@ -60,6 +60,7 @@ export function clienteCentralFalso(parcial: Partial<ClienteCentral> = {}): Clie
     encerrarAlteracaoParametro: vi.fn(naoUsado),
     reajustes: vi.fn(naoUsado),
     reajuste: vi.fn(naoUsado),
+    simularLote: vi.fn(naoUsado),
     ...parcial,
   };
 }

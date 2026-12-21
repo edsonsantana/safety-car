@@ -119,7 +119,7 @@ Etapa do frontend da Central (as etapas 1 a 8d estão no `CLAUDE.md`). Plano de 
 
 **Pedir:**
 - A simulação (`POST /central/reajustes/simulacao`) é **obrigatória antes da revisão**; mudar qualquer campo descarta o resultado.
-- Resumo e tabela agrupada por tipo e serviço ("atual → novo" e o problema por extenso), com aviso de que o pedido será recusado se houver regra "a definir", futura ou resultado inválido.
+- Resumo e tabela da simulação (os componentes da 9-2b: tabela plana, "atual → simulado" e o problema por extenso), com aviso de que o pedido será recusado se houver regra "a definir", futura ou resultado inválido.
 - Tipos de parceiro e serviços: "todos" por padrão; depois da simulação, a tela oferece os que apareceram no resultado para restringir e simular de novo.
 - Motivo de exceção **só acima do limite** (`|percentualBp| > limiteVariacaoBp`, comparação inteira). Se `limiteVariacaoBp` vier `null`, a tela **não confirma** o pedido. O banco decide por último (`422 motivo_excecao_exigido` mostra o campo).
 - Aviso na revisão: o valor novo é calculado **na aprovação**, sobre a tarifa vigente naquele momento.
@@ -140,7 +140,12 @@ Etapa do frontend da Central (as etapas 1 a 8d estão no `CLAUDE.md`). Plano de 
 - **9-0 Semente:** `preparar_e2e_central.sh` com o administrador com 5 permissões (13 concessões vigentes); primeira tarifa fictícia pelas funções da 0017; lotes +10% aprovado, +5% rejeitado, -3% cancelado e +30% com exceção em aberto em `mecanica/bateria`; `chaveiro` fica "a definir". Testa: `--simular` e o resumo no banco descartável; contagens dos roteiros 7 e 8 atualizadas.
 - **9-1 Base e lista:** tipos e guarda do resumo e do escopo, `reajustes(filtro)`, formatação inteira (pontos-base, centavos, por km), nomes dos componentes e `/central/reajustes` com filtros na URL (20 por página, sem `limite` na URL). Testa: guardas e cliente antes da rede, formatação, lista, filtros, guarda da rota e `axe`.
 - **9-2a Detalhe e regras reajustadas:** `reajuste(id)` no cliente; `/central/reajustes/:id` com a guarda da lista e "Ver reajuste" por linha na lista; percentual, escopo legível, limite copiado, motivos como texto, pessoas e, no aprovado, as regras gravadas (as primeiras 50 e "Mostrar todas as N regras"). Testa: id inválido e 404, cada situação, lote antigo sem percentual, 1.180 regras e `axe`.
-- **9-2b Simulação do lote:** `simularLote(id)` no cliente; "Simular com as regras de agora" só no lote em aberto, com o resumo por problema. A tabela da simulação é um componente reaproveitado na 9-3a.
+- **9-2b Simulação do lote (feita):** `simularLote(id)` no cliente; "Simular com as regras de agora" só no lote em aberto, sob demanda (nada é chamado ao abrir), sem OTP, cancelada ao sair. `TabelaSimulacao` e `ResumoSimulacao` (em `src/central/componentes/`, sem depender do lote) e a lógica pura em `src/central/simulacao.ts`, reaproveitadas na 9-3a e na revisão da aprovação da 9-4.
+  - **Tabela plana**, na ordem da API, em vez de agrupada: recolhida, só as regras com problema (até 50) ou, sem problema, as primeiras 50; "Mostrar todas as N regras" alterna, com o foco no botão. A regra "a definir" mostra "A definir" (o banco devolve 0 nos dois valores, que não é zero).
+  - **Problemas por extenso:** a_definir "Valor ainda a definir"; regra_futura "Há uma versão futura agendada"; termina_antes_do_inicio "A regra deixa de valer antes de o reajuste começar"; negativo "O valor ficaria negativo"; zeraria "O valor ficaria zero"; acima_10000_pb "O valor passaria de 100%" (qualquer regra em pontos-base: comissão ou cancelamento); sem_alteracao "O valor não muda (arredondamento)".
+  - **Desde a 0019, `termina_antes_do_inicio`, `negativo` e `zeraria` não acontecem** (início = instante da simulação; percentual de -50% a +50% sobre valor inteiro >= 0). A guarda os aceita, porque a função ainda os declara; só os testes os mostram.
+  - **Recusa prevista** pela ordem de `reajuste_exigir_aplicavel` (escopo vazio, a definir, vigência, resultado inválido, nada muda), só por extenso: **o SQLSTATE (SC019, SC013, SC021, SC022) não vai à tela**, fica no comentário e nos testes.
+  - O limite vigente aparece só como informação, com a nota de que a aprovação usa o registrado no pedido.
 - **Limite na aprovação:** a aprovação usa o limite **copiado no pedido** (`limiteBpNaCriacao`), não o vigente; o `limiteVariacaoBp` da simulação do lote é só informativo. A simulação da API (`GET …/:id/simulacao`) aceita lote já decidido; a tela só a oferece no lote em aberto.
 - **9-3a Percentual, escopo e simulação:** simulação por escopo e regiões no cliente; conversor do percentual, formulário do escopo e resultado da simulação. Testa: fronteiras do conversor, problemas da simulação e descarte ao mudar um campo.
 - **9-3b Motivo, exceção, envio e step-up:** o pedido no cliente; textos de erro por ação; revisão, motivo, motivo de exceção, envio e retomada. Testa: exceção acima e abaixo do limite, limite nulo, cada recusa da API, step-up, retomada sem o motivo e motivo fora do storage.
@@ -148,5 +153,5 @@ Etapa do frontend da Central (as etapas 1 a 8d estão no `CLAUDE.md`). Plano de 
 - **9-5 Roteiro e `CLAUDE.md`:** roteiro manual no `docs/DESENVOLVIMENTO.md` e a entrada da 9 no `CLAUDE.md`.
 
 **Riscos:**
-- Simulação sem paginação, de até cerca de 1.180 linhas: a tela agrupa e recolhe os detalhes; teste com lote grande.
+- Simulação sem paginação, de até cerca de 1.180 linhas: a tabela (plana) recolhe em 50 linhas e mostra todas a pedido; teste com 1.180. A API não garante a ordem dos itens (a consulta externa não tem `ORDER BY`): a tela não reordena.
 - Mistura de escalas (% e pontos-base) muda valores reais: um único conversor, testes de fronteira e "%" só na formatação.

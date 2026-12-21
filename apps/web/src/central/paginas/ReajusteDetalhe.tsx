@@ -2,13 +2,16 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { Botao } from '../../componentes/Botao.tsx';
 import { Titulo } from '../../paginas/Titulo.tsx';
+import type { Resultado } from '../api/cliente.ts';
 import type { ErroCentral } from '../api/erros.ts';
 import { ehUuid } from '../api/guardas.ts';
-import type { ReajusteDetalhe as Lote, RegraReajustada } from '../api/tipos.ts';
+import type { ReajusteDetalhe as Lote, RegraReajustada, SimulacaoReajuste } from '../api/tipos.ts';
 import { useSessaoCentral } from '../autenticacao/contexto.ts';
 import { ErroCarga } from '../componentes/ErroCarga.tsx';
 import { Pessoa } from '../componentes/Pessoa.tsx';
+import { ResumoSimulacao } from '../componentes/ResumoSimulacao.tsx';
 import { SeloSituacaoReajuste } from '../componentes/Selo.tsx';
+import { TabelaSimulacao } from '../componentes/TabelaSimulacao.tsx';
 import { useCarga } from '../componentes/useCarga.ts';
 import {
   abrangenciaDaRegra,
@@ -22,6 +25,7 @@ import {
   percentualDoLote,
 } from '../formatacao.ts';
 import { itemMenu } from '../menu.ts';
+import { pluralRegras } from '../simulacao.ts';
 import { PERMISSAO_ADMINISTRAR } from './ConcederPermissao.tsx';
 
 const CAMINHO_REAJUSTES = itemMenu('reajustes').caminho;
@@ -43,9 +47,10 @@ const naoEncontrado = (erro: ErroCentral) =>
  *   operador" (só com conceder_permissao) ou "Outra pessoa"; nunca e-mail nem UUID na tela;
  * - no aprovado, as regras gravadas (antes → depois, na unidade de cada uma): as primeiras 50 e
  *   "Mostrar todas as N regras" (a API não pagina);
- * - ao carregar, o foco vai ao título dos dados.
- * A simulação do lote em aberto chega na 9-2b; a decisão, na 9-4. A guarda (a mesma da lista)
- * fica na rota; a API e o banco conferem de novo.
+ * - ao carregar, o foco vai ao título dos dados;
+ * - só no lote em aberto, "Simular com as regras de agora" (etapa 9-2b), sob demanda.
+ * A decisão chega na 9-4. A guarda (a mesma da lista) fica na rota; a API e o banco conferem
+ * de novo (a simulação exige a mesma permissão da guarda).
  */
 export function ReajusteDetalhe() {
   const { id = '' } = useParams();
@@ -90,8 +95,83 @@ function Conteudo({ id }: { id: string }) {
   return (
     <>
       <DadosLote lote={lote} />
+      {lote.situacao === 'solicitado' && (
+        <SimulacaoLote id={id} limiteDoPedidoBp={lote.limiteBpNaCriacao} />
+      )}
       {lote.situacao === 'aprovado' && <RegrasReajustadas regras={lote.regras} />}
     </>
+  );
+}
+
+/** Antes do primeiro clique: nada é chamado (a rodada 0 resolve na hora, sem rede). */
+const OCIOSO: Resultado<SimulacaoReajuste | null> = { ok: true, valor: null };
+
+/**
+ * Simulação do lote EM ABERTO com as regras de agora (etapa 9-2b): GET
+ * /central/reajustes/:id/simulacao, só leitura e sem OTP recente. Nada é chamado ao abrir: cada
+ * clique é uma rodada (a chave do useCarga), e a anterior é cancelada, como ao sair da página.
+ * O resultado antigo some durante a nova rodada, para não ser lido como atual. O limite vigente
+ * é só informativo: a aprovação usa o copiado no pedido.
+ */
+function SimulacaoLote({ id, limiteDoPedidoBp }: { id: string; limiteDoPedidoBp: number | null }) {
+  const { cliente } = useSessaoCentral();
+  const [rodada, setRodada] = useState(0);
+  const carregar = useCallback(
+    (sinal: AbortSignal) =>
+      rodada === 0 ? Promise.resolve(OCIOSO) : cliente.simularLote(id, sinal),
+    [cliente, id, rodada],
+  );
+  const { estado, tentarDeNovo } = useCarga(`${id}#${String(rodada)}`, carregar);
+  const fase = rodada === 0 ? 'ociosa' : estado.tipo;
+  const simulacao = estado.tipo === 'pronto' ? estado.valor : null;
+
+  const aviso =
+    fase === 'carregando'
+      ? 'Simulando…'
+      : fase === 'pronto' && simulacao !== null
+        ? `Simulação pronta: ${pluralRegras(simulacao.itens.length)} no escopo.`
+        : '';
+
+  return (
+    <section aria-labelledby="simulacao-lote" className="flex flex-col gap-3">
+      <h2 id="simulacao-lote" className="text-lg font-bold text-marinho">
+        Simulação com as regras de agora
+      </h2>
+      <p className="text-sm text-texto-sec">
+        Calcula este reajuste sobre as regras vigentes agora, sem gravar nada.
+      </p>
+      <Botao
+        variante="secundario"
+        className="self-start"
+        aria-disabled={fase === 'carregando'}
+        onClick={() => {
+          if (fase !== 'carregando') setRodada((n) => n + 1);
+        }}
+      >
+        {fase === 'pronto' || rodada > 1 ? 'Simular de novo' : 'Simular com as regras de agora'}
+      </Botao>
+      <p role="status" className="text-texto-sec">
+        {aviso}
+      </p>
+      {fase === 'erro' && estado.tipo === 'erro' && (
+        <ErroCarga erro={estado.erro} tentarDeNovo={tentarDeNovo} />
+      )}
+      {fase === 'pronto' && simulacao !== null && (
+        <>
+          <ResumoSimulacao
+            itens={simulacao.itens}
+            limiteVariacaoBp={simulacao.limiteVariacaoBp}
+            limiteDoPedidoBp={limiteDoPedidoBp}
+          />
+          {simulacao.itens.length > 0 && (
+            <TabelaSimulacao
+              itens={simulacao.itens}
+              legenda="Simulação do reajuste: valor atual e simulado de cada regra"
+            />
+          )}
+        </>
+      )}
+    </section>
   );
 }
 

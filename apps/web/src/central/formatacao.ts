@@ -2,6 +2,7 @@ import type {
   ComponenteTaxa,
   EscopoReajuste,
   OrigemValor,
+  ProblemaSimulacao,
   SituacaoPedido,
   SituacaoReajuste,
   StatusUsuario,
@@ -241,6 +242,20 @@ export function descreverEscopo(escopo: EscopoReajuste): { rotulo: string; texto
 
 /** Abrangência de UMA regra: a UF, ou "Nacional" (vale para as UFs sem regra própria). */
 export const abrangenciaDaRegra = (uf: string | null): string => uf ?? 'Nacional';
+
+/**
+ * Problema de uma regra na simulação, por extenso (etapa 9-2b). O código nunca vai à tela.
+ * acima_10000_pb vale para qualquer regra em pontos-base (comissão ou cancelamento, 0010:93).
+ */
+export const ROTULO_PROBLEMA_SIMULACAO: Readonly<Record<ProblemaSimulacao, string>> = {
+  a_definir: 'Valor ainda a definir',
+  regra_futura: 'Há uma versão futura agendada',
+  termina_antes_do_inicio: 'A regra deixa de valer antes de o reajuste começar',
+  negativo: 'O valor ficaria negativo',
+  zeraria: 'O valor ficaria zero',
+  acima_10000_pb: 'O valor passaria de 100%',
+  sem_alteracao: 'O valor não muda (arredondamento)',
+};
 
 /** O percentual de um lote, sempre com sinal; o lote antigo "por valor" (anterior à 0019) não tem. */
 export const percentualDoLote = (percentualBp: number | null): string =>

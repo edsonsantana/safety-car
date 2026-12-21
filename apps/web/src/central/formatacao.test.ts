@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import type { EscopoReajuste } from './api/tipos.ts';
+import { type EscopoReajuste, PROBLEMAS_SIMULACAO } from './api/tipos.ts';
 import {
   abrangenciaDaRegra,
   loteNaFrase,
@@ -15,8 +15,25 @@ import {
   nomeDoParametro,
   nomeDoServico,
   nomeDoTipoParceiro,
+  ROTULO_PROBLEMA_SIMULACAO,
   ROTULO_SITUACAO_REAJUSTE,
 } from './formatacao.ts';
+
+describe('problemas da simulação (etapa 9-2b)', () => {
+  test('um texto por problema, nos termos decididos, sem código', () => {
+    expect(Object.keys(ROTULO_PROBLEMA_SIMULACAO)).toEqual([...PROBLEMAS_SIMULACAO]);
+    expect(ROTULO_PROBLEMA_SIMULACAO).toEqual({
+      a_definir: 'Valor ainda a definir',
+      regra_futura: 'Há uma versão futura agendada',
+      termina_antes_do_inicio: 'A regra deixa de valer antes de o reajuste começar',
+      negativo: 'O valor ficaria negativo',
+      zeraria: 'O valor ficaria zero',
+      acima_10000_pb: 'O valor passaria de 100%',
+      sem_alteracao: 'O valor não muda (arredondamento)',
+    });
+    for (const texto of Object.values(ROTULO_PROBLEMA_SIMULACAO)) expect(texto).not.toMatch(/_/);
+  });
+});
 
 describe('formatarValorParametro (texto decimal → tela, sem number)', () => {
   test.each([

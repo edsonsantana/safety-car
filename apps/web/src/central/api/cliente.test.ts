@@ -9,6 +9,7 @@ import {
   PEDIDO_PARAMETRO_FICTICIO,
   REAJUSTE_FICTICIO,
   paginaSemOperadorFicticia,
+  SIMULACAO_FICTICIA,
   TOKEN_FICTICIO,
   uuidFicticio,
   VERSAO_PARAMETRO_FICTICIA,
@@ -1104,5 +1105,64 @@ describe('reajuste (GET /central/reajustes/:id, etapa 9-2a)', () => {
       ok: false,
       erro: { status: 204, codigo: 'resposta_invalida' },
     });
+  });
+});
+
+describe('simularLote (GET /central/reajustes/:id/simulacao, etapa 9-2b)', () => {
+  const ID = REAJUSTE_FICTICIO.id;
+
+  test('GET com o id em minúsculas, sem corpo; 200 conferido pela guarda', async () => {
+    const buscar = fetchFalso({ status: 200, corpo: SIMULACAO_FICTICIA });
+    const r = await cliente(buscar).simularLote(ID.toUpperCase());
+    expect(urlDe(buscar)).toBe(`/api/central/reajustes/${ID}/simulacao`);
+    expect(initDe(buscar).method).toBe('GET');
+    expect(initDe(buscar).body).toBeUndefined();
+    expect(r).toEqual({ ok: true, valor: SIMULACAO_FICTICIA });
+  });
+
+  test('cancelada pelo sinal: a promessa é rejeitada (não vira erro da tela)', async () => {
+    const buscar = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolver, rejeitar) => {
+          init?.signal?.addEventListener('abort', () => {
+            rejeitar(new DOMException('cancelada', 'AbortError'));
+          });
+        }),
+    );
+    const controle = new AbortController();
+    const promessa = cliente(buscar).simularLote(ID, controle.signal);
+    controle.abort();
+    await expect(promessa).rejects.toThrow();
+  });
+
+  test.each(['../reajustes', '', 'x', `${uuidFicticio(1)}/simulacao`, `${uuidFicticio(1)}?a=1`])(
+    'id fora do formato (%j): nao_encontrado, sem chamar a API',
+    async (id) => {
+      const buscar = fetchFalso({ status: 200, corpo: SIMULACAO_FICTICIA });
+      expect(await cliente(buscar).simularLote(id)).toEqual({
+        ok: false,
+        erro: { status: null, codigo: 'nao_encontrado' },
+      });
+      expect(buscar).not.toHaveBeenCalled();
+    },
+  );
+
+  test('404 e 403 da API: o código; fora do formato: resposta_invalida', async () => {
+    expect(
+      await cliente(
+        fetchFalso({ status: 404, corpo: corpoErroFicticio('nao_encontrado') }),
+      ).simularLote(ID),
+    ).toEqual({ ok: false, erro: { status: 404, codigo: 'nao_encontrado' } });
+    const negado = await cliente(
+      fetchFalso({ status: 403, corpo: corpoErroFicticio('acesso_negado', 'Texto da API.') }),
+    ).simularLote(ID);
+    expect(negado).toEqual({ ok: false, erro: { status: 403, codigo: 'acesso_negado' } });
+    if (!negado.ok) expect(mensagemDoErro(negado.erro)).not.toContain('Texto da API');
+    const item = { ...SIMULACAO_FICTICIA.itens[0], problema: 'desconhecido' };
+    expect(
+      await cliente(
+        fetchFalso({ status: 200, corpo: { limiteVariacaoBp: 2000, itens: [item] } }),
+      ).simularLote(ID),
+    ).toEqual({ ok: false, erro: { status: 200, codigo: 'resposta_invalida' } });
   });
 });

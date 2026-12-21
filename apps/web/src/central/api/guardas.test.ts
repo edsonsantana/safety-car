@@ -9,7 +9,9 @@ import {
   PEDIDO_PARAMETRO_FICTICIO,
   REAJUSTE_APROVADO_FICTICIO,
   REAJUSTE_FICTICIO,
+  itemSimulacaoFicticio,
   paginaSemOperadorFicticia,
+  SIMULACAO_FICTICIA,
   usuarioSemOperadorFicticio,
   uuidFicticio,
   VERSAO_PARAMETRO_FICTICIA,
@@ -556,5 +558,122 @@ describe('detalhe do reajuste (etapa 9-2a)', () => {
     expect(guardas.regraReajustada({ ...pb, valorNovo: 10001 })).toBeUndefined();
     // Em centavos não há teto de 10000.
     expect(guardas.regraReajustada({ ...REGRA, valorNovo: 10001 })?.valorNovo).toBe(10001);
+  });
+});
+
+describe('simulação do reajuste (etapa 9-2b)', () => {
+  const ITEM = itemSimulacaoFicticio(1);
+  /** Regra "a definir" como o banco devolve: valor 0 (CHECK da 0010), novo 0. */
+  const A_DEFINIR = itemSimulacaoFicticio(2, {
+    situacao: 'a_definir',
+    valorAtual: 0,
+    valorNovo: 0,
+    problema: 'a_definir',
+  });
+  const PB = { unidade: 'pontos_base', componente: 'comissao_plataforma' } as const;
+
+  test('formato da API: objeto novo, sem campo extra (nem nos itens)', () => {
+    const resposta = {
+      ...SIMULACAO_FICTICIA,
+      extra: 1,
+      itens: SIMULACAO_FICTICIA.itens.map((i) => ({ ...i, abrangencia: 'x', extra: 1 })),
+    };
+    expect(guardas.simulacaoReajuste(resposta)).toEqual(SIMULACAO_FICTICIA);
+  });
+
+  test('itens vazios (escopo vazio) e limite nulo ou >= 1', () => {
+    expect(guardas.simulacaoReajuste({ limiteVariacaoBp: null, itens: [] })).toEqual({
+      limiteVariacaoBp: null,
+      itens: [],
+    });
+    expect(guardas.simulacaoReajuste({ limiteVariacaoBp: 1, itens: [] })?.limiteVariacaoBp).toBe(1);
+    for (const limite of [0, -1, 20.5, '2000', undefined]) {
+      expect(guardas.simulacaoReajuste(com({ itens: [] }, 'limiteVariacaoBp', limite))).toBe(
+        undefined,
+      );
+    }
+    expect(guardas.simulacaoReajuste({ limiteVariacaoBp: 2000 })).toBeUndefined();
+    expect(guardas.simulacaoReajuste({ limiteVariacaoBp: 2000, itens: null })).toBeUndefined();
+    expect(guardas.simulacaoReajuste([])).toBeUndefined();
+  });
+
+  test('regra "a definir" com valores 0, como no banco real (todas a definir)', () => {
+    const muitas = Array.from({ length: 1180 }, (_, i) =>
+      itemSimulacaoFicticio(i, { ...A_DEFINIR, regraId: uuidFicticio(0x9a000 + i) }),
+    );
+    expect(
+      guardas.simulacaoReajuste({ limiteVariacaoBp: 2000, itens: muitas })?.itens,
+    ).toHaveLength(1180);
+  });
+
+  test.each([
+    ['regra_futura', {}],
+    ['termina_antes_do_inicio', { fimVigencia: '2026-12-02T00:00:00.000Z' }],
+    ['negativo', { valorNovo: -1 }],
+    ['zeraria', { valorNovo: 0 }],
+    ['acima_10000_pb', { ...PB, valorAtual: 8000, valorNovo: 10400 }],
+    ['sem_alteracao', { valorAtual: 1, valorNovo: 1 }],
+  ] as const)('problema %s aceito', (problema, campos) => {
+    const item = { ...ITEM, ...campos, problema };
+    expect(guardas.itemSimulacao(item)?.problema).toBe(problema);
+  });
+
+  test('valor novo: qualquer inteiro seguro (negativo, acima de 10000 pb)', () => {
+    expect(guardas.itemSimulacao({ ...ITEM, valorNovo: -500 })?.valorNovo).toBe(-500);
+    expect(
+      guardas.itemSimulacao({ ...ITEM, ...PB, valorAtual: 9000, valorNovo: 11700 }),
+    ).toBeDefined();
+    expect(guardas.itemSimulacao({ ...ITEM, valorNovo: Number.MIN_SAFE_INTEGER })).toBeDefined();
+  });
+
+  test('coerência a_definir: situação e problema andam juntos', () => {
+    expect(guardas.itemSimulacao(A_DEFINIR)?.situacao).toBe('a_definir');
+    expect(guardas.itemSimulacao({ ...A_DEFINIR, problema: null })).toBeUndefined();
+    expect(guardas.itemSimulacao({ ...A_DEFINIR, problema: 'sem_alteracao' })).toBeUndefined();
+    expect(guardas.itemSimulacao({ ...ITEM, problema: 'a_definir' })).toBeUndefined();
+  });
+
+  test('coerência acima_10000_pb: só em pontos-base', () => {
+    expect(
+      guardas.itemSimulacao({ ...ITEM, valorNovo: 10400, problema: 'acima_10000_pb' }),
+    ).toBeUndefined();
+    const cancelamentoPb = { ...ITEM, componente: 'cancelamento', unidade: 'pontos_base' };
+    expect(
+      guardas.itemSimulacao({ ...cancelamentoPb, valorNovo: 10400, problema: 'acima_10000_pb' }),
+    ).toBeDefined();
+  });
+
+  test('coerência sem_alteracao: valor novo igual ao atual (0015:277)', () => {
+    expect(guardas.itemSimulacao({ ...ITEM, problema: 'sem_alteracao' })).toBeUndefined();
+    // Valor 0 definido com qualquer percentual: 0 → 0.
+    expect(
+      guardas.itemSimulacao({ ...ITEM, valorAtual: 0, valorNovo: 0, problema: 'sem_alteracao' }),
+    ).toBeDefined();
+  });
+
+  test.each([
+    ['problema desconhecido', 'problema', 'outro'],
+    ['problema ausente', 'problema', undefined],
+    ['situação desconhecida', 'situacao', 'vigente'],
+    ['valor atual negativo', 'valorAtual', -1],
+    ['valor atual nulo', 'valorAtual', null],
+    ['valor novo nulo', 'valorNovo', null],
+    ['valor com fração', 'valorNovo', 10400.5],
+    ['valor em texto', 'valorAtual', '8000'],
+    ['valor fora do inteiro seguro', 'valorNovo', Number.MAX_SAFE_INTEGER + 1],
+    ['unidade desconhecida', 'unidade', 'reais'],
+    ['componente desconhecido', 'componente', 'taxa'],
+    ['UF minúscula', 'uf', 'sp'],
+    ['id fora do formato', 'regraId', 'regra-1'],
+    ['tipo fora do formato', 'tipoParceiro', 'Mecânica'],
+    ['início sem fuso', 'inicioVigencia', '2026-12-01T09:00:00'],
+    ['fim inválido', 'fimVigencia', 'amanhã'],
+    ['fim ausente', 'fimVigencia', undefined],
+  ])('item com %s: inválido (e invalida a simulação)', (_nome, campo, valor) => {
+    const item = com(ITEM, campo, valor);
+    expect(guardas.itemSimulacao(item)).toBeUndefined();
+    expect(
+      guardas.simulacaoReajuste({ limiteVariacaoBp: 2000, itens: [ITEM, item] }),
+    ).toBeUndefined();
   });
 });

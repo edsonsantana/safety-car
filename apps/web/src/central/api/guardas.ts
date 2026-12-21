@@ -7,6 +7,7 @@ import {
   type ConcessaoOperador,
   type EscopoReajuste,
   type Eu,
+  type ItemSimulacao,
   type OperadorCadastrado,
   type OperadorDetalhe,
   type OperadorResumo,
@@ -16,12 +17,15 @@ import {
   type PedidoParametroCriado,
   type PermissaoCatalogo,
   type PermissaoVigente,
+  PROBLEMAS_SIMULACAO,
   type ReajusteDetalhe,
   type ReajusteResumo,
   type RegraReajustada,
   type RevogacaoCriada,
+  type SimulacaoReajuste,
   SITUACOES_PEDIDO,
   SITUACOES_REAJUSTE,
+  SITUACOES_REGRA,
   STATUS_USUARIO,
   type StatusUsuario,
   TIPOS_PARAMETRO,
@@ -641,4 +645,67 @@ export function reajusteDetalhe(valor: unknown): ReajusteDetalhe | undefined {
     motivoDecisao: valor.motivoDecisao,
     regras,
   };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Simulação do reajuste (etapa 9-2b; a 9-3a reaproveita).
+// ---------------------------------------------------------------------------------------------
+
+export const ehProblemaSimulacao = umDe(PROBLEMAS_SIMULACAO);
+const ehSituacaoRegra = umDe(SITUACOES_REGRA);
+
+/**
+ * Uma regra simulada. Não é mais estrita que o banco: na regra "a definir" os valores vêm 0
+ * (regra_taxa.valor NOT NULL com CHECK situacao = 'definido' OR valor = 0, 0010:80 e 0010:100),
+ * e o valor novo pode ser negativo ou passar de 10000 pb (é a simulação que aponta o problema).
+ * Coerências conferidas, todas do próprio SQL (reajuste_calculo, 0015:270-278):
+ * - problema a_definir se e só se a situação é a_definir (1º ramo do CASE: situacao <> 'definido');
+ * - acima_10000_pb só em pontos-base (ramo `a.unidade = 'pontos_base' AND a.novo > 10000`);
+ * - sem_alteracao só com o valor novo igual ao atual (ramo `a.novo = a.valor`, 0015:277).
+ */
+export function itemSimulacao(valor: unknown): ItemSimulacao | undefined {
+  if (
+    !ehObjeto(valor) ||
+    !ehUuid(valor.regraId) ||
+    !ehCodigo(valor.tipoParceiro) ||
+    !ehCodigo(valor.servico) ||
+    !(valor.uf === null || ehUf(valor.uf)) ||
+    !ehComponenteTaxa(valor.componente) ||
+    !ehUnidadeTaxa(valor.unidade) ||
+    !ehSituacaoRegra(valor.situacao) ||
+    !ehInstante(valor.inicioVigencia) ||
+    !ehInstanteOuNulo(valor.fimVigencia) ||
+    !ehInteiro(valor.valorAtual, 0) ||
+    !ehInteiro(valor.valorNovo, Number.MIN_SAFE_INTEGER) ||
+    !(valor.problema === null || ehProblemaSimulacao(valor.problema))
+  ) {
+    return undefined;
+  }
+  if ((valor.situacao === 'a_definir') !== (valor.problema === 'a_definir')) return undefined;
+  if (valor.problema === 'acima_10000_pb' && valor.unidade !== 'pontos_base') return undefined;
+  if (valor.problema === 'sem_alteracao' && valor.valorNovo !== valor.valorAtual) return undefined;
+  return {
+    regraId: valor.regraId,
+    tipoParceiro: valor.tipoParceiro,
+    servico: valor.servico,
+    uf: valor.uf,
+    componente: valor.componente,
+    unidade: valor.unidade,
+    situacao: valor.situacao,
+    inicioVigencia: valor.inicioVigencia,
+    fimVigencia: valor.fimVigencia,
+    valorAtual: valor.valorAtual,
+    valorNovo: valor.valorNovo,
+    problema: valor.problema,
+  };
+}
+
+/** Limite vigente: nulo (parâmetro sem valor) ou inteiro >= 1 pontos-base. */
+export function simulacaoReajuste(valor: unknown): SimulacaoReajuste | undefined {
+  if (!ehObjeto(valor)) return undefined;
+  const { limiteVariacaoBp } = valor;
+  if (!(limiteVariacaoBp === null || ehInteiro(limiteVariacaoBp, 1))) return undefined;
+  const itens = lista(valor.itens, itemSimulacao);
+  if (itens === undefined) return undefined;
+  return { limiteVariacaoBp, itens };
 }
