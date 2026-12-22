@@ -7,6 +7,7 @@ import type {
   ReajusteDetalhe,
   ReajusteResumo,
   RegraReajustada,
+  Regiao,
   SimulacaoReajuste,
   UsuarioSemOperador,
 } from '../central/api/tipos.ts';
@@ -450,6 +451,19 @@ export const SIMULACAO_FICTICIA: SimulacaoReajuste = {
     itemSimulacaoFicticio(4, { componente: 'cancelamento', valorAtual: 3000, valorNovo: 3900 }),
   ],
 };
+
+/** GET /central/regioes como a 0017/0024 devolve: as 5 regiões e as 27 UFs, em ordem de código. */
+export const REGIOES_FICTICIAS: Regiao[] = [
+  { codigo: 'centro_oeste', nome: 'Centro-Oeste', ufs: ['DF', 'GO', 'MS', 'MT'] },
+  {
+    codigo: 'nordeste',
+    nome: 'Nordeste',
+    ufs: ['AL', 'BA', 'CE', 'MA', 'PB', 'PE', 'PI', 'RN', 'SE'],
+  },
+  { codigo: 'norte', nome: 'Norte', ufs: ['AC', 'AM', 'AP', 'PA', 'RO', 'RR', 'TO'] },
+  { codigo: 'sudeste', nome: 'Sudeste', ufs: ['ES', 'MG', 'RJ', 'SP'] },
+  { codigo: 'sul', nome: 'Sul', ufs: ['PR', 'RS', 'SC'] },
+];
 
 /** Detalhe do lote EM ABERTO (+30%, acima do limite de 20%, com exceção). */
 export const REAJUSTE_ABERTO_DETALHE_FICTICIO: ReajusteDetalhe = {

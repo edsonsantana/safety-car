@@ -4,12 +4,13 @@ import type { ServicoAutenticacaoCentral } from '../autenticacao/oidc.ts';
 import { obterServicoCentralPadrao } from '../autenticacao/padrao.ts';
 import { ProvedorSessaoCentral } from '../autenticacao/ProvedorSessaoCentral.tsx';
 import { LayoutCentral } from '../layout/LayoutCentral.tsx';
-import { itemMenu, ITENS_MENU } from '../menu.ts';
+import { itemMenu, ITENS_MENU, NOVO_REAJUSTE } from '../menu.ts';
 import { CadastrarOperador } from './CadastrarOperador.tsx';
 import { EmBreve } from './EmBreve.tsx';
 import { EntrandoCentral } from './EntrandoCentral.tsx';
 import { ExigePermissao } from './ExigePermissao.tsx';
 import { MinhasPermissoes } from './MinhasPermissoes.tsx';
+import { NovoReajuste } from './NovoReajuste.tsx';
 import { OperadorDetalhe } from './OperadorDetalhe.tsx';
 import { Operadores } from './Operadores.tsx';
 import { PainelCentral } from './PainelCentral.tsx';
@@ -122,6 +123,14 @@ export function AreaCentral({ servico }: Props) {
               element={
                 <ExigePermissao item={REAJUSTES}>
                   <Reajustes />
+                </ExigePermissao>
+              }
+            />
+            <Route
+              path="reajustes/novo"
+              element={
+                <ExigePermissao item={NOVO_REAJUSTE}>
+                  <NovoReajuste />
                 </ExigePermissao>
               }
             />

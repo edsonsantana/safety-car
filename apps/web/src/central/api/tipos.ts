@@ -361,6 +361,29 @@ export interface SimulacaoReajuste {
   itens: ItemSimulacao[];
 }
 
+/** Região do IBGE com as UFs (GET /central/regioes, 0024): atalho de escopo do reajuste. */
+export interface Regiao {
+  codigo: string;
+  nome: string;
+  /** Em ordem alfabética, como a função do banco devolve. */
+  ufs: string[];
+}
+
+/**
+ * Corpo do POST /central/reajustes/simulacao (etapa 9-3a; a 9-3b soma o motivo). Chave AUSENTE
+ * = "todos" (a API não aceita null nem lista vazia). Pontos-base INTEIROS.
+ */
+export interface CorpoSimulacaoReajuste {
+  percentualBp: number;
+  tiposParceiro?: string[];
+  servicos?: string[];
+  ufs?: string[];
+  regioes?: string[];
+  incluiNacional: boolean;
+  componentes: ComponenteTaxa[];
+  incluiPontosBase: boolean;
+}
+
 /** GET /central/reajustes/:id (com os motivos: texto livre). */
 export interface ReajusteDetalhe extends ReajusteResumo {
   /** Texto livre: nunca em URL, storage, título ou aviso dinâmico. */

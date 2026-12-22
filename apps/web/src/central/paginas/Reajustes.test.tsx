@@ -477,3 +477,23 @@ describe('acessibilidade', () => {
     expect(await axe(erro.container)).toHaveNoViolations();
   });
 });
+
+describe('novo pedido de reajuste (etapa 9-3a)', () => {
+  test('com solicitar_reajuste_taxa: o link "Novo pedido de reajuste" leva a /novo', async () => {
+    abrir({ perfil: 'solicitarReajuste' });
+    const link = await screen.findByRole('link', { name: 'Novo pedido de reajuste' });
+    await userEvent.click(link);
+    expect(local()).toBe(`${CAMINHO}/novo`);
+  });
+
+  test.each(['aprovarReajuste'] as const)('%s (sem solicitar): sem o link', async (perfil) => {
+    abrir({ perfil });
+    await screen.findByRole('heading', { level: 1, name: 'Reajustes' });
+    expect(screen.queryByRole('link', { name: 'Novo pedido de reajuste' })).not.toBeInTheDocument();
+  });
+
+  test('todas as permissões: com o link', async () => {
+    abrir({ perfil: 'todas' });
+    expect(await screen.findByRole('link', { name: 'Novo pedido de reajuste' })).toBeVisible();
+  });
+});

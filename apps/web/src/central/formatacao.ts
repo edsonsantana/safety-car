@@ -151,6 +151,10 @@ const NOMES_REGIAO: Readonly<Record<string, string>> = {
   sul: 'Sul',
 };
 
+/** Códigos que a tela oferece para escolher (os do catálogo da 0004, na ordem dos nomes). */
+export const TIPOS_PARCEIRO_CONHECIDOS: readonly string[] = Object.keys(NOMES_TIPO_PARCEIRO);
+export const SERVICOS_CONHECIDOS: readonly string[] = Object.keys(NOMES_SERVICO);
+
 const nomeOuCodigo = (nomes: Readonly<Record<string, string>>, codigo: string): string =>
   Object.hasOwn(nomes, codigo) ? (nomes[codigo] ?? codigo) : codigo;
 

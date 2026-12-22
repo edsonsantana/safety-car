@@ -21,6 +21,8 @@ import type {
   ReajusteDetalhe,
   ReajusteResumo,
   RevogacaoCriada,
+  CorpoSimulacaoReajuste,
+  Regiao,
   SimulacaoReajuste,
   FiltroAlteracoesParametro,
   FiltroReajustes,
@@ -191,6 +193,17 @@ export interface ClienteCentral {
    * leitura, sem OTP recente. A API aceita lote já decidido; a tela só oferece no em aberto.
    */
   simularLote: (id: string, sinal?: AbortSignal) => Promise<Resultado<SimulacaoReajuste>>;
+  /**
+   * POST /central/reajustes/simulacao (etapa 9-3a): o escopo de um NOVO reajuste com as regras
+   * de agora. Só leitura: sem OTP recente, no limite de leitura da API. Chave ausente no corpo =
+   * "todos"; nunca null nem lista vazia (a API recusa). Escopo vazio volta 200 com itens [].
+   */
+  simularReajuste: (
+    corpo: CorpoSimulacaoReajuste,
+    sinal?: AbortSignal,
+  ) => Promise<Resultado<SimulacaoReajuste>>;
+  /** GET /central/regioes (etapa 9-3a): as regiões do IBGE com as UFs, atalho do escopo. */
+  regioes: (sinal?: AbortSignal) => Promise<Resultado<Regiao[]>>;
 }
 
 const TEMPO_LIMITE_PADRAO_MS = 10_000;
@@ -640,6 +653,41 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
       // Só UUID vai para o caminho.
       if (!guardas.ehUuid(id)) return Promise.resolve(local('nao_encontrado'));
       return ler(`/reajustes/${id.toLowerCase()}/simulacao`, guardas.simulacaoReajuste, sinal);
+    },
+
+    simularReajuste(corpo, sinal) {
+      // Defesa além do tipo: o percentual inteiro na faixa e nenhuma lista vazia ou nula.
+      const listas = [corpo.tiposParceiro, corpo.servicos, corpo.ufs, corpo.regioes];
+      if (
+        !guardas.ehPercentualBp(corpo.percentualBp) ||
+        corpo.componentes.length === 0 ||
+        listas.some((l) => l !== undefined && (!Array.isArray(l) || l.length === 0))
+      ) {
+        return Promise.resolve(local('requisicao_invalida'));
+      }
+      // Só as chaves conhecidas vão no corpo; as ausentes ficam ausentes ("todos").
+      const envio: Record<string, unknown> = { percentualBp: corpo.percentualBp };
+      if (corpo.tiposParceiro !== undefined) envio.tiposParceiro = corpo.tiposParceiro;
+      if (corpo.servicos !== undefined) envio.servicos = corpo.servicos;
+      if (corpo.ufs !== undefined) envio.ufs = corpo.ufs;
+      if (corpo.regioes !== undefined) envio.regioes = corpo.regioes;
+      envio.incluiNacional = corpo.incluiNacional;
+      envio.componentes = corpo.componentes;
+      envio.incluiPontosBase = corpo.incluiPontosBase;
+      return escrever(
+        '/reajustes/simulacao',
+        envio,
+        (resposta, json) => {
+          const valor =
+            resposta.status === 200 && json.ok ? guardas.simulacaoReajuste(json.corpo) : undefined;
+          return valor === undefined ? undefined : { valor };
+        },
+        sinal,
+      );
+    },
+
+    regioes(sinal) {
+      return ler('/regioes', guardas.regioes, sinal);
     },
 
     operador(id, sinal) {

@@ -9,6 +9,7 @@ import {
   PEDIDO_PARAMETRO_FICTICIO,
   REAJUSTE_FICTICIO,
   paginaSemOperadorFicticia,
+  REGIOES_FICTICIAS,
   SIMULACAO_FICTICIA,
   TOKEN_FICTICIO,
   uuidFicticio,
@@ -1164,5 +1165,111 @@ describe('simularLote (GET /central/reajustes/:id/simulacao, etapa 9-2b)', () =>
         fetchFalso({ status: 200, corpo: { limiteVariacaoBp: 2000, itens: [item] } }),
       ).simularLote(ID),
     ).toEqual({ ok: false, erro: { status: 200, codigo: 'resposta_invalida' } });
+  });
+});
+
+describe('simularReajuste (POST /central/reajustes/simulacao, etapa 9-3a)', () => {
+  const CORPO = {
+    percentualBp: 550,
+    incluiNacional: true,
+    componentes: ['base', 'por_km'],
+    incluiPontosBase: false,
+  } as const;
+
+  test('POST com o corpo exato (chave ausente = "todos", sem null); 200 pela guarda', async () => {
+    const buscar = fetchFalso({ status: 200, corpo: SIMULACAO_FICTICIA });
+    const r = await cliente(buscar).simularReajuste({
+      ...CORPO,
+      componentes: [...CORPO.componentes],
+    });
+    expect(urlDe(buscar)).toBe('/api/central/reajustes/simulacao');
+    expect(initDe(buscar).method).toBe('POST');
+    expect(new Headers(initDe(buscar).headers).get('content-type')).toBe('application/json');
+    expect(JSON.parse(initDe(buscar).body as string)).toEqual(CORPO);
+    expect(initDe(buscar).body as string).not.toContain('null');
+    expect(r).toEqual({ ok: true, valor: SIMULACAO_FICTICIA });
+  });
+
+  test('listas escolhidas vão como vieram; chave extra do objeto não vai', async () => {
+    const buscar = fetchFalso({ status: 200, corpo: SIMULACAO_FICTICIA });
+    const corpo = {
+      ...CORPO,
+      componentes: [...CORPO.componentes],
+      tiposParceiro: ['mecanica'],
+      servicos: ['bateria'],
+      ufs: ['SP'],
+      regioes: ['sul'],
+      extra: 'não vai',
+    };
+    await cliente(buscar).simularReajuste(corpo);
+    expect(Object.keys(JSON.parse(initDe(buscar).body as string) as object)).toEqual([
+      'percentualBp',
+      'tiposParceiro',
+      'servicos',
+      'ufs',
+      'regioes',
+      'incluiNacional',
+      'componentes',
+      'incluiPontosBase',
+    ]);
+  });
+
+  test.each([
+    ['percentual zero', { percentualBp: 0 }],
+    ['percentual com fração', { percentualBp: 5.5 }],
+    ['percentual acima de 5000', { percentualBp: 5001 }],
+    ['componentes vazios', { componentes: [] }],
+    ['lista vazia', { ufs: [] }],
+    ['lista nula', { servicos: null }],
+  ])('%s: requisicao_invalida, sem chamar a API', async (_nome, troca) => {
+    const buscar = fetchFalso({ status: 200, corpo: SIMULACAO_FICTICIA });
+    const corpo = {
+      ...CORPO,
+      componentes: [...CORPO.componentes],
+      ...troca,
+    } as unknown as Parameters<ReturnType<typeof cliente>['simularReajuste']>[0];
+    expect(await cliente(buscar).simularReajuste(corpo)).toEqual({
+      ok: false,
+      erro: { status: null, codigo: 'requisicao_invalida' },
+    });
+    expect(buscar).not.toHaveBeenCalled();
+  });
+
+  test('422 (escopo inválido no banco), 429 e resposta fora do formato', async () => {
+    const corpo = { ...CORPO, componentes: [...CORPO.componentes] };
+    expect(
+      await cliente(
+        fetchFalso({ status: 422, corpo: corpoErroFicticio('dados_invalidos', 'Texto da API.') }),
+      ).simularReajuste(corpo),
+    ).toEqual({ ok: false, erro: { status: 422, codigo: 'dados_invalidos' } });
+    expect(
+      await cliente(
+        fetchFalso({
+          status: 429,
+          corpo: corpoErroFicticio('limite_excedido'),
+          cabecalhos: { 'retry-after': '7' },
+        }),
+      ).simularReajuste(corpo),
+    ).toEqual({ ok: false, erro: { status: 429, codigo: 'limite_excedido', esperaSegundos: 7 } });
+    expect(
+      await cliente(fetchFalso({ status: 200, corpo: { itens: [] } })).simularReajuste(corpo),
+    ).toEqual({ ok: false, erro: { status: 200, codigo: 'resposta_invalida' } });
+    // 201 numa simulação não vale.
+    expect(
+      await cliente(fetchFalso({ status: 201, corpo: SIMULACAO_FICTICIA })).simularReajuste(corpo),
+    ).toEqual({ ok: false, erro: { status: 201, codigo: 'resposta_invalida' } });
+  });
+});
+
+describe('regioes (GET /central/regioes, etapa 9-3a)', () => {
+  test('GET; 200 conferido pela guarda; fora do formato: resposta_invalida', async () => {
+    const buscar = fetchFalso({ status: 200, corpo: { itens: REGIOES_FICTICIAS } });
+    expect(await cliente(buscar).regioes()).toEqual({ ok: true, valor: REGIOES_FICTICIAS });
+    expect(urlDe(buscar)).toBe('/api/central/regioes');
+    expect(initDe(buscar).method).toBe('GET');
+    expect(await cliente(fetchFalso({ status: 200, corpo: REGIOES_FICTICIAS })).regioes()).toEqual({
+      ok: false,
+      erro: { status: 200, codigo: 'resposta_invalida' },
+    });
   });
 });

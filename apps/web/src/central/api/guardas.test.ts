@@ -11,6 +11,7 @@ import {
   REAJUSTE_FICTICIO,
   itemSimulacaoFicticio,
   paginaSemOperadorFicticia,
+  REGIOES_FICTICIAS,
   SIMULACAO_FICTICIA,
   usuarioSemOperadorFicticio,
   uuidFicticio,
@@ -558,6 +559,32 @@ describe('detalhe do reajuste (etapa 9-2a)', () => {
     expect(guardas.regraReajustada({ ...pb, valorNovo: 10001 })).toBeUndefined();
     // Em centavos não há teto de 10000.
     expect(guardas.regraReajustada({ ...REGRA, valorNovo: 10001 })?.valorNovo).toBe(10001);
+  });
+});
+
+describe('regiões (etapa 9-3a)', () => {
+  test('as 5 regiões: objeto novo, sem campo extra', () => {
+    const resposta = { itens: REGIOES_FICTICIAS.map((r) => ({ ...r, extra: 1 })) };
+    expect(guardas.regioes(resposta)).toEqual(REGIOES_FICTICIAS);
+    expect(guardas.regioes({ itens: [] })).toEqual([]);
+  });
+
+  test.each([
+    ['código fora do formato', { codigo: 'Sul' }],
+    ['nome vazio', { nome: '' }],
+    ['nome nulo', { nome: null }],
+    ['sem UFs', { ufs: [] }],
+    ['UF minúscula', { ufs: ['pr'] }],
+    ['UF repetida', { ufs: ['PR', 'PR'] }],
+    ['UFs nulas', { ufs: null }],
+  ])('região com %s: inválida (e invalida a lista)', (_nome, troca) => {
+    const ruim = { ...REGIOES_FICTICIAS[0], ...troca };
+    expect(guardas.regiao(ruim)).toBeUndefined();
+    expect(guardas.regioes({ itens: [...REGIOES_FICTICIAS, ruim] })).toBeUndefined();
+  });
+
+  test('sem o envelope { itens }: inválido', () => {
+    expect(guardas.regioes(REGIOES_FICTICIAS)).toBeUndefined();
   });
 });
 

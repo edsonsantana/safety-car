@@ -19,6 +19,7 @@ import {
   type PermissaoVigente,
   PROBLEMAS_SIMULACAO,
   type ReajusteDetalhe,
+  type Regiao,
   type ReajusteResumo,
   type RegraReajustada,
   type RevogacaoCriada,
@@ -481,7 +482,7 @@ const UF = /^[A-Z]{2}$/;
 const ehUf = (valor: unknown): valor is string => ehTexto(valor) && UF.test(valor);
 
 /** Percentual do reajuste: pontos-base inteiros de -5000 a 5000, diferente de 0 (0019). */
-const ehPercentualBp = (valor: unknown): valor is number =>
+export const ehPercentualBp = (valor: unknown): valor is number =>
   typeof valor === 'number' &&
   Number.isSafeInteger(valor) &&
   valor !== 0 &&
@@ -698,6 +699,21 @@ export function itemSimulacao(valor: unknown): ItemSimulacao | undefined {
     valorNovo: valor.valorNovo,
     problema: valor.problema,
   };
+}
+
+/** Região (ler_regioes, 0024): código, nome e ao menos uma UF, sem repetir. */
+export function regiao(valor: unknown): Regiao | undefined {
+  if (!ehObjeto(valor) || !ehCodigo(valor.codigo) || !ehTexto(valor.nome) || valor.nome === '') {
+    return undefined;
+  }
+  const ufs = lista(valor.ufs, (item) => (ehUf(item) ? item : undefined));
+  if (ufs === undefined || ufs.length === 0 || new Set(ufs).size !== ufs.length) return undefined;
+  return { codigo: valor.codigo, nome: valor.nome, ufs };
+}
+
+/** { "itens": [...] }: uma região inválida invalida a lista. */
+export function regioes(valor: unknown): Regiao[] | undefined {
+  return envelope(valor, regiao);
 }
 
 /** Limite vigente: nulo (parâmetro sem valor) ou inteiro >= 1 pontos-base. */

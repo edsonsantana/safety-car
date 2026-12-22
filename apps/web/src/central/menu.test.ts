@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { type PerfilPermissao, PERFIS_PERMISSAO } from '../testes/central.ts';
-import { ITENS_MENU, itemMenu, itensVisiveis, podeVer } from './menu.ts';
+import { ITENS_MENU, itemMenu, itensVisiveis, NOVO_REAJUSTE, podeVer } from './menu.ts';
 
 const ids = (perfil: PerfilPermissao) =>
   itensVisiveis([...PERFIS_PERMISSAO[perfil]]).map((item) => item.id);
@@ -83,5 +83,23 @@ describe('menu por permissão', () => {
     expect(podeVer(itemMenu('painel'), [])).toBe(true);
     expect(podeVer(itemMenu('operadores'), [])).toBe(false);
     expect(() => itemMenu('nao-existe')).toThrow();
+  });
+});
+
+describe('novo pedido de reajuste (etapa 9-3a)', () => {
+  test('fora do menu, em /central/reajustes/novo, só com solicitar_reajuste_taxa', () => {
+    expect(ITENS_MENU.map((i) => i.id)).not.toContain(NOVO_REAJUSTE.id);
+    expect(NOVO_REAJUSTE.caminho).toBe('/central/reajustes/novo');
+    const pode = (perfil: PerfilPermissao) => podeVer(NOVO_REAJUSTE, [...PERFIS_PERMISSAO[perfil]]);
+    expect(pode('solicitarReajuste')).toBe(true);
+    expect(pode('todas')).toBe(true);
+    for (const perfil of [
+      'nenhuma',
+      'aprovarReajuste',
+      'conceder',
+      'administrarParametros',
+    ] as const) {
+      expect(pode(perfil)).toBe(false);
+    }
   });
 });

@@ -26,7 +26,7 @@ import {
   lerConsultaReajustes,
   temFiltroReajustes,
 } from '../formularios/filtroReajustes.ts';
-import { itemMenu } from '../menu.ts';
+import { itemMenu, NOVO_REAJUSTE, podeVer } from '../menu.ts';
 import { PERMISSAO_ADMINISTRAR } from './ConcederPermissao.tsx';
 
 /** Página fixa (decidido na 9-1); o limite não vai na URL. */
@@ -68,6 +68,7 @@ export function Reajustes() {
         quando outra pessoa, com &quot;Aprovar reajuste de taxas&quot;, o aprova; o valor novo é
         calculado na aprovação.
       </p>
+      <LinkNovoPedido />
       {/* Chaves com prefixo: são irmãos e, sem filtro, as duas URLs seriam iguais ("pagina=1").
           Filtros remonta a cada mudança de URL; Lista só quando o filtro muda (não a página),
           para o foco no título ao trocar de página. */}
@@ -78,6 +79,18 @@ export function Reajustes() {
         consulta={consulta}
       />
     </>
+  );
+}
+
+/** "Novo pedido de reajuste" (etapa 9-3a): só com solicitar_reajuste_taxa (a guarda da rota). */
+function LinkNovoPedido() {
+  const { acesso } = useSessaoCentral();
+  const permissoes = acesso.tipo === 'liberado' ? acesso.eu.permissoes : [];
+  if (!podeVer(NOVO_REAJUSTE, permissoes)) return null;
+  return (
+    <Link to={NOVO_REAJUSTE.caminho} className="self-start text-link underline underline-offset-2">
+      Novo pedido de reajuste
+    </Link>
   );
 }
 

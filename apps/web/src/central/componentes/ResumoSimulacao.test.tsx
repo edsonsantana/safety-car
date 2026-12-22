@@ -124,3 +124,44 @@ describe('ResumoSimulacao', () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 });
+
+describe('ResumoSimulacao: momento (D6, 9-3a)', () => {
+  const COM_RECUSA = itens('a_definir', null);
+
+  test('padrão = "aprovacao": a mesma árvore da 9-2b, com e sem aviso', () => {
+    for (const lista of [COM_RECUSA, SIMULACAO_FICTICIA.itens]) {
+      const padrao = render(
+        <ResumoSimulacao itens={lista} limiteVariacaoBp={2000} limiteDoPedidoBp={2000} />,
+      );
+      const antes = padrao.container.cloneNode(true);
+      padrao.unmount();
+      const explicito = render(
+        <ResumoSimulacao
+          itens={lista}
+          limiteVariacaoBp={2000}
+          limiteDoPedidoBp={2000}
+          momento="aprovacao"
+        />,
+      );
+      expect(explicito.container.isEqualNode(antes)).toBe(true);
+      explicito.unmount();
+    }
+  });
+
+  test('"pedido": título e frase do pedido; nada da aprovação no aviso', () => {
+    render(<ResumoSimulacao itens={COM_RECUSA} limiteVariacaoBp={2000} momento="pedido" />);
+    const titulo = screen.getByText('O pedido seria recusado agora');
+    expect(titulo).toBeVisible();
+    expect(titulo.nextElementSibling?.textContent).toBe(
+      'Se fosse pedido agora, seria recusado: há valores ainda a definir.',
+    );
+    expect(aviso()).not.toBeInTheDocument();
+  });
+
+  test('"pedido" sem recusa: sem aviso', () => {
+    render(
+      <ResumoSimulacao itens={SIMULACAO_FICTICIA.itens} limiteVariacaoBp={2000} momento="pedido" />,
+    );
+    expect(screen.queryByText('O pedido seria recusado agora')).not.toBeInTheDocument();
+  });
+});

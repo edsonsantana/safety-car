@@ -96,6 +96,18 @@ export const ITENS_MENU: readonly ItemMenu[] = [
 export const CAMINHO_SEM_OPERADOR = '/central/operadores/sem-operador';
 
 /**
+ * Novo pedido de reajuste (etapa 9-3a): fora do menu (entra pela lista de reajustes) e só com
+ * solicitar_reajuste_taxa, a permissão do pedido na API. Quem só aprova vê "Acesso restrito".
+ */
+export const NOVO_REAJUSTE: ItemMenu = {
+  id: 'novo-reajuste',
+  rotulo: 'Novo pedido de reajuste',
+  caminho: '/central/reajustes/novo',
+  exige: alguma('solicitar_reajuste_taxa'),
+  pronto: true,
+};
+
+/**
  * Estado da navegação que o cadastro deixa ao abrir o detalhe do novo operador (o detalhe avisa
  * o cadastro uma vez e limpa o estado). Nenhum dado de pessoa.
  */
