@@ -21,17 +21,29 @@ const SUBSTITUTO_SOLTO = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF]
 /** Tamanho como a API conta: code points, depois do trim. */
 export const tamanhoMotivo = (texto: string) => Array.from(texto.trim()).length;
 
+/**
+ * Caractere que a API recusa no texto JÁ aparado (esquemas.ts:79-88): controle (C0, DEL e C1)
+ * exceto \n, ou UTF-16 malformado (metade de par substituto sozinha). Nas pontas, o trim da
+ * API já tira os espaços (tabulação inclusive), como aqui.
+ */
+export const temCaractereRecusado = (texto: string) => {
+  const aparado = texto.trim();
+  return CONTROLE.test(aparado) || SUBSTITUTO_SOLTO.test(aparado);
+};
+
 export type ErroMotivo = 'motivo_curto' | 'motivo_longo' | 'motivo_invalido';
 
 /** Esquema do motivo; a saída vem aparada (como a API grava). */
 export const esquemaMotivo = z.string().check(
   z.refine((texto) => tamanhoMotivo(texto) >= MOTIVO_MINIMO, { error: 'motivo_curto' }),
   z.refine((texto) => tamanhoMotivo(texto) <= MOTIVO_MAXIMO, { error: 'motivo_longo' }),
-  z.refine((texto) => !CONTROLE.test(texto) && !SUBSTITUTO_SOLTO.test(texto), {
-    error: 'motivo_invalido',
-  }),
+  z.refine((texto) => !temCaractereRecusado(texto), { error: 'motivo_invalido' }),
   z.trim(),
 );
+
+/** O aviso padrão do campo Motivo: vai para o histórico e a auditoria, sem dado pessoal. */
+export const AVISO_MOTIVO =
+  'O motivo vai para o histórico e para a auditoria. Não escreva dado pessoal: nome, e-mail, CPF ou telefone.';
 
 /** Textos dos erros do motivo (do front; a mensagem da API nunca aparece). */
 export const TEXTO_ERRO_MOTIVO: Readonly<Record<ErroMotivo, string>> = {

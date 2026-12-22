@@ -18,6 +18,7 @@ import {
   type PermissaoCatalogo,
   type PermissaoVigente,
   PROBLEMAS_SIMULACAO,
+  type ReajusteCriado,
   type ReajusteDetalhe,
   type Regiao,
   type ReajusteResumo,
@@ -714,6 +715,20 @@ export function regiao(valor: unknown): Regiao | undefined {
 /** { "itens": [...] }: uma região inválida invalida a lista. */
 export function regioes(valor: unknown): Regiao[] | undefined {
   return envelope(valor, regiao);
+}
+
+/**
+ * 201 do pedido de reajuste (9-3b): id UUID (em minúsculas), o MESMO percentual enviado, o limite
+ * copiado no pedido entre 100 e 5000 pb (CHECK da 0019:43) e acimaDoLimite coerente com eles.
+ */
+export function reajusteCriado(valor: unknown, percentualBp: number): ReajusteCriado | undefined {
+  if (!ehObjeto(valor) || !ehUuid(valor.id)) return undefined;
+  const { limiteBpNaCriacao, acimaDoLimite } = valor;
+  if (valor.percentualBp !== percentualBp || !ehPercentualBp(percentualBp)) return undefined;
+  if (!ehInteiro(limiteBpNaCriacao, 100) || limiteBpNaCriacao > 5000) return undefined;
+  if (!ehBooleano(acimaDoLimite)) return undefined;
+  if (acimaDoLimite !== Math.abs(percentualBp) > limiteBpNaCriacao) return undefined;
+  return { id: valor.id.toLowerCase(), percentualBp, limiteBpNaCriacao, acimaDoLimite };
 }
 
 /** Limite vigente: nulo (parâmetro sem valor) ou inteiro >= 1 pontos-base. */

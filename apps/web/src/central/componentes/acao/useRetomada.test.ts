@@ -21,6 +21,7 @@ describe('?retomar=<acao>[:<valor>]', () => {
     ['aprovar_parametro', { acao: 'aprovar_parametro', valor: null }],
     ['rejeitar_parametro', { acao: 'rejeitar_parametro', valor: null }],
     ['cancelar_parametro', { acao: 'cancelar_parametro', valor: null }],
+    ['pedir_reajuste', { acao: 'pedir_reajuste', valor: null }],
   ])('aceita %s', (texto, esperado) => {
     expect(lerRetomada(texto)).toEqual(esperado);
   });
@@ -59,6 +60,10 @@ describe('?retomar=<acao>[:<valor>]', () => {
     ['rejeitar_parametro com texto (motivo nunca vai na URL)', 'rejeitar_parametro:motivo'],
     ['cancelar_parametro com valor vazio', 'cancelar_parametro:'],
     ['aprovar sem o sufixo', 'aprovar'],
+    // Pedido de reajuste (9-3b): sem valor; o escopo vai na query, nunca o motivo.
+    ['pedir_reajuste com valor', 'pedir_reajuste:550'],
+    ['pedir_reajuste com texto (motivo nunca vai na URL)', 'pedir_reajuste:motivo'],
+    ['pedir_reajuste com valor vazio', 'pedir_reajuste:'],
   ])('recusa: %s', (_nome, texto) => {
     expect(lerRetomada(texto)).toBeNull();
   });

@@ -99,7 +99,8 @@ export type AcaoOperador =
   | 'pedir_parametro'
   | 'aprovar_parametro'
   | 'rejeitar_parametro'
-  | 'cancelar_parametro';
+  | 'cancelar_parametro'
+  | 'pedir_reajuste';
 
 const ULTIMO_TITULAR_ANTES = 'Conceda "Administrar permissões" a outro operador antes.';
 const VALOR_IGUAL = 'O valor informado é igual ao vigente: não há nada a alterar.';
@@ -107,6 +108,9 @@ const FORA_DA_FAIXA = 'Valor fora da faixa ou do tipo do parâmetro. Confira o m
 const PEDIDO_DECIDIDO = 'Este pedido já foi decidido ou cancelado.';
 const PEDIDO_NAO_ENCONTRADO = 'Pedido não encontrado.';
 const DECIDIR_PROPRIO = 'Você não pode decidir o próprio pedido: outra pessoa precisa decidir.';
+/** Resultado ambíguo do pedido (rede, tempo esgotado, 2xx fora do formato): pode ter sido gravado. */
+const PEDIDO_TALVEZ_GRAVADO =
+  'Não foi possível confirmar se o pedido foi gravado. Confira a lista de reajustes antes de tentar de novo: um pedido igual em aberto seria recusado.';
 
 /**
  * Textos por ação, só para os códigos em que a ação muda o sentido (os demais, inclusive o 403
@@ -169,6 +173,24 @@ const MENSAGENS_DA_ACAO: Readonly<Record<AcaoOperador, Readonly<Record<string, s
   cancelar_parametro: {
     ja_decidido: PEDIDO_DECIDIDO,
     nao_encontrado: PEDIDO_NAO_ENCONTRADO,
+  },
+  // Pedido de reajuste (9-3b). O 401 de OTP vira o passo do código; 403 e 429 não trocam.
+  pedir_reajuste: {
+    pedido_em_aberto:
+      'Já existe um pedido de reajuste em aberto com regra em comum com este escopo. Ele precisa ser decidido ou cancelado antes; ou mude o escopo.',
+    valor_a_definir:
+      'Há valores ainda a definir no escopo, ou o limite de variação está sem valor. Volte ao escopo e simule de novo.',
+    escopo_vazio: 'Nenhuma regra vigente está mais no escopo. Volte ao escopo e simule de novo.',
+    regra_futura: 'Há regra com vigência futura no escopo. Volte ao escopo e simule de novo.',
+    nada_a_alterar:
+      'Com as regras de agora, alguma regra ficaria inválida ou nenhuma mudaria de valor. Volte ao escopo e simule de novo.',
+    motivo_excecao_exigido:
+      'O limite de variação mudou desde a simulação e o percentual passa dele agora. Volte, informe o motivo da exceção e confirme de novo.',
+    dados_invalidos:
+      'A Central não aceitou os dados do pedido. Volte ao escopo, simule de novo e confira os textos.',
+    [CODIGOS_LOCAIS.rede]: PEDIDO_TALVEZ_GRAVADO,
+    [CODIGOS_LOCAIS.tempoEsgotado]: PEDIDO_TALVEZ_GRAVADO,
+    [CODIGOS_LOCAIS.respostaInvalida]: PEDIDO_TALVEZ_GRAVADO,
   },
 };
 

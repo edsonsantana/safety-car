@@ -151,3 +151,56 @@ describe('mensagemDaAcao: parâmetros (etapa 8a)', () => {
     );
   });
 });
+
+describe('mensagemDaAcao: pedido de reajuste (9-3b)', () => {
+  const TALVEZ =
+    'Não foi possível confirmar se o pedido foi gravado. Confira a lista de reajustes antes de tentar de novo: um pedido igual em aberto seria recusado.';
+
+  test.each([
+    [409, 'pedido_em_aberto', /^Já existe um pedido de reajuste em aberto com regra em comum/],
+    [409, 'valor_a_definir', /ou o limite de variação está sem valor\. Volte ao escopo/],
+    [422, 'escopo_vazio', /^Nenhuma regra vigente está mais no escopo\./],
+    [409, 'regra_futura', /^Há regra com vigência futura no escopo\./],
+    [422, 'nada_a_alterar', /^Com as regras de agora, alguma regra ficaria inválida/],
+    [422, 'motivo_excecao_exigido', /^O limite de variação mudou desde a simulação/],
+    [422, 'dados_invalidos', /^A Central não aceitou os dados do pedido\./],
+  ])('%i %s: o texto da ação', (status, codigo, esperado) => {
+    const texto = mensagemDaAcao('pedir_reajuste', { status, codigo });
+    expect(texto).toMatch(esperado);
+    expect(texto).not.toMatch(/_|SC0/);
+  });
+
+  test('"talvez gravado" só para rede, tempo esgotado e resposta inválida', () => {
+    expect(mensagemDaAcao('pedir_reajuste', { status: null, codigo: 'rede' })).toBe(TALVEZ);
+    expect(mensagemDaAcao('pedir_reajuste', { status: null, codigo: 'tempo_esgotado' })).toBe(
+      TALVEZ,
+    );
+    expect(mensagemDaAcao('pedir_reajuste', { status: 201, codigo: 'resposta_invalida' })).toBe(
+      TALVEZ,
+    );
+    for (const erro of [
+      { status: 500, codigo: 'erro_interno' },
+      { status: 503, codigo: 'servico_indisponivel' },
+      { status: 409, codigo: 'tente_novamente' },
+      { status: 400, codigo: 'requisicao_invalida' },
+      { status: null, codigo: 'requisicao_invalida' },
+    ]) {
+      expect(mensagemDaAcao('pedir_reajuste', erro)).toBe(mensagemDoErro(erro));
+    }
+  });
+
+  test('403 e 429 nunca trocam o texto', () => {
+    for (const codigo of ['acesso_negado', 'pedido_em_aberto', 'rede']) {
+      expect(mensagemDaAcao('pedir_reajuste', { status: 403, codigo })).toBe(
+        'Você não tem acesso a isto.',
+      );
+    }
+    expect(
+      mensagemDaAcao('pedir_reajuste', {
+        status: 429,
+        codigo: 'pedido_em_aberto',
+        esperaSegundos: 7,
+      }),
+    ).toBe('Muitas tentativas. Tente de novo em 7 s.');
+  });
+});

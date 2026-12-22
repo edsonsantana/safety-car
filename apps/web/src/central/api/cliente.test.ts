@@ -1273,3 +1273,121 @@ describe('regioes (GET /central/regioes, etapa 9-3a)', () => {
     });
   });
 });
+
+describe('pedirReajuste (★ POST /central/reajustes, etapa 9-3b)', () => {
+  const ESCOPO = {
+    percentualBp: 550,
+    incluiNacional: true,
+    componentes: ['base', 'por_km'] as ('base' | 'por_km')[],
+    incluiPontosBase: false,
+  };
+  const MOTIVO = 'Motivo fictício do pedido';
+  const CRIADO = {
+    id: uuidFicticio(0x9c09),
+    percentualBp: 550,
+    limiteBpNaCriacao: 2000,
+    acimaDoLimite: false,
+  };
+  const corpoEnviado = (buscar: ReturnType<typeof vi.fn>) =>
+    JSON.parse(initDe(buscar).body as string) as Record<string, unknown>;
+
+  test('POST com o escopo e o motivo aparado; sem exceção nem índice: chaves ausentes; 201', async () => {
+    const buscar = fetchFalso({ status: 201, corpo: CRIADO });
+    const r = await cliente(buscar).pedirReajuste({ ...ESCOPO, motivo: `  ${MOTIVO}\n ` });
+    expect(urlDe(buscar)).toBe('/api/central/reajustes');
+    expect(initDe(buscar).method).toBe('POST');
+    expect(corpoEnviado(buscar)).toEqual({ ...ESCOPO, motivo: MOTIVO });
+    expect(Object.keys(corpoEnviado(buscar))).toEqual([
+      'percentualBp',
+      'incluiNacional',
+      'componentes',
+      'incluiPontosBase',
+      'motivo',
+    ]);
+    expect(r).toEqual({ ok: true, valor: CRIADO });
+  });
+
+  test('exceção e índice aparados; listas do escopo como vieram; chave extra não vai', async () => {
+    const buscar = fetchFalso({
+      status: 201,
+      corpo: { ...CRIADO, percentualBp: 3000, acimaDoLimite: true },
+    });
+    const pedido = {
+      ...ESCOPO,
+      percentualBp: 3000,
+      tiposParceiro: ['guincho'],
+      regioes: ['sul'],
+      motivo: MOTIVO,
+      motivoExcecao: '  Exceção fictícia do pedido  ',
+      indiceReferencia: '  IPCA de 12 meses ',
+      extra: 'não vai',
+    };
+    const r = await cliente(buscar).pedirReajuste(pedido);
+    expect(corpoEnviado(buscar)).toEqual({
+      percentualBp: 3000,
+      tiposParceiro: ['guincho'],
+      regioes: ['sul'],
+      incluiNacional: true,
+      componentes: ['base', 'por_km'],
+      incluiPontosBase: false,
+      motivo: MOTIVO,
+      motivoExcecao: 'Exceção fictícia do pedido',
+      indiceReferencia: 'IPCA de 12 meses',
+    });
+    expect(r.ok).toBe(true);
+  });
+
+  test.each([
+    ['motivo curto', { motivo: 'curto' }],
+    ['motivo com controle', { motivo: 'Motivo fictício\u0007 do pedido' }],
+    ['motivo com UTF-16 malformado', { motivo: 'Motivo fictício \uD800 do pedido' }],
+    ['motivo longo (501 code points)', { motivo: '😀'.repeat(501) }],
+    ['exceção vazia', { motivoExcecao: '   ' }],
+    ['exceção curta', { motivoExcecao: 'curta' }],
+    ['índice vazio (a chave deve sair)', { indiceReferencia: '  ' }],
+    ['índice com quebra de linha', { indiceReferencia: 'IPCA\n12 meses' }],
+    ['índice longo', { indiceReferencia: 'x'.repeat(101) }],
+    ['percentual zero', { percentualBp: 0 }],
+    ['lista vazia', { ufs: [] }],
+  ])('%s: requisicao_invalida, sem chamar a API', async (_nome, troca) => {
+    const buscar = fetchFalso({ status: 201, corpo: CRIADO });
+    const corpo = { ...ESCOPO, motivo: MOTIVO, ...troca } as Parameters<
+      ReturnType<typeof cliente>['pedirReajuste']
+    >[0];
+    expect(await cliente(buscar).pedirReajuste(corpo)).toEqual({
+      ok: false,
+      erro: { status: null, codigo: 'requisicao_invalida' },
+    });
+    expect(buscar).not.toHaveBeenCalled();
+  });
+
+  test('só o 201 com o lote conferido vale (200, ou percentual diferente: resposta inválida)', async () => {
+    const pedido = { ...ESCOPO, motivo: MOTIVO };
+    expect(await cliente(fetchFalso({ status: 200, corpo: CRIADO })).pedirReajuste(pedido)).toEqual(
+      { ok: false, erro: { status: 200, codigo: 'resposta_invalida' } },
+    );
+    expect(
+      await cliente(
+        fetchFalso({ status: 201, corpo: { ...CRIADO, percentualBp: 551 } }),
+      ).pedirReajuste(pedido),
+    ).toEqual({ ok: false, erro: { status: 201, codigo: 'resposta_invalida' } });
+  });
+
+  test.each([
+    [401, 'otp_recente_exigido'],
+    [403, 'acesso_negado'],
+    [409, 'pedido_em_aberto'],
+    [409, 'valor_a_definir'],
+    [409, 'regra_futura'],
+    [422, 'escopo_vazio'],
+    [422, 'nada_a_alterar'],
+    [422, 'motivo_excecao_exigido'],
+    [422, 'dados_invalidos'],
+  ])('%i %s: o código da API, nunca a mensagem', async (status, codigo) => {
+    const buscar = fetchFalso({ status, corpo: corpoErroFicticio(codigo, 'Texto da API.') });
+    expect(await cliente(buscar).pedirReajuste({ ...ESCOPO, motivo: MOTIVO })).toEqual({
+      ok: false,
+      erro: { status, codigo },
+    });
+  });
+});

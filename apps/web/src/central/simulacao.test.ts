@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import type { ItemSimulacao, ProblemaSimulacao } from './api/tipos.ts';
 import {
+  bloqueioDoPedido,
   contarProblemas,
+  exigeExcecao,
   LINHAS_VISIVEIS_SIMULACAO,
   linhasVisiveis,
   quantasMudam,
@@ -98,5 +100,31 @@ describe('linhasVisiveis', () => {
     const { linhas, filtro } = linhasVisiveis(lista, true);
     expect(filtro).toBe('todas');
     expect(linhas).toHaveLength(1180);
+  });
+});
+
+describe('bloqueioDoPedido e exigeExcecao (9-3b)', () => {
+  const ITEM = itemSimulacaoFicticio(1);
+
+  test('sem recusa e com limite: pode seguir', () => {
+    expect(bloqueioDoPedido({ itens: [ITEM], limiteVariacaoBp: 2000 })).toBeUndefined();
+  });
+
+  test('recusa prevista vem antes do limite nulo (D11)', () => {
+    expect(bloqueioDoPedido({ itens: [], limiteVariacaoBp: 2000 })).toBe('recusa');
+    expect(bloqueioDoPedido({ itens: [], limiteVariacaoBp: null })).toBe('recusa');
+    expect(bloqueioDoPedido({ itens: [ITEM], limiteVariacaoBp: null })).toBe('limite_indisponivel');
+  });
+
+  test.each([
+    [2001, 2000, true],
+    [2000, 2000, false],
+    [1999, 2000, false],
+    [-2001, 2000, true],
+    [-2000, 2000, false],
+    [1026, 1025, true],
+    [5000, null, false],
+  ])('|%i| contra o limite %s: exige = %s (só acima, em inteiros)', (bp, limite, exige) => {
+    expect(exigeExcecao(bp, limite)).toBe(exige);
   });
 });

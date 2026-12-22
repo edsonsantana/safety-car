@@ -131,3 +131,78 @@ describe('erro do motivo no PainelAcao', () => {
     conferirQueOMotivoNaoVazou('abcdefghij', gravacoes);
   });
 });
+
+// Opcionais da 9-3b: sem eles, o painel é o de sempre (os testes acima não os passam).
+describe('PainelAcao: padrão e opcionais da 9-3b', () => {
+  const MOTIVO = 'Motivo fictício da ação';
+  const PEDIDO_EM_ABERTO = { status: 409, codigo: 'pedido_em_aberto' } as const;
+
+  function abrirCom(extras: Partial<Parameters<typeof PainelAcao<object, undefined>>[0]> = {}) {
+    const enviar = vi.fn(() =>
+      Promise.resolve<Resultado<undefined>>({ ok: false, erro: PEDIDO_EM_ABERTO }),
+    );
+    const aoDesatualizado = vi.fn();
+    renderizarCentral(
+      <PainelAcao<object, undefined>
+        acao="pedir_reajuste"
+        tituloRevisao="Revisar a ação fictícia"
+        resumo={() => []}
+        registro="Registro fictício."
+        rotuloConfirmar="Confirmar"
+        enviar={enviar}
+        destinoDoRedirect={() => '/central'}
+        mantidoNoRedirect="a ação"
+        aoSucesso={vi.fn()}
+        aoDesatualizado={aoDesatualizado}
+        retomado={false}
+        textoRetomado="Digite o motivo de novo."
+        {...extras}
+      />,
+      { sessao: sessaoCentralFalsa({ acesso: liberado() }) },
+    );
+    return { enviar, aoDesatualizado };
+  }
+
+  async function revisarEConfirmar() {
+    definir(screen.getByLabelText('Motivo'), MOTIVO);
+    await revisar();
+    await userEvent.click(await screen.findByRole('button', { name: 'Confirmar' }));
+  }
+
+  test('padrão: pedido_em_aberto conta como tela desatualizada (o painel não mostra; avisa a página)', async () => {
+    const { enviar, aoDesatualizado } = abrirCom();
+    await revisarEConfirmar();
+    await vi.waitFor(() => {
+      expect(aoDesatualizado).toHaveBeenCalledWith(PEDIDO_EM_ABERTO);
+    });
+    expect(enviar).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  test('desatualizado próprio: o erro fica no painel, com o texto da ação; aoErro é avisado', async () => {
+    const aoErro = vi.fn();
+    const { aoDesatualizado } = abrirCom({ desatualizado: () => false, aoErro });
+    await revisarEConfirmar();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /^Já existe um pedido de reajuste em aberto com regra em comum com este escopo\./,
+    );
+    expect(aoErro).toHaveBeenCalledWith(PEDIDO_EM_ABERTO);
+    expect(aoDesatualizado).not.toHaveBeenCalled();
+  });
+
+  test('camposDepoisDoMotivo: depois do campo Motivo, antes de "Revisar"', () => {
+    abrirCom({
+      campos: <p>Campo antes</p>,
+      camposDepoisDoMotivo: <p>Campo depois</p>,
+    });
+    const antes = screen.getByText('Campo antes');
+    const motivo = screen.getByLabelText('Motivo');
+    const depois = screen.getByText('Campo depois');
+    const revisarBotao = screen.getByRole('button', { name: 'Revisar' });
+    const ordem = (a: Node, b: Node) =>
+      a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(ordem(antes, motivo)).toBeTruthy();
+    expect(ordem(motivo, depois)).toBeTruthy();
+    expect(ordem(depois, revisarBotao)).toBeTruthy();
+  });
+});

@@ -276,7 +276,8 @@ function Conteudo({
       case 'aprovar_parametro':
       case 'rejeitar_parametro':
       case 'cancelar_parametro':
-        // Retomadas de outras telas (usuários sem operador; parâmetro; pedido), não daqui.
+      case 'pedir_reajuste':
+        // Retomadas de outras telas (usuários sem operador; parâmetro; pedido; reajuste), não daqui.
         return null;
       default:
         painel = { tipo: acao };

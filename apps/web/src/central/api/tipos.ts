@@ -384,6 +384,26 @@ export interface CorpoSimulacaoReajuste {
   incluiPontosBase: boolean;
 }
 
+/**
+ * Corpo do ★ POST /central/reajustes (etapa 9-3b): o escopo da simulação e os textos livres. Os
+ * textos vão aparados; motivoExcecao só acima do limite e indiceReferencia só se preenchido (chave
+ * ausente, nunca vazia). Nunca em URL, storage, título, aviso dinâmico ou console.
+ */
+export interface CorpoPedidoReajuste extends CorpoSimulacaoReajuste {
+  motivo: string;
+  motivoExcecao?: string;
+  indiceReferencia?: string;
+}
+
+/** 201 do POST /central/reajustes: o lote criado e o limite COPIADO no pedido (0019:126). */
+export interface ReajusteCriado {
+  id: string;
+  percentualBp: number;
+  /** Pontos-base; é este limite que vale na aprovação. */
+  limiteBpNaCriacao: number;
+  acimaDoLimite: boolean;
+}
+
 /** GET /central/reajustes/:id (com os motivos: texto livre). */
 export interface ReajusteDetalhe extends ReajusteResumo {
   /** Texto livre: nunca em URL, storage, título ou aviso dinâmico. */

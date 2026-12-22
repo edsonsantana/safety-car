@@ -1,4 +1,6 @@
 import { API_BASE } from '../../api/config.ts';
+import { validarIndice } from '../formularios/indiceReferencia.ts';
+import { validarMotivo } from '../formularios/motivo.ts';
 import { CODIGOS_LOCAIS, type ErroCentral } from './erros.ts';
 import * as guardas from './guardas.ts';
 import { STATUS_ALTERAVEIS } from './tipos.ts';
@@ -21,7 +23,9 @@ import type {
   ReajusteDetalhe,
   ReajusteResumo,
   RevogacaoCriada,
+  CorpoPedidoReajuste,
   CorpoSimulacaoReajuste,
+  ReajusteCriado,
   Regiao,
   SimulacaoReajuste,
   FiltroAlteracoesParametro,
@@ -204,6 +208,39 @@ export interface ClienteCentral {
   ) => Promise<Resultado<SimulacaoReajuste>>;
   /** GET /central/regioes (etapa 9-3a): as regiões do IBGE com as UFs, atalho do escopo. */
   regioes: (sinal?: AbortSignal) => Promise<Resultado<Regiao[]>>;
+  /**
+   * ★ POST /central/reajustes (etapa 9-3b): o pedido, com o escopo simulado e os textos livres
+   * (aparados, conferidos antes da rede com as regras da API). Só o 201 com o lote vale.
+   */
+  pedirReajuste: (
+    corpo: CorpoPedidoReajuste,
+    sinal?: AbortSignal,
+  ) => Promise<Resultado<ReajusteCriado>>;
+}
+
+/**
+ * O escopo do reajuste como vai no corpo (simulação e pedido), ou undefined se a defesa recusar:
+ * percentual inteiro na faixa, componentes, nenhuma lista vazia ou nula. Só as chaves conhecidas,
+ * numa ordem fixa; as ausentes ficam ausentes ("todos").
+ */
+function envioDoEscopo(corpo: CorpoSimulacaoReajuste): Record<string, unknown> | undefined {
+  const listas = [corpo.tiposParceiro, corpo.servicos, corpo.ufs, corpo.regioes];
+  if (
+    !guardas.ehPercentualBp(corpo.percentualBp) ||
+    corpo.componentes.length === 0 ||
+    listas.some((l) => l !== undefined && (!Array.isArray(l) || l.length === 0))
+  ) {
+    return undefined;
+  }
+  const envio: Record<string, unknown> = { percentualBp: corpo.percentualBp };
+  if (corpo.tiposParceiro !== undefined) envio.tiposParceiro = corpo.tiposParceiro;
+  if (corpo.servicos !== undefined) envio.servicos = corpo.servicos;
+  if (corpo.ufs !== undefined) envio.ufs = corpo.ufs;
+  if (corpo.regioes !== undefined) envio.regioes = corpo.regioes;
+  envio.incluiNacional = corpo.incluiNacional;
+  envio.componentes = corpo.componentes;
+  envio.incluiPontosBase = corpo.incluiPontosBase;
+  return envio;
 }
 
 const TEMPO_LIMITE_PADRAO_MS = 10_000;
@@ -657,23 +694,8 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
 
     simularReajuste(corpo, sinal) {
       // Defesa além do tipo: o percentual inteiro na faixa e nenhuma lista vazia ou nula.
-      const listas = [corpo.tiposParceiro, corpo.servicos, corpo.ufs, corpo.regioes];
-      if (
-        !guardas.ehPercentualBp(corpo.percentualBp) ||
-        corpo.componentes.length === 0 ||
-        listas.some((l) => l !== undefined && (!Array.isArray(l) || l.length === 0))
-      ) {
-        return Promise.resolve(local('requisicao_invalida'));
-      }
-      // Só as chaves conhecidas vão no corpo; as ausentes ficam ausentes ("todos").
-      const envio: Record<string, unknown> = { percentualBp: corpo.percentualBp };
-      if (corpo.tiposParceiro !== undefined) envio.tiposParceiro = corpo.tiposParceiro;
-      if (corpo.servicos !== undefined) envio.servicos = corpo.servicos;
-      if (corpo.ufs !== undefined) envio.ufs = corpo.ufs;
-      if (corpo.regioes !== undefined) envio.regioes = corpo.regioes;
-      envio.incluiNacional = corpo.incluiNacional;
-      envio.componentes = corpo.componentes;
-      envio.incluiPontosBase = corpo.incluiPontosBase;
+      const envio = envioDoEscopo(corpo);
+      if (envio === undefined) return Promise.resolve(local('requisicao_invalida'));
       return escrever(
         '/reajustes/simulacao',
         envio,
@@ -688,6 +710,33 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
 
     regioes(sinal) {
       return ler('/regioes', guardas.regioes, sinal);
+    },
+
+    pedirReajuste(corpo, sinal) {
+      // As regras da API antes da rede (esquemas.ts:79-88 e 117-126); os textos vão aparados.
+      const envio = envioDoEscopo(corpo);
+      const motivo = validarMotivo(corpo.motivo);
+      const excecao =
+        corpo.motivoExcecao === undefined ? undefined : validarMotivo(corpo.motivoExcecao);
+      const indice =
+        corpo.indiceReferencia === undefined ? undefined : validarIndice(corpo.indiceReferencia);
+      if (
+        envio === undefined ||
+        !motivo.ok ||
+        (excecao !== undefined && !excecao.ok) ||
+        (indice !== undefined && (!indice.ok || indice.indice === undefined))
+      ) {
+        return Promise.resolve(local('requisicao_invalida'));
+      }
+      envio.motivo = motivo.motivo;
+      if (excecao?.ok) envio.motivoExcecao = excecao.motivo;
+      if (indice?.ok && indice.indice !== undefined) envio.indiceReferencia = indice.indice;
+      return escrever(
+        '/reajustes',
+        envio,
+        criado((json) => guardas.reajusteCriado(json, corpo.percentualBp)),
+        sinal,
+      );
     },
 
     operador(id, sinal) {

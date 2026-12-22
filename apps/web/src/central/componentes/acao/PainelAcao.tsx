@@ -39,10 +39,15 @@ const ehDesatualizado = (erro: ErroCentral) => CODIGOS_DESATUALIZADO.includes(er
  *   painel os controla e os valida em `validarCampos`, mostrando os próprios erros.
  * - Erro de tela desatualizada (CODIGOS_DESATUALIZADO): o painel não o mostra; avisa a página
  *   (`aoDesatualizado`), que mostra o texto da ação e recarrega o detalhe.
+ * - Opcionais da 9-3b (sem eles, o painel é exatamente o de sempre): `camposDepoisDoMotivo`
+ *   (campos próprios depois do motivo), `desatualizado` (quais erros contam como tela
+ *   desatualizada; padrão: CODIGOS_DESATUALIZADO) e `aoErro` (a página é avisada de todo erro
+ *   da API, para reagir sem esconder o texto).
  */
 export function PainelAcao<X extends object, T>({
   acao,
   campos,
+  camposDepoisDoMotivo,
   validarCampos,
   tituloRevisao,
   resumo,
@@ -55,6 +60,8 @@ export function PainelAcao<X extends object, T>({
   mantidoNoRedirect,
   aoSucesso,
   aoDesatualizado,
+  desatualizado = ehDesatualizado,
+  aoErro,
   retomado,
   textoRetomado,
   aoFechar,
@@ -62,6 +69,7 @@ export function PainelAcao<X extends object, T>({
 }: {
   acao: AcaoOperador;
   campos?: ReactNode;
+  camposDepoisDoMotivo?: ReactNode;
   validarCampos?: () => { ok: true; valor: X } | { ok: false };
   tituloRevisao: string;
   resumo: (pedido: X) => ItemResumo[];
@@ -74,6 +82,8 @@ export function PainelAcao<X extends object, T>({
   mantidoNoRedirect: string;
   aoSucesso: (valor: T) => void;
   aoDesatualizado: (erro: ErroCentral) => void;
+  desatualizado?: (erro: ErroCentral) => boolean;
+  aoErro?: ((erro: ErroCentral) => void) | undefined;
   /** Volta do redirect do step-up: aviso para digitar o motivo de novo. */
   retomado: boolean;
   textoRetomado: string;
@@ -91,9 +101,12 @@ export function PainelAcao<X extends object, T>({
   const executarAcao = useCallback(async () => {
     if (pedido === undefined) throw new Error('escrita sem revisão');
     const resultado = await enviar(pedido);
-    if (!resultado.ok && ehDesatualizado(resultado.erro)) aoDesatualizado(resultado.erro);
+    if (!resultado.ok) {
+      aoErro?.(resultado.erro);
+      if (desatualizado(resultado.erro)) aoDesatualizado(resultado.erro);
+    }
     return resultado;
-  }, [aoDesatualizado, enviar, pedido]);
+  }, [aoDesatualizado, aoErro, desatualizado, enviar, pedido]);
 
   const destino = useCallback(() => {
     if (pedido === undefined) throw new Error('redirect sem revisão');
@@ -160,6 +173,7 @@ export function PainelAcao<X extends object, T>({
           <form noValidate onSubmit={revisar} className="flex flex-col gap-3">
             {campos}
             <CampoMotivo valor={motivo} aoMudar={mudarMotivo} erro={erroMotivo} />
+            {camposDepoisDoMotivo}
             <div className="flex flex-wrap gap-3">
               <Botao type="submit">Revisar</Botao>
               {aoFechar && (
@@ -191,7 +205,7 @@ export function PainelAcao<X extends object, T>({
           <EstadoDoEnvio
             estado={estado}
             mensagem={mensagem}
-            ocultarErro={ehDesatualizado}
+            ocultarErro={desatualizado}
             mantido={mantidoNoRedirect}
             confirmarEEnviar={confirmarEEnviar}
             cancelar={cancelar}

@@ -76,3 +76,27 @@ export function linhasVisiveis(
     ? { linhas: comProblema.slice(0, LINHAS_VISIVEIS_SIMULACAO), filtro: 'com_problema' }
     : { linhas: itens.slice(0, LINHAS_VISIVEIS_SIMULACAO), filtro: 'primeiras' };
 }
+
+/**
+ * O que impede de seguir para o pedido (etapa 9-3b, D11), na ordem da tela:
+ * - recusa: a simulação já prevê a recusa do pedido (o mesmo reajuste_exigir_aplicavel, 0019:218);
+ * - limite_indisponivel: limite de variação sem valor (o trigger recusaria com SC013, 0019:126).
+ * undefined = pode seguir. O banco decide por último.
+ */
+export type BloqueioDoPedido = 'recusa' | 'limite_indisponivel';
+
+export function bloqueioDoPedido(simulacao: {
+  itens: readonly ItemSimulacao[];
+  limiteVariacaoBp: number | null;
+}): BloqueioDoPedido | undefined {
+  if (recusaPrevista(simulacao.itens) !== undefined) return 'recusa';
+  if (simulacao.limiteVariacaoBp === null) return 'limite_indisponivel';
+  return undefined;
+}
+
+/**
+ * O pedido exige o motivo da exceção? Só ACIMA do limite (igual não exige), em inteiros, com o
+ * percentual do corpo simulado (0019:130). Limite nulo: o pedido nem segue (bloqueioDoPedido).
+ */
+export const exigeExcecao = (percentualBp: number, limiteBp: number | null): boolean =>
+  limiteBp !== null && Math.abs(percentualBp) > limiteBp;

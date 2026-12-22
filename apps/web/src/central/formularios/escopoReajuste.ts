@@ -2,6 +2,8 @@ import {
   COMPONENTES_TAXA,
   type ComponenteTaxa,
   type CorpoSimulacaoReajuste,
+  type EscopoReajuste,
+  type Regiao,
 } from '../api/tipos.ts';
 import { SERVICOS_CONHECIDOS, TIPOS_PARCEIRO_CONHECIDOS } from '../formatacao.ts';
 import {
@@ -210,7 +212,7 @@ export function chaveDoCorpo(c: CorpoSimulacaoReajuste): string {
 }
 
 // ---------------------------------------------------------------------------------------------
-// URL (D4): serializar e ler o formulário. Pronto e testado na 9-3a; ligado à URL na 9-3b.
+// URL (D4): serializar e ler o formulário. Pronto e testado na 9-3a; ligado à URL na 9-3b (D10).
 // Só o percentual (em pontos-base) e o escopo; nunca motivo nem texto livre.
 // ---------------------------------------------------------------------------------------------
 
@@ -287,5 +289,62 @@ export function lerFormularioDaUrl(p: URLSearchParams): FormularioReajuste {
     regioes: regioes ?? [],
     componentes: componentes.length > 0 ? componentes : [...COMPONENTES_PADRAO],
     incluiPontosBase,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pedido (etapa 9-3b): a URL espelhada (D10), o destino do redirect e o escopo como o banco grava.
+// ---------------------------------------------------------------------------------------------
+
+const QUERY_INICIAL = formularioParaUrl(FORMULARIO_INICIAL);
+
+/**
+ * A query que a página espelha (D10): vazia enquanto o formulário for igual ao inicial (URL
+ * limpa); senão, a de formularioParaUrl. Nunca motivo, índice ou outro texto livre.
+ */
+export const urlDoFormulario = (f: FormularioReajuste): string => {
+  const query = formularioParaUrl(f);
+  return query === QUERY_INICIAL ? '' : query;
+};
+
+/**
+ * Destino do "Continuar nesta janela": a própria página com o percentual e o escopo e
+ * ?retomar=pedir_reajuste (sem valor). O motivo, a exceção e o índice se perdem (a tela avisa).
+ */
+export function destinoDoPedido(caminho: string, f: FormularioReajuste): string {
+  const p = new URLSearchParams(formularioParaUrl(f));
+  p.set('retomar', 'pedir_reajuste');
+  return `${caminho}?${p.toString()}`;
+}
+
+/**
+ * O escopo de um corpo como o banco o GRAVA (para a revisão mostrar o mesmo que o detalhe do lote
+ * vai mostrar): as regiões viram UFs somadas às escolhidas, sem repetir e em ordem
+ * (reajuste_ufs_escopo, 0019:71-80; gravado em 0019:225), e continuam informadas em `regioes`.
+ * Sem regiões, as UFs como vieram (ausentes = todas as UFs com regra própria). Região fora da
+ * lista carregada: undefined (a tela não descreve o que não conhece).
+ */
+export function escopoDoCorpo(
+  corpo: CorpoSimulacaoReajuste,
+  regioes: readonly Regiao[],
+): EscopoReajuste | undefined {
+  let ufs = corpo.ufs ?? null;
+  if (corpo.regioes !== undefined) {
+    const daRegiao: string[] = [];
+    for (const codigo of corpo.regioes) {
+      const regiao = regioes.find((r) => r.codigo === codigo);
+      if (regiao === undefined) return undefined;
+      daRegiao.push(...regiao.ufs);
+    }
+    ufs = unicaOrdenada([...(corpo.ufs ?? []), ...daRegiao]);
+  }
+  return {
+    tiposParceiro: corpo.tiposParceiro ?? null,
+    servicos: corpo.servicos ?? null,
+    ufs,
+    regioes: corpo.regioes ?? null,
+    incluiNacional: corpo.incluiNacional,
+    componentes: ordenarComponentes(corpo.componentes),
+    incluiPontosBase: corpo.incluiPontosBase,
   };
 }

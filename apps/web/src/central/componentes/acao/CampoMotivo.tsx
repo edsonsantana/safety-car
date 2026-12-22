@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import {
+  AVISO_MOTIVO,
   type ErroMotivo,
   MOTIVO_MAXIMO,
   MOTIVO_MINIMO,
@@ -12,15 +13,24 @@ import {
  * points, como a API conta) e o erro do formulário. O valor fica só no estado de quem usa o
  * campo: nunca no storage, na URL, no título nem em aviso ao leitor de tela (o contador e o
  * erro não repetem o texto).
+ *
+ * `rotulo`, `aviso` e `textosErro` são opcionais (9-3b: o "Motivo da exceção" do reajuste usa o
+ * mesmo campo); sem eles, o campo é exatamente o de sempre.
  */
 export function CampoMotivo({
   valor,
   aoMudar,
   erro,
+  rotulo = 'Motivo',
+  aviso = AVISO_MOTIVO,
+  textosErro = TEXTO_ERRO_MOTIVO,
 }: {
   valor: string;
   aoMudar: (valor: string) => void;
   erro: ErroMotivo | undefined;
+  rotulo?: string;
+  aviso?: string;
+  textosErro?: Readonly<Record<ErroMotivo, string>>;
 }) {
   const ids = useId();
   const idCampo = `${ids}-motivo`;
@@ -30,11 +40,10 @@ export function CampoMotivo({
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={idCampo} className="font-semibold text-texto">
-        Motivo
+        {rotulo}
       </label>
       <p id={idAviso} className="text-sm text-texto-sec">
-        O motivo vai para o histórico e para a auditoria. Não escreva dado pessoal: nome, e-mail,
-        CPF ou telefone.
+        {aviso}
       </p>
       <textarea
         id={idCampo}
@@ -54,7 +63,7 @@ export function CampoMotivo({
       </p>
       {erro && (
         <p id={idErro} className="text-sm font-semibold text-erro">
-          {TEXTO_ERRO_MOTIVO[erro]}
+          {textosErro[erro]}
         </p>
       )}
     </div>

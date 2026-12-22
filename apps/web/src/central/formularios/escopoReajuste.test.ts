@@ -1,17 +1,22 @@
 import { describe, expect, test } from 'vitest';
-import type { CorpoSimulacaoReajuste } from '../api/tipos.ts';
+import { REGIOES_FICTICIAS } from '../../testes/central.ts';
+import type { CorpoSimulacaoReajuste, EscopoReajuste } from '../api/tipos.ts';
+import { descreverEscopo } from '../formatacao.ts';
 import {
   alternarComponente,
   alternarItem,
   alternarPontosBase,
   chaveDoCorpo,
   COMPONENTES_PADRAO,
+  destinoDoPedido,
+  escopoDoCorpo,
   FORMULARIO_INICIAL,
   type FormularioReajuste,
   formularioParaUrl,
   lerFormularioDaUrl,
   MENSAGEM_FORMULARIO,
   TEXTO_AJUSTE_PONTOS_BASE,
+  urlDoFormulario,
   validarFormulario,
 } from './escopoReajuste.ts';
 
@@ -316,5 +321,118 @@ describe('URL (D4: pronta, ainda não ligada)', () => {
       'componentes',
       'pb',
     ]);
+  });
+});
+
+describe('escopoDoCorpo (9-3b): o escopo como o banco GRAVA (0019:71-80 e 225)', () => {
+  const BASE: CorpoSimulacaoReajuste = {
+    percentualBp: 550,
+    incluiNacional: true,
+    componentes: ['base', 'minimo'],
+    incluiPontosBase: false,
+  };
+  /** O que o detalhe do lote gravado mostraria (o banco grava as UFs já expandidas). */
+  const gravado = (parcial: Partial<EscopoReajuste>): EscopoReajuste => ({
+    tiposParceiro: null,
+    servicos: null,
+    ufs: null,
+    regioes: null,
+    incluiNacional: true,
+    componentes: ['base', 'minimo'],
+    incluiPontosBase: false,
+    ...parcial,
+  });
+  const descrever = (corpo: CorpoSimulacaoReajuste) => {
+    const escopo = escopoDoCorpo(corpo, REGIOES_FICTICIAS);
+    if (escopo === undefined) throw new Error('escopo sem descrição');
+    return descreverEscopo(escopo);
+  };
+
+  test('só regiões: só as UFs delas (nunca "todas as UFs"), com as regiões informadas', () => {
+    const corpo = { ...BASE, regioes: ['sul'] };
+    expect(escopoDoCorpo(corpo, REGIOES_FICTICIAS)).toEqual(
+      gravado({ ufs: ['PR', 'RS', 'SC'], regioes: ['sul'] }),
+    );
+    expect(descrever(corpo)).toEqual(
+      descreverEscopo(gravado({ ufs: ['PR', 'RS', 'SC'], regioes: ['sul'] })),
+    );
+    expect(descrever(corpo).find((l) => l.rotulo === 'Abrangência')?.texto).toBe(
+      'Regra nacional + UFs: PR, RS, SC (regiões: Sul)',
+    );
+  });
+
+  test('UFs mais regiões: união ordenada, sem repetir', () => {
+    const corpo = {
+      ...BASE,
+      incluiNacional: false,
+      ufs: ['SP', 'BA', 'RS'],
+      regioes: ['sul', 'centro_oeste'],
+    };
+    const esperado = gravado({
+      incluiNacional: false,
+      ufs: ['BA', 'DF', 'GO', 'MS', 'MT', 'PR', 'RS', 'SC', 'SP'],
+      regioes: ['sul', 'centro_oeste'],
+    });
+    expect(escopoDoCorpo(corpo, REGIOES_FICTICIAS)).toEqual(esperado);
+    expect(descrever(corpo)).toEqual(descreverEscopo(esperado));
+  });
+
+  test('UFs e regiões ausentes: "Todas as UFs com regra própria"', () => {
+    expect(escopoDoCorpo(BASE, REGIOES_FICTICIAS)).toEqual(gravado({}));
+    expect(descrever(BASE).find((l) => l.rotulo === 'Abrangência')?.texto).toBe(
+      'Regra nacional + todas as UFs com regra própria',
+    );
+    expect(
+      descrever({ ...BASE, incluiNacional: false }).find((l) => l.rotulo === 'Abrangência')?.texto,
+    ).toBe('Todas as UFs com regra própria');
+  });
+
+  test('só UFs: como vieram; tipos, serviços e componentes como o detalhe mostra', () => {
+    const corpo: CorpoSimulacaoReajuste = {
+      ...BASE,
+      tiposParceiro: ['guincho'],
+      servicos: ['guincho_leve'],
+      ufs: ['MG', 'SP'],
+      componentes: ['minimo', 'base'],
+      incluiPontosBase: true,
+    };
+    const esperado = gravado({
+      tiposParceiro: ['guincho'],
+      servicos: ['guincho_leve'],
+      ufs: ['MG', 'SP'],
+      incluiPontosBase: true,
+    });
+    expect(escopoDoCorpo(corpo, REGIOES_FICTICIAS)).toEqual(esperado);
+    expect(descrever(corpo)).toEqual(descreverEscopo(esperado));
+  });
+
+  test('região fora da lista carregada: sem descrição', () => {
+    expect(escopoDoCorpo({ ...BASE, regioes: ['atlantida'] }, REGIOES_FICTICIAS)).toBeUndefined();
+    expect(escopoDoCorpo({ ...BASE, regioes: ['sul'] }, [])).toBeUndefined();
+  });
+});
+
+describe('URL espelhada (D10) e destino do redirect (9-3b)', () => {
+  test('formulário igual ao inicial: URL limpa', () => {
+    expect(urlDoFormulario(FORMULARIO_INICIAL)).toBe('');
+    // Percentual que não vale não vai para a URL: continua "inicial".
+    expect(urlDoFormulario({ ...FORMULARIO_INICIAL, percentual: 'abc' })).toBe('');
+  });
+
+  test('qualquer diferença: a query canônica', () => {
+    expect(urlDoFormulario(com({}))).toBe(formularioParaUrl(com({})));
+    expect(urlDoFormulario({ ...FORMULARIO_INICIAL, incluiNacional: false })).toContain(
+      'nacional=0',
+    );
+  });
+
+  test('destino: a página com o escopo e retomar=pedir_reajuste, sem texto livre', () => {
+    const destino = destinoDoPedido('/central/reajustes/novo', com({}));
+    expect(destino).toBe(
+      '/central/reajustes/novo?bp=550&nacional=1&componentes=base%2Cpor_km%2Cminimo%2Ccancelamento&pb=0&retomar=pedir_reajuste',
+    );
+    const p = new URLSearchParams(destino.split('?')[1]);
+    expect([...p.keys()]).toEqual(['bp', 'nacional', 'componentes', 'pb', 'retomar']);
+    expect(lerFormularioDaUrl(p)).toEqual({ ...com({}), percentual: '5,5' });
   });
 });

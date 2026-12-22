@@ -562,6 +562,42 @@ describe('detalhe do reajuste (etapa 9-2a)', () => {
   });
 });
 
+describe('reajusteCriado (201 do pedido, etapa 9-3b)', () => {
+  const CRIADO = {
+    id: uuidFicticio(0x9c09),
+    percentualBp: 550,
+    limiteBpNaCriacao: 2000,
+    acimaDoLimite: false,
+  };
+
+  test('válido: objeto novo, sem campo extra; id em minúsculas', () => {
+    expect(guardas.reajusteCriado({ ...CRIADO, extra: 1 }, 550)).toEqual(CRIADO);
+    const maiusculo = { ...CRIADO, id: CRIADO.id.toUpperCase() };
+    expect(guardas.reajusteCriado(maiusculo, 550)?.id).toBe(CRIADO.id);
+    expect(
+      guardas.reajusteCriado({ ...CRIADO, percentualBp: -2500, acimaDoLimite: true }, -2500),
+    ).toEqual({ ...CRIADO, percentualBp: -2500, acimaDoLimite: true });
+  });
+
+  test.each([
+    ['id que não é UUID', { id: 'lote-1' }],
+    ['percentual diferente do enviado', { percentualBp: 551 }],
+    ['limite abaixo de 100', { limiteBpNaCriacao: 99 }],
+    ['limite acima de 5000', { limiteBpNaCriacao: 5001 }],
+    ['limite com fração', { limiteBpNaCriacao: 2000.5 }],
+    ['limite nulo', { limiteBpNaCriacao: null }],
+    ['acimaDoLimite incoerente (dentro do limite)', { acimaDoLimite: true }],
+    ['acimaDoLimite incoerente (igual ao limite)', { limiteBpNaCriacao: 550, acimaDoLimite: true }],
+    ['acimaDoLimite como texto', { acimaDoLimite: 'false' }],
+  ])('%s: inválido', (_nome, troca) => {
+    expect(guardas.reajusteCriado({ ...CRIADO, ...troca }, 550)).toBeUndefined();
+  });
+
+  test('acima do limite com acimaDoLimite false: inválido', () => {
+    expect(guardas.reajusteCriado({ ...CRIADO, limiteBpNaCriacao: 500 }, 550)).toBeUndefined();
+  });
+});
+
 describe('regiões (etapa 9-3a)', () => {
   test('as 5 regiões: objeto novo, sem campo extra', () => {
     const resposta = { itens: REGIOES_FICTICIAS.map((r) => ({ ...r, extra: 1 })) };

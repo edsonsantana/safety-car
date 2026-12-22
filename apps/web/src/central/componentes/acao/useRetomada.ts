@@ -24,6 +24,7 @@ export const ACOES_RETOMAVEIS = [
   'aprovar_parametro',
   'rejeitar_parametro',
   'cancelar_parametro',
+  'pedir_reajuste',
 ] as const;
 export type AcaoRetomavel = (typeof ACOES_RETOMAVEIS)[number];
 
@@ -59,6 +60,8 @@ const VALOR_DA_ACAO: Readonly<Record<AcaoRetomavel, RegExp | null>> = {
   aprovar_parametro: null,
   rejeitar_parametro: null,
   cancelar_parametro: null,
+  // Pedido de reajuste (9-3b): só a ação; o percentual e o escopo vão na query da própria página.
+  pedir_reajuste: null,
 };
 
 const ehAcao = (texto: string): texto is AcaoRetomavel =>
