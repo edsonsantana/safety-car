@@ -70,6 +70,8 @@ export default defineConfig(({ mode, command, isPreview }) => {
       include: ['src/**/*.test.{ts,tsx}'],
       restoreMocks: true,
       unstubGlobals: true,
+      // Com a máquina carregada, testes pesados (axe, listas grandes) passavam de 5 s.
+      testTimeout: 15000,
       // O Vitest esvazia o CSS por padrão; o teste de contraste lê o estilos.css?raw.
       css: { include: [/estilos\.css/] },
     },
