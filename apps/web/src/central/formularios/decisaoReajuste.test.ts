@@ -4,6 +4,7 @@ import type { ReajusteResumo } from '../api/tipos.ts';
 import { lerRetomada } from '../componentes/acao/useRetomada.ts';
 import {
   avisoDaAprovacao,
+  CIENCIA_APROVACAO,
   DECISOES_REAJUSTE,
   decisoesDoLote,
   ehDecisaoReajuste,
@@ -115,6 +116,15 @@ describe('aviso e sucesso da aprovação (texto da 9-4c)', () => {
     expect(primeiro).toBe('4 regras do escopo recebem nova versão agora; 3 mudam de valor.');
     expect(resto.join(' ')).toMatch(/Não há aprovação parcial\./);
     expect(avisoDaAprovacao(4, 3).join(' ')).not.toMatch(/tarifas mudam|todas as/);
+  });
+
+  test('aviso e "Entendo": a tela não desfaz; a correção é um novo reajuste', () => {
+    const correcao = 'Esta tela não desfaz a aprovação; a correção é um novo reajuste.';
+    expect(avisoDaAprovacao(4, 3).at(-1)).toMatch(new RegExp(`${correcao}$`));
+    expect(CIENCIA_APROVACAO).toMatch(new RegExp(`${correcao}$`));
+    for (const texto of [...avisoDaAprovacao(4, 3), CIENCIA_APROVACAO]) {
+      expect(texto).not.toMatch(/só se corrige|só outro reajuste desfaz/);
+    }
   });
 
   test('singular e nenhuma', () => {

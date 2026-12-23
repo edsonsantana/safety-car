@@ -166,7 +166,8 @@ function Conteudo({ id, retomada }: { id: string; retomada: Retomada | null }) {
           }}
         />
       )}
-      {lote.situacao === 'solicitado' && (
+      {/* Como a Decisão: some enquanto o lote recarrega (o da tela pode já ter sido decidido). */}
+      {lote.situacao === 'solicitado' && !atualizando && (
         <SimulacaoLote id={id} limiteDoPedidoBp={lote.limiteBpNaCriacao} />
       )}
       {lote.situacao === 'aprovado' && <RegrasReajustadas regras={lote.regras} />}

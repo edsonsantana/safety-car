@@ -137,13 +137,13 @@ export function avisoDaAprovacao(total: number, mudam: number): string[] {
   return [
     `${recebem}; ${mudanca}.`,
     'Os valores novos são calculados sobre as regras vigentes no momento em que você confirmar. Não há aprovação parcial.',
-    'Nada é apagado: as versões anteriores ficam no histórico. Um reajuste aprovado só se corrige com outro reajuste.',
+    'Nada é apagado: as versões anteriores ficam no histórico. Esta tela não desfaz a aprovação; a correção é um novo reajuste.',
   ];
 }
 
 /** Caixa "Entendo" da aprovação (D14). */
 export const CIENCIA_APROVACAO =
-  'Entendo que as regras do escopo recebem nova versão assim que eu confirmar, e que só outro reajuste desfaz.';
+  'Entendo que as regras do escopo recebem nova versão assim que eu confirmar. Esta tela não desfaz a aprovação; a correção é um novo reajuste.';
 
 /** Aviso de sucesso da aprovação, com o que a API devolveu (sem o motivo). */
 export function sucessoDaAprovacao({ regrasAfetadas, inicioEfetivo }: AprovacaoReajuste): string {

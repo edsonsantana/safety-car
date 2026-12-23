@@ -47,6 +47,7 @@ const decidido = (situacao: 'rejeitado' | 'cancelado'): Lote => ({
 const REJEITADO = decidido('rejeitado');
 const CANCELADO = decidido('cancelado');
 
+const APROVAR = TEXTOS_DECISAO_REAJUSTE.aprovar_reajuste;
 const REJEITAR = TEXTOS_DECISAO_REAJUSTE.rejeitar_reajuste;
 const CANCELAR = TEXTOS_DECISAO_REAJUSTE.cancelar_reajuste;
 const TITULOS = Object.values(TEXTOS_DECISAO_REAJUSTE).map((t) => t.titulo);
@@ -172,15 +173,14 @@ afterEach(() => {
 
 describe('quem vê o quê (D12, D17)', () => {
   test.each([
-    ['aprovarReajuste', [REJEITAR.titulo, CANCELAR.titulo]],
-    ['todas', [REJEITAR.titulo, CANCELAR.titulo]],
+    ['aprovarReajuste', [APROVAR.titulo, REJEITAR.titulo, CANCELAR.titulo]],
+    ['todas', [APROVAR.titulo, REJEITAR.titulo, CANCELAR.titulo]],
   ] as [PerfilPermissao, string[]][])(
-    '%s, lote de outra pessoa: rejeitar e cancelar (o "Aprovar" é da 9-4c)',
+    '%s, lote de outra pessoa: aprovar (9-4c), rejeitar e cancelar',
     async (perfil, esperado) => {
       abrir({ perfil });
       expect(await screen.findByRole('heading', { level: 2, name: 'Decisão' })).toBeVisible();
       expect(botoesDeDecisao()).toEqual(esperado);
-      expect(screen.queryByRole('button', { name: 'Aprovar reajuste' })).not.toBeInTheDocument();
       expect(screen.queryByText(TEXTO_PROPRIO_PEDIDO)).not.toBeInTheDocument();
       expect(screen.queryByText(TEXTO_LOTE_ANTIGO)).not.toBeInTheDocument();
     },
@@ -421,7 +421,7 @@ describe('tela desatualizada e resultado ambíguo (D15)', () => {
     semDecisao();
     responder(ok(ABERTO));
     expect(await screen.findByRole('heading', { name: 'Decisão' })).toBeInTheDocument();
-    expect(botoesDeDecisao()).toEqual([REJEITAR.titulo, CANCELAR.titulo]);
+    expect(botoesDeDecisao()).toEqual([APROVAR.titulo, REJEITAR.titulo, CANCELAR.titulo]);
     // Sem painel aberto: a seção volta do zero.
     expect(screen.queryByRole('heading', { level: 3 })).not.toBeInTheDocument();
   });
@@ -540,7 +540,9 @@ describe('step-up e volta do redirect', () => {
   );
 
   test.each([
-    ['aprovar (é da 9-4c)', 'aprovar_reajuste', 'todas', ABERTO],
+    // Desde a 9-4c, aprovar vale (ReajusteAprovacao.test.tsx); só não vale onde não é oferecido.
+    ['aprovar o próprio pedido', 'aprovar_reajuste', 'todas', MEU],
+    ['aprovar o lote antigo', 'aprovar_reajuste', 'todas', ANTIGO],
     ['rejeitar o próprio pedido', 'rejeitar_reajuste', 'aprovarReajuste', MEU],
     [
       'cancelar sem a permissão (lote de outra pessoa)',
