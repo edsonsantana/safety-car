@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { Botao } from '../../componentes/Botao.tsx';
+import { CartaoAviso } from '../../componentes/CartaoAviso.tsx';
 import { Titulo } from '../../paginas/Titulo.tsx';
 import type { Resultado } from '../api/cliente.ts';
-import type { ErroCentral } from '../api/erros.ts';
+import { CODIGOS_DESATUALIZADO, type ErroCentral, mensagemDaAcao } from '../api/erros.ts';
 import { ehUuid } from '../api/guardas.ts';
 import type { ReajusteDetalhe as Lote, RegraReajustada, SimulacaoReajuste } from '../api/tipos.ts';
 import { useSessaoCentral } from '../autenticacao/contexto.ts';
+import { type Retomada, useRetomada } from '../componentes/acao/useRetomada.ts';
 import { ErroCarga } from '../componentes/ErroCarga.tsx';
 import { Pessoa } from '../componentes/Pessoa.tsx';
 import { ResumoSimulacao } from '../componentes/ResumoSimulacao.tsx';
@@ -27,6 +29,7 @@ import {
 import { itemMenu } from '../menu.ts';
 import { pluralRegras } from '../simulacao.ts';
 import { PERMISSAO_ADMINISTRAR } from './ConcederPermissao.tsx';
+import { DecisaoReajuste } from './DecisaoReajuste.tsx';
 
 const CAMINHO_REAJUSTES = itemMenu('reajustes').caminho;
 const REAJUSTE_NAO_ENCONTRADO = 'Reajuste não encontrado.';
@@ -48,12 +51,19 @@ const naoEncontrado = (erro: ErroCentral) =>
  * - no aprovado, as regras gravadas (antes → depois, na unidade de cada uma): as primeiras 50 e
  *   "Mostrar todas as N regras" (a API não pagina);
  * - ao carregar, o foco vai ao título dos dados;
- * - só no lote em aberto, "Simular com as regras de agora" (etapa 9-2b), sob demanda.
- * A decisão chega na 9-4. A guarda (a mesma da lista) fica na rota; a API e o banco conferem
- * de novo (a simulação exige a mesma permissão da guarda).
+ * - só no lote em aberto, "Simular com as regras de agora" (etapa 9-2b), sob demanda;
+ * - só no lote em aberto, a seção "Decisão" (etapa 9-4b: rejeitar e cancelar), oculta enquanto o
+ *   lote recarrega; sucesso, tela desatualizada e resultado ambíguo (D15) são avisados AQUI, no
+ *   topo, e o lote e o /eu recarregam em silêncio;
+ * - ?retomar=rejeitar_reajuste ou cancelar_reajuste (volta do redirect do step-up, sem valor) é
+ *   lido uma vez, sai da URL e só vale se a decisão estiver disponível.
+ * A guarda (a mesma da lista) fica na rota; a API e o banco conferem de novo (a simulação exige
+ * a mesma permissão da guarda).
  */
 export function ReajusteDetalhe() {
   const { id = '' } = useParams();
+  // Lida uma vez e tirada da URL aqui, valendo ou não (o id é o da rota).
+  const retomada = useRetomada(id.toLowerCase());
   return (
     <>
       <Titulo>Reajuste</Titulo>
@@ -64,7 +74,7 @@ export function ReajusteDetalhe() {
         Voltar para os reajustes
       </Link>
       {ehUuid(id) ? (
-        <Conteudo key={id.toLowerCase()} id={id.toLowerCase()} />
+        <Conteudo key={id.toLowerCase()} id={id.toLowerCase()} retomada={retomada} />
       ) : (
         <p className="text-texto">{REAJUSTE_NAO_ENCONTRADO}</p>
       )}
@@ -72,29 +82,90 @@ export function ReajusteDetalhe() {
   );
 }
 
-function Conteudo({ id }: { id: string }) {
-  const { cliente } = useSessaoCentral();
+type Aviso =
+  | { tipo: 'sucesso'; texto: string }
+  | { tipo: 'desatualizado'; texto: string; recarregado: boolean };
+
+function Conteudo({ id, retomada }: { id: string; retomada: Retomada | null }) {
+  const { cliente, recarregar } = useSessaoCentral();
   const carregar = useCallback((sinal: AbortSignal) => cliente.reajuste(id, sinal), [cliente, id]);
-  const { estado, tentarDeNovo } = useCarga(id, carregar);
+  // Recarga silenciosa depois de uma decisão: o lote fica na tela até a resposta.
+  const { estado, tentarDeNovo, atualizando } = useCarga(id, carregar, { manterNaRecarga: true });
+  const [aviso, setAviso] = useState<Aviso | null>(null);
+  // A retomada vale uma vez: depois de uma decisão, a seção que volta não a reabre.
+  const [retomadaPendente, setRetomadaPendente] = useState(retomada);
+
+  // Sem useCallback: o React Compiler memoiza.
+  const recarregarTudo = (novo: Aviso) => {
+    setAviso(novo);
+    setRetomadaPendente(null);
+    tentarDeNovo();
+    // O /eu de novo, em silêncio (as permissões podem ter mudado nesse meio-tempo).
+    void recarregar().catch(() => undefined);
+  };
+
+  const blocoAviso =
+    aviso &&
+    (aviso.tipo === 'sucesso' ? (
+      <p role="status" className="font-semibold text-texto">
+        {aviso.texto}
+      </p>
+    ) : (
+      <CartaoAviso variante="erro" reacaoAAcao>
+        <p>{aviso.texto}</p>
+        {aviso.recarregado && <p>Os dados foram atualizados.</p>}
+      </CartaoAviso>
+    ));
 
   if (estado.tipo === 'carregando') {
     return (
-      <p role="status" className="text-texto-sec">
-        Carregando reajuste…
-      </p>
+      <>
+        {blocoAviso}
+        <p role="status" className="text-texto-sec">
+          Carregando reajuste…
+        </p>
+      </>
     );
   }
   if (estado.tipo === 'erro') {
     return naoEncontrado(estado.erro) ? (
       <p className="text-texto">{REAJUSTE_NAO_ENCONTRADO}</p>
     ) : (
-      <ErroCarga erro={estado.erro} tentarDeNovo={tentarDeNovo} />
+      <>
+        {blocoAviso}
+        <ErroCarga erro={estado.erro} tentarDeNovo={tentarDeNovo} />
+      </>
     );
   }
   const lote = estado.valor;
   return (
     <>
+      {blocoAviso}
       <DadosLote lote={lote} />
+      {/* Enquanto o lote recarrega (o da tela é o de antes da decisão), sem a Decisão: nenhum
+          botão sobre um lote que acabou de ser decidido. Ela volta só se ainda estiver em aberto. */}
+      {lote.situacao === 'solicitado' && !atualizando && (
+        <DecisaoReajuste
+          // Outro lote (ou o mesmo, recarregado) começa sem painel aberto.
+          key={lote.id}
+          lote={lote}
+          retomada={retomadaPendente}
+          aoConcluir={(texto) => {
+            recarregarTudo({ tipo: 'sucesso', texto });
+          }}
+          aoDesatualizado={(decisao, erro) => {
+            recarregarTudo({
+              tipo: 'desatualizado',
+              texto: mensagemDaAcao(decisao, erro),
+              // O resultado ambíguo já diz que a tela foi recarregada.
+              recarregado: CODIGOS_DESATUALIZADO.includes(erro.codigo),
+            });
+          }}
+          aoLimparAviso={() => {
+            setAviso(null);
+          }}
+        />
+      )}
       {lote.situacao === 'solicitado' && (
         <SimulacaoLote id={id} limiteDoPedidoBp={lote.limiteBpNaCriacao} />
       )}
