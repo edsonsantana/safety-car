@@ -404,6 +404,21 @@ export interface ReajusteCriado {
   acimaDoLimite: boolean;
 }
 
+/**
+ * 200 do ★ POST /central/reajustes/:id/aprovacao (etapa 9-4a): o lote aprovado, quantas regras do
+ * escopo ganharam nova versão (TODAS, inclusive as de valor igual: 0019:296-310), o instante em
+ * que começaram a valer e as regras gravadas (as mesmas do GET …/:id).
+ */
+export interface AprovacaoReajuste {
+  id: string;
+  regrasAfetadas: number;
+  inicioEfetivo: string;
+  regras: RegraReajustada[];
+}
+
+/** Encerramento de um lote sem gravar regra (204): rejeitar ou cancelar. */
+export type EncerramentoReajuste = EncerramentoPedido;
+
 /** GET /central/reajustes/:id (com os motivos: texto livre). */
 export interface ReajusteDetalhe extends ReajusteResumo {
   /** Texto livre: nunca em URL, storage, título ou aviso dinâmico. */

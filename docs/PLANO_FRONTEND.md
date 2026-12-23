@@ -128,8 +128,8 @@ Etapa do frontend da Central (as etapas 1 a 8d estão no `CLAUDE.md`). Plano de 
 **Decidir:**
 - Padrão da 8d (`PainelAcao`, um painel por vez, `ConfirmarTroca`, Decisão oculta enquanto o lote recarrega), com um componente próprio.
 - Aprovar e rejeitar com `aprovar_reajuste_taxa`; **quem pediu nunca decide** (SC017). A revisão da aprovação usa `GET /central/reajustes/:id/simulacao` (regras de agora).
-- Cancelar conforme o SC016 (o próprio solicitante com uma das duas permissões ou quem tem `aprovar_reajuste_taxa`): **conferir no SQL na 9-4**.
-- Recusas de aplicabilidade na aprovação (SC013, SC019, SC021, SC022): **conferir no SQL na 9-4**.
+- Cancelar (conferido no SQL na 9-4, 0022:465-490): o próprio solicitante com uma das duas permissões de tarifa, ou quem tem `aprovar_reajuste_taxa` (inclusive o lote de outra pessoa); quem só pede e não é o solicitante recebe SC016 (403 uniforme).
+- Recusas de aplicabilidade na aprovação (conferido no SQL na 9-4, `reajuste_exigir_aplicavel`, 0015:284-319): SC019 → 422 `escopo_vazio`, SC013 → 409 `valor_a_definir`, SC021 → 409 `regra_futura`, SC022 → 422 `nada_a_alterar`. O limite **não** é conferido de novo (vale o copiado no pedido, 0019:287-288): na aprovação não há SC025 nem motivo de exceção. Lote anterior à 0019 → 22023 (422 `dados_invalidos`, 0019:264-266).
 - `?retomar=aprovar_reajuste`, `rejeitar_reajuste` ou `cancelar_reajuste`, sem valor e nunca com o motivo.
 
 **Menu e limite:** o item `reajustes` do `menu.ts` fica pronto na 9-1, com a mesma guarda (`solicitar_reajuste_taxa` ou `aprovar_reajuste_taxa`); "Novo pedido" e `/central/reajustes/novo` só com `solicitar_reajuste_taxa`. Para quem não vê "Parâmetros", o limite aparece na tela de pedir (`limiteVariacaoBp`) e no detalhe (`limiteBpNaCriacao`).
@@ -176,7 +176,21 @@ Etapa do frontend da Central (as etapas 1 a 8d estão no `CLAUDE.md`). Plano de 
     - **D10:** a URL espelha o formulário com replace (nunca push), **limpa enquanto o formulário for igual ao inicial** (`urlDoFormulario`); o `?retomar` é preservado até o `useRetomada` removê-lo. O estado é do React; a URL é lida uma vez, ao abrir.
     - **D11:** limite nulo bloqueia já no "Continuar".
   - **O que mudou em relação ao plano antigo:** o percentual e o escopo passaram a ir para a URL só nesta etapa (as funções da D4 ligadas pela D10), e ela fica limpa no formulário inicial; o `pedido_em_aberto`, que nas outras telas conta como tela desatualizada, aqui fica no painel; o limite nulo bloqueia antes do motivo, não só na confirmação; o índice de referência entrou (D7).
-- **9-4 Decidir:** aprovar, rejeitar e cancelar no cliente e no detalhe. Testa: quem vê o quê, próprio pedido, cada recusa, tela desatualizada, recarga, retomada e `axe`.
+- **9-4 Decidir:** aprovar, rejeitar e cancelar no cliente e no detalhe, em três subetapas.
+  - **Regras da API (conferidas):** ★ `POST /central/reajustes/:id/aprovacao` (200 `{id, regrasAfetadas, inicioEfetivo, regras}`), `…/rejeicao` e `…/cancelamento` (204), todas com OTP recente e corpo `{motivo}` estrito (10 a 500 code points depois do trim). A API confere a situação antes (404 `nao_encontrado`, 409 `ja_decidido`); quem pediu nunca aprova nem rejeita (SC017 → 403 `acao_sobre_si_mesmo`). `regrasAfetadas` conta **todas** as regras do escopo, inclusive as de valor igual (0019:296-310).
+  - **Decisões da 9-4:**
+    - **D12:** "Cancelar" também para quem tem `aprovar_reajuste_taxa` no lote de outra pessoa, com aviso de atenção (como o banco permite).
+    - **D13:** a aprovação roda a sua própria simulação (`GET …/:id/simulacao`) ao abrir o painel, cancelada ao fechá-lo ou sair; recusa prevista ou simulação pendente impedem o "Revisar"; falha da simulação mostra "Tentar de novo" e mantém o "Revisar" bloqueado. A seção "Simulação com as regras de agora" continua para quem só pede.
+    - **D14:** caixa "Entendo" obrigatória só na aprovação.
+    - **D15:** resultado ambíguo (rede, tempo esgotado, resposta inválida) em qualquer decisão conta como tela desatualizada: recarrega o lote e avisa que a decisão pode ter sido gravada; **nunca reenvia sozinho**.
+    - **D16:** as recusas de aplicabilidade da aprovação ficam no painel, com o texto da ação; a simulação do painel roda de novo **uma vez** (sem laço), com o motivo digitado mantido.
+    - **D17:** lote em aberto anterior à 0019 (sem percentual ou sem limite): "Aprovar" não aparece, com a explicação "rejeite ou cancele".
+    - **D18:** a guarda da aprovação não exige `regras.length === regrasAfetadas` (como no detalhe da 9-2a).
+    - **D19:** a semente do `safetycar_e2e` não muda: uma decisão do lote de bateria por banco preparado (`--apagar` e preparar de novo para testar a outra).
+    - Texto do aviso forte da aprovação: "N regras do escopo recebem nova versão agora; M mudam de valor" (M da simulação do painel), nunca "as tarifas mudam para todas as N regras".
+  - **9-4a Cliente, erros, retomada e regras da decisão (feita):** `aprovarReajuste(id, {motivo})` (só o 200, com a guarda `aprovacaoReajuste`: o mesmo id, `regrasAfetadas` >= 1, instante e regras pela guarda do detalhe) e `encerrarReajuste(id, 'rejeicao' | 'cancelamento', {motivo})` (só o 204); só UUID no caminho, motivo conferido e aparado antes da rede (`validarMotivo`). Textos por ação em `erros.ts` (`aprovar_reajuste`, `rejeitar_reajuste`, `cancelar_reajuste`: decidido, não encontrado, próprio pedido, as recusas da aprovação apontando a simulação, lote antigo e "talvez gravada" da D15; 403 e 429 nunca trocam). As três ações no `?retomar=`, sem valor. `formularios/decisaoReajuste.ts`: `DECISOES_REAJUSTE`, `TEXTOS_DECISAO_REAJUSTE`, `decisoesDoLote` (quem vê qual botão, D12 e D17, função pura), `ehDesatualizadoNaDecisao` (D15), `avisoDaAprovacao`, `CIENCIA_APROVACAO` e `sucessoDaAprovacao` (prontos para a 9-4c). O nome acessível do "Ver reajuste" do lote antigo virou frase ("Ver reajuste do lote antigo, sem percentual, de …").
+  - **9-4b Rejeitar e cancelar:** a seção Decisão no detalhe (padrão da 8d: um painel por vez, `ConfirmarTroca`, Decisão oculta enquanto o lote recarrega, `useCarga` com `manterNaRecarga`), rejeitar e cancelar, aviso do lote de outra pessoa, recarga do lote e do `/eu`. Testa: quem vê o quê, próprio pedido, cancelar de outra pessoa, `ja_decidido`, resultado ambíguo, recarga, retomada e `axe`.
+  - **9-4c Aprovar:** simulação do painel (D13 e D16), revisão com o limite registrado no pedido, aviso forte, "Entendo" (D14), lote antigo (D17), sucesso com a tabela das regras. Testa: recusa prevista, cada recusa da API, simulação que falha, resultado ambíguo, sucesso e `axe`.
 - **9-5 Roteiro e `CLAUDE.md`:** roteiro manual no `docs/DESENVOLVIMENTO.md` e a entrada da 9 no `CLAUDE.md`.
 
 **Riscos:**

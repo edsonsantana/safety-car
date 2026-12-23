@@ -204,3 +204,82 @@ describe('mensagemDaAcao: pedido de reajuste (9-3b)', () => {
     ).toBe('Muitas tentativas. Tente de novo em 7 s.');
   });
 });
+
+describe('mensagemDaAcao: decisão do lote de reajuste (9-4a)', () => {
+  const DECISOES = ['aprovar_reajuste', 'rejeitar_reajuste', 'cancelar_reajuste'] as const;
+
+  test.each([
+    [409, 'ja_decidido', /^Este reajuste já foi decidido ou cancelado\.$/],
+    [404, 'nao_encontrado', /^Reajuste não encontrado\.$/],
+  ])('%i %s: o mesmo texto nas três', (status, codigo, esperado) => {
+    for (const acao of DECISOES) {
+      expect(mensagemDaAcao(acao, { status, codigo })).toMatch(esperado);
+    }
+  });
+
+  test.each([
+    [409, 'valor_a_definir', /^Há regra ainda a definir no escopo agora/],
+    [422, 'escopo_vazio', /^Nenhuma regra vigente está mais no escopo/],
+    [409, 'regra_futura', /^Há regra com vigência futura no escopo/],
+    [422, 'nada_a_alterar', /^Com as regras de agora, alguma regra ficaria inválida/],
+    [
+      422,
+      'dados_invalidos',
+      /pedido antes das regras atuais não pode ser aprovado: rejeite ou cancele\.$/,
+    ],
+    [403, 'acao_sobre_si_mesmo', /^Você não pode aprovar o próprio pedido de reajuste/],
+  ])('aprovar: %i %s com o texto da aprovação', (status, codigo, esperado) => {
+    const texto = mensagemDaAcao('aprovar_reajuste', { status, codigo });
+    expect(texto).toMatch(esperado);
+    expect(texto).not.toMatch(/_|SC0/);
+    // As recusas de aplicabilidade apontam para a simulação do painel.
+    if (['valor_a_definir', 'escopo_vazio', 'regra_futura', 'nada_a_alterar'].includes(codigo)) {
+      expect(texto).toMatch(/Veja a simulação com as regras de agora\.$/);
+    }
+  });
+
+  test('rejeitar o próprio pedido: aponta o cancelamento; no cancelar não há texto próprio', () => {
+    expect(
+      mensagemDaAcao('rejeitar_reajuste', { status: 403, codigo: 'acao_sobre_si_mesmo' }),
+    ).toMatch(/^Você não pode rejeitar o próprio pedido de reajuste.+Para desistir, cancele\.$/);
+    const erro = { status: 403, codigo: 'acao_sobre_si_mesmo' };
+    expect(mensagemDaAcao('cancelar_reajuste', erro)).toBe(mensagemDoErro(erro));
+  });
+
+  test('"talvez gravada" (D15) só para rede, tempo esgotado e resposta inválida', () => {
+    const esperado = {
+      aprovar_reajuste: 'Não foi possível confirmar se a aprovação foi gravada.',
+      rejeitar_reajuste: 'Não foi possível confirmar se a rejeição foi gravada.',
+      cancelar_reajuste: 'Não foi possível confirmar se o cancelamento foi gravado.',
+    };
+    for (const acao of DECISOES) {
+      for (const erro of [
+        { status: null, codigo: 'rede' },
+        { status: null, codigo: 'tempo_esgotado' },
+        { status: 200, codigo: 'resposta_invalida' },
+      ]) {
+        expect(mensagemDaAcao(acao, erro)).toBe(
+          `${esperado[acao]} A tela foi recarregada: confira a situação do reajuste antes de tentar de novo.`,
+        );
+      }
+      for (const erro of [
+        { status: 500, codigo: 'erro_interno' },
+        { status: 409, codigo: 'tente_novamente' },
+        { status: null, codigo: 'requisicao_invalida' },
+      ]) {
+        expect(mensagemDaAcao(acao, erro)).toBe(mensagemDoErro(erro));
+      }
+    }
+  });
+
+  test('403 e 429 nunca trocam o texto', () => {
+    for (const acao of DECISOES) {
+      for (const codigo of ['acesso_negado', 'ja_decidido', 'rede']) {
+        expect(mensagemDaAcao(acao, { status: 403, codigo })).toBe('Você não tem acesso a isto.');
+      }
+      expect(mensagemDaAcao(acao, { status: 429, codigo: 'ja_decidido', esperaSegundos: 5 })).toBe(
+        'Muitas tentativas. Tente de novo em 5 s.',
+      );
+    }
+  });
+});

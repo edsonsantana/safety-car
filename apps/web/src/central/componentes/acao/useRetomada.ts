@@ -25,6 +25,9 @@ export const ACOES_RETOMAVEIS = [
   'rejeitar_parametro',
   'cancelar_parametro',
   'pedir_reajuste',
+  'aprovar_reajuste',
+  'rejeitar_reajuste',
+  'cancelar_reajuste',
 ] as const;
 export type AcaoRetomavel = (typeof ACOES_RETOMAVEIS)[number];
 
@@ -33,8 +36,8 @@ export interface Retomada {
   /**
    * O valor escolhido: o código da permissão (conceder, revogar), o novo status (status), o id
    * do usuário (cadastrar, UUID em minúsculas) ou o valor do parâmetro (alterar_parametro,
-   * pedir_parametro, texto decimal com ponto); null nas ações sem valor (desativar, ativar e a
-   * decisão do pedido de parâmetro: aprovar_parametro, rejeitar_parametro, cancelar_parametro).
+   * pedir_parametro, texto decimal com ponto); null nas ações sem valor (desativar, ativar, a
+   * decisão do pedido de parâmetro, o pedido de reajuste e a decisão do lote de reajuste).
    */
   valor: string | null;
 }
@@ -62,6 +65,10 @@ const VALOR_DA_ACAO: Readonly<Record<AcaoRetomavel, RegExp | null>> = {
   cancelar_parametro: null,
   // Pedido de reajuste (9-3b): só a ação; o percentual e o escopo vão na query da própria página.
   pedir_reajuste: null,
+  // Decisão do lote (9-4a): só a ação; o lote é o da URL, e o motivo nunca vai.
+  aprovar_reajuste: null,
+  rejeitar_reajuste: null,
+  cancelar_reajuste: null,
 };
 
 const ehAcao = (texto: string): texto is AcaoRetomavel =>

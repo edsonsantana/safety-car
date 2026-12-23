@@ -7,6 +7,7 @@ import {
   PAGINA_OPERADORES_FICTICIA,
   PARAMETROS_FICTICIOS,
   PEDIDO_PARAMETRO_FICTICIO,
+  REAJUSTE_APROVADO_DETALHE_FICTICIO,
   REAJUSTE_FICTICIO,
   paginaSemOperadorFicticia,
   REGIOES_FICTICIAS,
@@ -1386,6 +1387,126 @@ describe('pedirReajuste (★ POST /central/reajustes, etapa 9-3b)', () => {
   ])('%i %s: o código da API, nunca a mensagem', async (status, codigo) => {
     const buscar = fetchFalso({ status, corpo: corpoErroFicticio(codigo, 'Texto da API.') });
     expect(await cliente(buscar).pedirReajuste({ ...ESCOPO, motivo: MOTIVO })).toEqual({
+      ok: false,
+      erro: { status, codigo },
+    });
+  });
+});
+
+describe('decisão do lote (★ aprovação, rejeição e cancelamento, etapa 9-4a)', () => {
+  const ID = REAJUSTE_FICTICIO.id;
+  const MOTIVO = 'Motivo fictício da decisão';
+  const APROVADO = {
+    id: ID,
+    regrasAfetadas: 2,
+    inicioEfetivo: '2026-12-01T11:00:00.000Z',
+    regras: REAJUSTE_APROVADO_DETALHE_FICTICIO.regras,
+  };
+  const corpoEnviado = (buscar: ReturnType<typeof vi.fn>) =>
+    JSON.parse(initDe(buscar).body as string) as Record<string, unknown>;
+
+  test('aprovar: POST com o id em minúsculas e só o motivo, aparado; 200 conferido', async () => {
+    const buscar = fetchFalso({ status: 200, corpo: { ...APROVADO, id: ID.toUpperCase() } });
+    const r = await cliente(buscar).aprovarReajuste(ID.toUpperCase(), {
+      motivo: `  ${MOTIVO}\n `,
+      extra: 'não vai',
+    } as { motivo: string });
+    expect(urlDe(buscar)).toBe(`/api/central/reajustes/${ID}/aprovacao`);
+    expect(initDe(buscar).method).toBe('POST');
+    expect(corpoEnviado(buscar)).toEqual({ motivo: MOTIVO });
+    expect(r).toEqual({ ok: true, valor: APROVADO });
+  });
+
+  test.each([
+    ['rejeicao', 'rejeicao'],
+    ['cancelamento', 'cancelamento'],
+  ] as const)('%s: POST …/%s com o motivo aparado; só o 204 vale', async (como, segmento) => {
+    const buscar = fetchFalso({ status: 204 });
+    const r = await cliente(buscar).encerrarReajuste(ID.toUpperCase(), como, {
+      motivo: `\t${MOTIVO}  `,
+    });
+    expect(urlDe(buscar)).toBe(`/api/central/reajustes/${ID}/${segmento}`);
+    expect(initDe(buscar).method).toBe('POST');
+    expect(corpoEnviado(buscar)).toEqual({ motivo: MOTIVO });
+    expect(r).toEqual({ ok: true, valor: undefined });
+    // 200 (com ou sem corpo) e 201 não valem: resposta inválida.
+    for (const status of [200, 201]) {
+      expect(
+        await cliente(fetchFalso({ status, corpo: {} })).encerrarReajuste(ID, como, {
+          motivo: MOTIVO,
+        }),
+      ).toEqual({ ok: false, erro: { status, codigo: 'resposta_invalida' } });
+    }
+  });
+
+  test('aprovar: só o 200 com o lote conferido vale (204, 201, outro id ou regra inválida: resposta inválida)', async () => {
+    const aprovar = (r: { status: number; corpo?: unknown }) =>
+      cliente(fetchFalso(r)).aprovarReajuste(ID, { motivo: MOTIVO });
+    expect(await aprovar({ status: 204 })).toEqual({
+      ok: false,
+      erro: { status: 204, codigo: 'resposta_invalida' },
+    });
+    expect(await aprovar({ status: 201, corpo: APROVADO })).toEqual({
+      ok: false,
+      erro: { status: 201, codigo: 'resposta_invalida' },
+    });
+    expect(await aprovar({ status: 200, corpo: { ...APROVADO, id: uuidFicticio(2) } })).toEqual({
+      ok: false,
+      erro: { status: 200, codigo: 'resposta_invalida' },
+    });
+    expect(
+      await aprovar({ status: 200, corpo: { ...APROVADO, regras: [{ regraId: 'x' }] } }),
+    ).toEqual({ ok: false, erro: { status: 200, codigo: 'resposta_invalida' } });
+  });
+
+  test.each([
+    ['motivo curto', 'curto'],
+    ['motivo só com espaços', '          '],
+    ['motivo com controle', 'Motivo fictício\u0007 da decisão'],
+    ['motivo com UTF-16 malformado', 'Motivo fictício \uD800 da decisão'],
+    ['motivo longo (501 code points)', '😀'.repeat(501)],
+  ])('%s: requisicao_invalida nas três, sem chamar a API', async (_nome, motivo) => {
+    const buscar = fetchFalso({ status: 204 });
+    const c = cliente(buscar);
+    const invalida = { ok: false, erro: { status: null, codigo: 'requisicao_invalida' } };
+    expect(await c.aprovarReajuste(ID, { motivo })).toEqual(invalida);
+    expect(await c.encerrarReajuste(ID, 'rejeicao', { motivo })).toEqual(invalida);
+    expect(await c.encerrarReajuste(ID, 'cancelamento', { motivo })).toEqual(invalida);
+    expect(buscar).not.toHaveBeenCalled();
+  });
+
+  test('defesa antes da rede: id fora do formato (nao_encontrado) e segmento desconhecido', async () => {
+    const buscar = fetchFalso({ status: 204 });
+    const c = cliente(buscar);
+    for (const id of ['../reajustes', '', 'x', `${ID}/aprovacao`]) {
+      const naoEncontrado = { ok: false, erro: { status: null, codigo: 'nao_encontrado' } };
+      expect(await c.aprovarReajuste(id, { motivo: MOTIVO })).toEqual(naoEncontrado);
+      expect(await c.encerrarReajuste(id, 'cancelamento', { motivo: MOTIVO })).toEqual(
+        naoEncontrado,
+      );
+    }
+    expect(await c.encerrarReajuste(ID, 'aprovacao' as 'rejeicao', { motivo: MOTIVO })).toEqual({
+      ok: false,
+      erro: { status: null, codigo: 'requisicao_invalida' },
+    });
+    expect(buscar).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [401, 'otp_recente_exigido'],
+    [403, 'acesso_negado'],
+    [403, 'acao_sobre_si_mesmo'],
+    [404, 'nao_encontrado'],
+    [409, 'ja_decidido'],
+    [409, 'valor_a_definir'],
+    [409, 'regra_futura'],
+    [409, 'tente_novamente'],
+    [422, 'escopo_vazio'],
+    [422, 'nada_a_alterar'],
+    [422, 'dados_invalidos'],
+  ])('%i %s: o código da API, nunca a mensagem', async (status, codigo) => {
+    const buscar = fetchFalso({ status, corpo: corpoErroFicticio(codigo, 'Texto da API.') });
+    expect(await cliente(buscar).aprovarReajuste(ID, { motivo: MOTIVO })).toEqual({
       ok: false,
       erro: { status, codigo },
     });

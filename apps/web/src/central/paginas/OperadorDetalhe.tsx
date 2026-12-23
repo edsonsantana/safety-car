@@ -277,6 +277,9 @@ function Conteudo({
       case 'rejeitar_parametro':
       case 'cancelar_parametro':
       case 'pedir_reajuste':
+      case 'aprovar_reajuste':
+      case 'rejeitar_reajuste':
+      case 'cancelar_reajuste':
         // Retomadas de outras telas (usuários sem operador; parâmetro; pedido; reajuste), não daqui.
         return null;
       default:

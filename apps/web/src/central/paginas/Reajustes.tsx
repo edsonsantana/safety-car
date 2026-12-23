@@ -369,7 +369,8 @@ function ConteudoPagina({
                     <Link
                       to={`${CAMINHO_REAJUSTES}/${lote.id.toLowerCase()}`}
                       // O nome acessível começa pelo texto visível (WCAG 2.5.3) e o completa.
-                      aria-label={`Ver reajuste ${percentual} de ${quando} (${ROTULO_SITUACAO_REAJUSTE[lote.situacao]})`}
+                      // O lote antigo vira frase ("do lote antigo, sem percentual,").
+                      aria-label={`Ver reajuste ${lote.percentualBp === null ? 'do lote antigo, sem percentual,' : percentual} de ${quando} (${ROTULO_SITUACAO_REAJUSTE[lote.situacao]})`}
                       className="text-link underline underline-offset-2"
                     >
                       Ver reajuste

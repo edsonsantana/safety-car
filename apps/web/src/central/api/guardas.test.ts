@@ -598,6 +598,51 @@ describe('reajusteCriado (201 do pedido, etapa 9-3b)', () => {
   });
 });
 
+describe('aprovacaoReajuste (200 da aprovação, etapa 9-4a)', () => {
+  const ID = REAJUSTE_FICTICIO.id;
+  const REGRA = {
+    regraId: uuidFicticio(0x9d01),
+    regraOrigemId: uuidFicticio(0x9d00),
+    tipoParceiro: 'mecanica',
+    servico: 'bateria',
+    uf: null,
+    componente: 'base',
+    unidade: 'centavos',
+    valorBase: 8000,
+    valorNovo: 10400,
+    inicioVigencia: '2026-12-01T11:00:00.000Z',
+  };
+  const APROVADO = {
+    id: ID,
+    regrasAfetadas: 4,
+    inicioEfetivo: '2026-12-01T11:00:00.000Z',
+    regras: [REGRA],
+  };
+
+  test('válido: objeto novo, sem campo extra; id em minúsculas; não exige regras.length = regrasAfetadas (D18)', () => {
+    expect(guardas.aprovacaoReajuste({ ...APROVADO, extra: 1 }, ID)).toEqual(APROVADO);
+    expect(
+      guardas.aprovacaoReajuste({ ...APROVADO, id: ID.toUpperCase() }, ID.toUpperCase())?.id,
+    ).toBe(ID);
+    // Sem regras na resposta também passa (a contagem vale pela regrasAfetadas).
+    expect(guardas.aprovacaoReajuste({ ...APROVADO, regras: [] }, ID)?.regras).toEqual([]);
+  });
+
+  test.each([
+    ['id de outro lote', { id: uuidFicticio(2) }],
+    ['id que não é UUID', { id: 'lote-1' }],
+    ['nenhuma regra afetada (o banco recusa escopo vazio)', { regrasAfetadas: 0 }],
+    ['regrasAfetadas com fração', { regrasAfetadas: 1.5 }],
+    ['regrasAfetadas como texto', { regrasAfetadas: '4' }],
+    ['início ausente', { inicioEfetivo: null }],
+    ['início fora do formato', { inicioEfetivo: '01/12/2026' }],
+    ['regras nulas', { regras: null }],
+    ['uma regra inválida (valor negativo)', { regras: [{ ...REGRA, valorNovo: -1 }] }],
+  ])('%s: inválido', (_nome, troca) => {
+    expect(guardas.aprovacaoReajuste({ ...APROVADO, ...troca }, ID)).toBeUndefined();
+  });
+});
+
 describe('regiões (etapa 9-3a)', () => {
   test('as 5 regiões: objeto novo, sem campo extra', () => {
     const resposta = { itens: REGIOES_FICTICIAS.map((r) => ({ ...r, extra: 1 })) };

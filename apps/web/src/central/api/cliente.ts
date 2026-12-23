@@ -8,8 +8,10 @@ import type {
   AlteracaoParametroDetalhe,
   AlteracaoParametroResumo,
   AprovacaoParametro,
+  AprovacaoReajuste,
   ConcessaoCriada,
   EncerramentoPedido,
+  EncerramentoReajuste,
   Eu,
   OperadorCadastrado,
   OperadorDetalhe,
@@ -216,6 +218,27 @@ export interface ClienteCentral {
     corpo: CorpoPedidoReajuste,
     sinal?: AbortSignal,
   ) => Promise<Resultado<ReajusteCriado>>;
+  /**
+   * ★ POST /central/reajustes/:id/aprovacao {motivo} → 200 COM corpo (etapa 9-4a): as regras
+   * gravadas. Exige aprovar_reajuste_taxa; quem pediu nunca aprova (SC017). O valor novo é
+   * calculado na hora, sobre as regras vigentes; o limite é o copiado no pedido (sem exceção aqui).
+   */
+  aprovarReajuste: (
+    id: string,
+    pedido: { motivo: string },
+    sinal?: AbortSignal,
+  ) => Promise<Resultado<AprovacaoReajuste>>;
+  /**
+   * ★ POST /central/reajustes/:id/rejeicao (aprovar_reajuste_taxa, nunca o próprio pedido) ou
+   * /cancelamento (o solicitante com uma das duas permissões de tarifa, ou quem tem
+   * aprovar_reajuste_taxa) {motivo} → 204, sem corpo (etapa 9-4a).
+   */
+  encerrarReajuste: (
+    id: string,
+    como: EncerramentoReajuste,
+    pedido: { motivo: string },
+    sinal?: AbortSignal,
+  ) => Promise<Resultado<undefined>>;
 }
 
 /**
@@ -735,6 +758,35 @@ export function criarClienteCentral(opcoes: OpcoesClienteCentral): ClienteCentra
         '/reajustes',
         envio,
         criado((json) => guardas.reajusteCriado(json, corpo.percentualBp)),
+        sinal,
+      );
+    },
+
+    aprovarReajuste(id, { motivo }, sinal) {
+      // Só UUID no caminho; o motivo, com as regras da API (esquemas.ts:79-94), vai aparado.
+      if (!guardas.ehUuid(id)) return Promise.resolve(local('nao_encontrado'));
+      const conferido = validarMotivo(motivo);
+      if (!conferido.ok) return Promise.resolve(local('requisicao_invalida'));
+      return escrever(
+        `/reajustes/${id.toLowerCase()}/aprovacao`,
+        { motivo: conferido.motivo },
+        comCorpo((json) => guardas.aprovacaoReajuste(json, id)),
+        sinal,
+      );
+    },
+
+    encerrarReajuste(id, como, { motivo }, sinal) {
+      if (!guardas.ehUuid(id)) return Promise.resolve(local('nao_encontrado'));
+      // Só os dois segmentos conhecidos vão para o caminho (defesa além do tipo).
+      if (!(ENCERRAMENTOS as readonly string[]).includes(como)) {
+        return Promise.resolve(local('requisicao_invalida'));
+      }
+      const conferido = validarMotivo(motivo);
+      if (!conferido.ok) return Promise.resolve(local('requisicao_invalida'));
+      return escrever(
+        `/reajustes/${id.toLowerCase()}/${como}`,
+        { motivo: conferido.motivo },
+        semConteudo,
         sinal,
       );
     },

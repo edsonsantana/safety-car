@@ -239,7 +239,7 @@ describe('lista', () => {
       within(linha('Lote antigo, sem percentual'))
         .getByRole('link', { name: /^Ver reajuste / })
         .getAttribute('aria-label'),
-    ).toMatch(/^Ver reajuste Lote antigo, sem percentual de .+ \(Cancelado\)$/);
+    ).toMatch(/^Ver reajuste do lote antigo, sem percentual, de .+ \(Cancelado\)$/);
   });
 
   test('vazio: "Nenhum reajuste encontrado."', async () => {

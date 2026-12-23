@@ -2,6 +2,7 @@ import {
   type AlteracaoParametroDetalhe,
   type AlteracaoParametroResumo,
   type AprovacaoParametro,
+  type AprovacaoReajuste,
   type ConcessaoCriada,
   COMPONENTES_TAXA,
   type ConcessaoOperador,
@@ -729,6 +730,35 @@ export function reajusteCriado(valor: unknown, percentualBp: number): ReajusteCr
   if (!ehBooleano(acimaDoLimite)) return undefined;
   if (acimaDoLimite !== Math.abs(percentualBp) > limiteBpNaCriacao) return undefined;
   return { id: valor.id.toLowerCase(), percentualBp, limiteBpNaCriacao, acimaDoLimite };
+}
+
+/**
+ * 200 da aprovação do lote (9-4a): o id é o do lote enviado (sem diferença de caixa), ao menos uma
+ * regra afetada (o banco recusa o escopo vazio, SC019), o instante e as regras gravadas, cada uma
+ * pela guarda do detalhe. Como no detalhe (D18), NÃO se exige regras.length === regrasAfetadas nem
+ * a mesma data de início em todas: não conferido com dado real.
+ */
+export function aprovacaoReajuste(
+  valor: unknown,
+  idEnviado: string,
+): AprovacaoReajuste | undefined {
+  if (
+    !ehObjeto(valor) ||
+    !ehUuid(valor.id) ||
+    valor.id.toLowerCase() !== idEnviado.toLowerCase() ||
+    !ehInteiro(valor.regrasAfetadas, 1) ||
+    !ehInstante(valor.inicioEfetivo)
+  ) {
+    return undefined;
+  }
+  const regras = lista(valor.regras, regraReajustada);
+  if (regras === undefined) return undefined;
+  return {
+    id: idEnviado.toLowerCase(),
+    regrasAfetadas: valor.regrasAfetadas,
+    inicioEfetivo: valor.inicioEfetivo,
+    regras,
+  };
 }
 
 /** Limite vigente: nulo (parâmetro sem valor) ou inteiro >= 1 pontos-base. */

@@ -22,6 +22,9 @@ describe('?retomar=<acao>[:<valor>]', () => {
     ['rejeitar_parametro', { acao: 'rejeitar_parametro', valor: null }],
     ['cancelar_parametro', { acao: 'cancelar_parametro', valor: null }],
     ['pedir_reajuste', { acao: 'pedir_reajuste', valor: null }],
+    ['aprovar_reajuste', { acao: 'aprovar_reajuste', valor: null }],
+    ['rejeitar_reajuste', { acao: 'rejeitar_reajuste', valor: null }],
+    ['cancelar_reajuste', { acao: 'cancelar_reajuste', valor: null }],
   ])('aceita %s', (texto, esperado) => {
     expect(lerRetomada(texto)).toEqual(esperado);
   });
@@ -64,6 +67,14 @@ describe('?retomar=<acao>[:<valor>]', () => {
     ['pedir_reajuste com valor', 'pedir_reajuste:550'],
     ['pedir_reajuste com texto (motivo nunca vai na URL)', 'pedir_reajuste:motivo'],
     ['pedir_reajuste com valor vazio', 'pedir_reajuste:'],
+    // Decisão do lote (9-4a): sem valor, nunca o motivo nem o id.
+    ['aprovar_reajuste com valor', 'aprovar_reajuste:3000'],
+    ['rejeitar_reajuste com texto (motivo nunca vai na URL)', 'rejeitar_reajuste:motivo'],
+    [
+      'cancelar_reajuste com UUID (o lote é o da URL)',
+      'cancelar_reajuste:00000000-0000-4000-8000-0000000e2e10',
+    ],
+    ['decisão de reajuste sem o sufixo', 'rejeitar'],
   ])('recusa: %s', (_nome, texto) => {
     expect(lerRetomada(texto)).toBeNull();
   });

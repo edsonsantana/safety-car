@@ -100,7 +100,10 @@ export type AcaoOperador =
   | 'aprovar_parametro'
   | 'rejeitar_parametro'
   | 'cancelar_parametro'
-  | 'pedir_reajuste';
+  | 'pedir_reajuste'
+  | 'aprovar_reajuste'
+  | 'rejeitar_reajuste'
+  | 'cancelar_reajuste';
 
 const ULTIMO_TITULAR_ANTES = 'Conceda "Administrar permissões" a outro operador antes.';
 const VALOR_IGUAL = 'O valor informado é igual ao vigente: não há nada a alterar.';
@@ -111,6 +114,21 @@ const DECIDIR_PROPRIO = 'Você não pode decidir o próprio pedido: outra pessoa
 /** Resultado ambíguo do pedido (rede, tempo esgotado, 2xx fora do formato): pode ter sido gravado. */
 const PEDIDO_TALVEZ_GRAVADO =
   'Não foi possível confirmar se o pedido foi gravado. Confira a lista de reajustes antes de tentar de novo: um pedido igual em aberto seria recusado.';
+const REAJUSTE_DECIDIDO = 'Este reajuste já foi decidido ou cancelado.';
+const REAJUSTE_NAO_ENCONTRADO = 'Reajuste não encontrado.';
+/** Volta à simulação do painel: as regras de agora não permitem a aprovação. */
+const SIMULE_A_APROVACAO = 'Veja a simulação com as regras de agora.';
+/**
+ * Decisão com resultado ambíguo (D15): pode ter sido gravada. A tela recarrega o lote e avisa;
+ * nunca reenvia sozinha.
+ */
+const decisaoTalvezGravada = (decisaoGravada: string) =>
+  `Não foi possível confirmar se ${decisaoGravada}. A tela foi recarregada: confira a situação do reajuste antes de tentar de novo.`;
+const talvezGravada = (texto: string) => ({
+  [CODIGOS_LOCAIS.rede]: texto,
+  [CODIGOS_LOCAIS.tempoEsgotado]: texto,
+  [CODIGOS_LOCAIS.respostaInvalida]: texto,
+});
 
 /**
  * Textos por ação, só para os códigos em que a ação muda o sentido (os demais, inclusive o 403
@@ -188,9 +206,34 @@ const MENSAGENS_DA_ACAO: Readonly<Record<AcaoOperador, Readonly<Record<string, s
       'O limite de variação mudou desde a simulação e o percentual passa dele agora. Volte, informe o motivo da exceção e confirme de novo.',
     dados_invalidos:
       'A Central não aceitou os dados do pedido. Volte ao escopo, simule de novo e confira os textos.',
-    [CODIGOS_LOCAIS.rede]: PEDIDO_TALVEZ_GRAVADO,
-    [CODIGOS_LOCAIS.tempoEsgotado]: PEDIDO_TALVEZ_GRAVADO,
-    [CODIGOS_LOCAIS.respostaInvalida]: PEDIDO_TALVEZ_GRAVADO,
+    ...talvezGravada(PEDIDO_TALVEZ_GRAVADO),
+  },
+  // Decisão do lote (9-4a). O 401 de OTP vira o passo do código; 403 e 429 não trocam.
+  aprovar_reajuste: {
+    ja_decidido: REAJUSTE_DECIDIDO,
+    acao_sobre_si_mesmo:
+      'Você não pode aprovar o próprio pedido de reajuste: outra pessoa precisa decidir. Para desistir, cancele.',
+    nao_encontrado: REAJUSTE_NAO_ENCONTRADO,
+    valor_a_definir: `Há regra ainda a definir no escopo agora: o reajuste não pode ser aprovado. ${SIMULE_A_APROVACAO}`,
+    escopo_vazio: `Nenhuma regra vigente está mais no escopo: o reajuste não pode ser aprovado. ${SIMULE_A_APROVACAO}`,
+    regra_futura: `Há regra com vigência futura no escopo: o reajuste não pode ser aprovado agora. ${SIMULE_A_APROVACAO}`,
+    nada_a_alterar: `Com as regras de agora, alguma regra ficaria inválida ou nenhuma mudaria de valor: o reajuste não pode ser aprovado. ${SIMULE_A_APROVACAO}`,
+    // Depois das pré-checagens da API, o 22023 da aprovação é o lote anterior à 0019 (0019:264).
+    dados_invalidos:
+      'A Central não aceitou a aprovação deste lote. Um lote pedido antes das regras atuais não pode ser aprovado: rejeite ou cancele.',
+    ...talvezGravada(decisaoTalvezGravada('a aprovação foi gravada')),
+  },
+  rejeitar_reajuste: {
+    ja_decidido: REAJUSTE_DECIDIDO,
+    acao_sobre_si_mesmo:
+      'Você não pode rejeitar o próprio pedido de reajuste: outra pessoa precisa decidir. Para desistir, cancele.',
+    nao_encontrado: REAJUSTE_NAO_ENCONTRADO,
+    ...talvezGravada(decisaoTalvezGravada('a rejeição foi gravada')),
+  },
+  cancelar_reajuste: {
+    ja_decidido: REAJUSTE_DECIDIDO,
+    nao_encontrado: REAJUSTE_NAO_ENCONTRADO,
+    ...talvezGravada(decisaoTalvezGravada('o cancelamento foi gravado')),
   },
 };
 
